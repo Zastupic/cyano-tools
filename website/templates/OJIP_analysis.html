@@ -1976,7 +1976,7 @@
       <div class="mb-3" style="font-size:0.88em;">
         <!-- Top row: mode toggle + organism + interpret button -->
         <div class="d-flex flex-wrap align-items-center mb-2 gap-2">
-          <div class="d-flex align-items-center mr-3">
+          <div id="interp-mode-wrap" class="d-flex align-items-center mr-3" style="display:none;">
             <label class="mb-0 mr-2 font-weight-bold">Mode:</label>
             <select id="interp-mode" class="form-control form-control-sm" style="width:auto;"
                     onchange="_interpModeChanged()">
@@ -1987,10 +1987,10 @@
           <div class="d-flex align-items-center mr-3">
             <label class="mb-0 mr-2" for="ojip-organism">Organism:</label>
             <select id="ojip-organism" class="form-control form-control-sm" style="min-width:200px;">
-              <option value="unknown">Unknown / not specified</option>
+              <option value="plant">Vascular plant</option>
               <option value="cyanobacteria">Cyanobacteria</option>
               <option value="green_alga">Green alga (Chlorophyta)</option>
-              <option value="plant">Vascular plant</option>
+              <option value="unknown">Unknown / not specified</option>
             </select>
           </div>
           <button id="interp-run-btn" class="btn btn-primary btn-sm">
@@ -3432,6 +3432,23 @@ function _syncSampleSelector() {
     }
   }
 
+  // ── show/hide Mode toggle based on metadata availability ─────────────────
+  // Group mode requires mcDataset metadata (line, day, hour, plant, tray).
+  // When uploading simple files without metadata, hide the Mode dropdown
+  // and ensure Individual mode is active.
+  var hasMeta = !!(window.mcDataset && window.mcDataset.curves);
+  var modeWrap = document.getElementById('interp-mode-wrap');
+  if (modeWrap) {
+    modeWrap.style.display = hasMeta ? '' : 'none';
+    if (!hasMeta) {
+      var modeEl = document.getElementById('interp-mode');
+      if (modeEl && modeEl.value !== 'individual') {
+        modeEl.value = 'individual';
+        _interpModeChanged();
+      }
+    }
+  }
+
   // ── sample selector (individual mode) ──────────────────────────────────────
   // Use ojipData.files if available, otherwise build names from paramMatrix
   var indivNames = files.slice();
@@ -3456,6 +3473,10 @@ function _syncSampleSelector() {
         if (f === prev) opt.selected = true;
         sel.appendChild(opt);
       });
+      // Default sample to 2nd curve (index 1) if available and no previous selection
+      if (!prev && indivNames.length >= 2) {
+        sel.value = indivNames[1];
+      }
     }
 
     // ── reference selector (individual mode) ─────────────────────────────────
@@ -3470,15 +3491,10 @@ function _syncSampleSelector() {
         if (f === prevRef) opt.selected = true;
         ref.appendChild(opt);
       });
-    }
-  }
-
-  // Auto-switch to group mode when paramMatrix has many entries (multi-curve batch)
-  if (hasParamMatrix && window.paramMatrix.filter(function(r){return r && !r.error;}).length > 10) {
-    const modeEl = document.getElementById('interp-mode');
-    if (modeEl && modeEl.value === 'individual') {
-      modeEl.value = 'group';
-      _interpModeChanged();
+      // Default reference to 1st curve (index 0) if no previous selection
+      if (!prevRef && indivNames.length >= 1) {
+        ref.value = indivNames[0];
+      }
     }
   }
 
@@ -3722,8 +3738,22 @@ function _buildGroupAvgParams(slots, field, value) {
 });
 
 // Rebuild selector whenever results section becomes visible
+var _interpAutoTriggered = false;
 $(document).on('show.bs.tab', 'a[href="#tab-interp"]', function () {
   _syncSampleSelector();
+  // Auto-trigger Interpret on first tab open when defaults are ready.
+  // The _interpAutoTriggered flag prevents re-triggering on subsequent tab visits.
+  if (!_interpAutoTriggered) {
+    var sampleSel = document.getElementById('interp-sample-sel');
+    if (sampleSel && sampleSel.value) {
+      _interpAutoTriggered = true;
+      // Small delay to let the tab render before firing the interpret request
+      setTimeout(function() {
+        var btn = document.getElementById('interp-run-btn');
+        if (btn) btn.click();
+      }, 100);
+    }
+  }
 });
 
 // Also rebuild after ojipData updates (hook into js_OJIP.js global)
@@ -3732,6 +3762,7 @@ if (typeof _origRecalc === 'function') {
   window.recalcAllParams = function () {
     _origRecalc.apply(this, arguments);
     _interpActiveFilters = [];
+    _interpAutoTriggered = false;  // reset so next tab open auto-triggers
     _interpRenderFilterPills();
     _syncSampleSelector();
   };
