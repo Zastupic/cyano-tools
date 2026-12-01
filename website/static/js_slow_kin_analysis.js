@@ -401,6 +401,22 @@ function normalizeTraceArr(values, times, refTime) {
   return values.map(function(v) { return v != null ? v / refVal : null; });
 }
 
+// ── double normalization helper ───────────────────────────────────────────
+// Returns a new array: (F − F0) / (Fm − F0).
+// F0 = first non-null value; Fm = max value. Returns copy if Fm === F0.
+function doubleNormalizeTraceArr(values) {
+  var f0 = null, fm = null;
+  for (var j = 0; j < values.length; j++) {
+    if (values[j] != null) {
+      if (f0 === null) f0 = values[j];
+      if (fm === null || values[j] > fm) fm = values[j];
+    }
+  }
+  if (f0 === null || fm === null || fm === f0) return values.slice();
+  var fv = fm - f0;
+  return values.map(function(v) { return v != null ? (v - f0) / fv : null; });
+}
+
 // ── tab dirty tracking ────────────────────────────────────────────────────
 function markTabsDirty() {
   for (var i = 0; i < arguments.length; i++) dirtyTabs.add(arguments[i]);
@@ -852,13 +868,17 @@ function renderTracesChart() {
   var files    = skData.files;
   var t        = skData.raw_time;
   var n        = files.length;
-  var norm     = skTracesNorm === 'normalized';
+  var normMode = skTracesNorm;
   var normTime = skTracesNormTime;
-  var yLabel   = norm ? 'F / F(ref)' : 'Fluorescence (a.u.)';
+  var yLabel   = normMode === 'normalized'  ? 'F / F(ref)'
+               : normMode === 'double_norm' ? '(F \u2212 F\u2080) / (F\u2098 \u2212 F\u2080)'
+               : 'Fluorescence (a.u.)';
 
   var datasets = files.map(function(fname, i) {
     var raw    = skData.raw_traces[fname] || [];
-    var vals   = norm ? normalizeTraceArr(raw, t, normTime) : raw;
+    var vals   = normMode === 'normalized'  ? normalizeTraceArr(raw, t, normTime)
+               : normMode === 'double_norm' ? doubleNormalizeTraceArr(raw)
+               : raw;
     var offset = i * skTracesJitter;
     return {
       label:           fname,
@@ -1207,17 +1227,22 @@ function _buildGrpTracesChartConfig(exportPtToPx) {
   var pc       = s.perChart.traces;
   var forExport = exportPtToPx !== undefined;
   var t        = skData.raw_time;
-  var norm     = skGrpTracesNorm === 'normalized';
+  var normMode = skGrpTracesNorm;
   var normTime = skGrpTracesNormTime;
   var showIndiv = (document.getElementById('sk-show-individual-check') || {}).checked !== false;
-  var yLabel   = (pc.yTitle || (norm ? 'F / F(ref)' : 'Fluorescence (a.u.)'));
+  var defaultYLabel = normMode === 'normalized'  ? 'F / F(ref)'
+                    : normMode === 'double_norm' ? '(F \u2212 F\u2080) / (F\u2098 \u2212 F\u2080)'
+                    : 'Fluorescence (a.u.)';
+  var yLabel   = (pc.yTitle || defaultYLabel);
   var xLabel   = (pc.xTitle || timeAxisLabel(skData.time_unit));
   var sdAlpha  = skPub.sdBandOpacity / 100;
   var datasets = [];
 
   function getTrace(fname) {
     var raw = skData.raw_traces[fname] || [];
-    return norm ? normalizeTraceArr(raw, t, normTime) : raw;
+    return normMode === 'normalized'  ? normalizeTraceArr(raw, t, normTime)
+         : normMode === 'double_norm' ? doubleNormalizeTraceArr(raw)
+         : raw;
   }
 
   var grpFilesMap = _grpFiles();
