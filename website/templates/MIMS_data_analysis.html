@@ -87,7 +87,7 @@
           to membrane inlets achieve detection limits in the low &micro;g&nbsp;L<sup>&minus;1</sup> to sub-&micro;g&nbsp;L<sup>&minus;1</sup>
           range, sufficient for detecting trace metabolic gases (e.g. isoprene, ethylene, N&#8322;O) in
           microalgal cultures
-          (<a href="https://doi.org/10.1016/j.biortech.2023.129068" target="_blank" rel="noopener">Zavrel&nbsp;et&nbsp;al.,&nbsp;2023</a>).</li>
+          (<a href="https://doi.org/10.1016/j.biortech.2023.129068" target="_blank" rel="noopener">Rodrigues&nbsp;et&nbsp;al.,&nbsp;2023</a>).</li>
       <li><strong>Broad applicability:</strong> MIMS has been applied to aqueous cell suspensions, biofilms,
           leaf discs, sediments, and fermentation broths &mdash; spanning studies of nutrient cycling,
           environmental stress responses, and metabolic engineering
@@ -103,7 +103,7 @@
       Radmer &amp; Kok (1976) <em>Plant Physiol.</em> 58:336&ndash;340 &middot;
       Beckmann et al. (2009) <em>Photosynth. Res.</em> 102:511&ndash;522 &middot;
       Burlacot et al. (2020) <em>Front. Plant Sci.</em> 11:1302 &middot;
-      Zavrel et al. (2023) <em>Bioresour. Technol.</em> 381:129068
+      Rodrigues et al. (2023) <em>Bioresour. Technol.</em> 381:129068
     </p>
   </div>
 </details>
@@ -154,6 +154,26 @@
       In this tool &mdash; as is standard in MIMS gas-exchange studies
       (<a href="https://doi.org/10.3389/fpls.2020.01302" target="_blank" rel="noopener">Burlacot&nbsp;et&nbsp;al.,&nbsp;2020</a>)
       &mdash; &ldquo;Net&rdquo; is the measured rate and &ldquo;Gross&rdquo; is the rate corrected for dark respiration.
+    </p>
+
+    <hr style="margin:0.8em 0;">
+
+    <p class="mb-1"><strong>Signal normalization to a reference gas</strong></p>
+    <p class="mb-2">
+      In MIMS, fluctuations in membrane permeability, vacuum pressure, or filament temperature
+      cause the signal of <em>every</em> gas to drift in concert. Because a chemically inert gas
+      (typically Ar, m/z&nbsp;40; or N&#8322;, m/z&nbsp;28) is unaffected by biological activity,
+      any change in its signal is purely instrumental. Dividing each analyte signal by the
+      reference-gas signal at each time point therefore removes the shared drift component
+      and isolates the biological contribution
+      (<a href="https://doi.org/10.1021/ac00095a009" target="_blank" rel="noopener">Kana&nbsp;et&nbsp;al.,&nbsp;1994</a>;
+      <a href="https://doi.org/10.3389/fpls.2020.01302" target="_blank" rel="noopener">Burlacot&nbsp;et&nbsp;al.,&nbsp;2020</a>).
+    </p>
+    <p class="mb-2">
+      In this tool the reference signal is first self-normalized to its value at a user-chosen
+      baseline time point (setting it to&nbsp;1.0), producing a dimensionless drift factor. All other
+      signals are then divided by this factor &mdash; so the corrected traces retain their
+      original magnitude and units while the shared instrumental drift is removed.
     </p>
 
     <hr style="margin:0.8em 0;">
