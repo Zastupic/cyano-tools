@@ -69,18 +69,42 @@
     Key MIMS advantages &#9660;
   </summary>
   <div class="card card-body mt-1" style="font-size:0.92em; background:#f8f9fa;">
-    <ul class="mb-0">
-      <li><strong>Direct, Real-Time Monitoring:</strong> ideal for fast-changing biological processes such as
-          photosynthesis and respiration in algal and cyanobacterial cultures without delays from sample preparation.</li>
-      <li><strong>High Sensitivity for Trace Gases:</strong> detects gases at sub-parts-per-billion levels &mdash;
-          O&#8322;, CO&#8322;, CH&#8324;, and other metabolic gases critical for understanding physiology and productivity.</li>
-      <li><strong>Broad Applicability:</strong> supports aqueous cultures, biofilms, sediments &mdash;
-          nutrient cycling, gas exchange, environmental stress responses.</li>
-      <li><strong>Continuous &amp; Automated Data Acquisition:</strong> perfect for long-term monitoring of dynamic
-          processes like diel cycles and metabolic shifts in cyanobacterial and algal populations.</li>
-      <li><strong>Minimal Sample Preparation:</strong> membrane inlet design reduces matrix effects and excludes
-          interfering substances from complex biological media.</li>
+    <ul class="mb-2">
+      <li><strong>Direct, real-time gas-exchange measurement:</strong> MIMS enables continuous monitoring
+          of dissolved O&#8322;, CO&#8322;, H&#8322;, N&#8322;O, CH&#8324; and other volatile compounds
+          directly in the liquid phase, with response times on the order of seconds
+          (<a href="https://doi.org/10.1016/0003-9861(63)90546-0" target="_blank" rel="noopener">Hoch&nbsp;&amp;&nbsp;Kok,&nbsp;1963</a>;
+          <a href="https://doi.org/10.3389/fpls.2020.01302" target="_blank" rel="noopener">Burlacot&nbsp;et&nbsp;al.,&nbsp;2020</a>).
+          This makes it well-suited for tracking fast-changing biological processes such as photosynthesis,
+          respiration, and fermentation without delays from sample preparation.</li>
+      <li><strong>Separation of gross and net gas exchange via isotope labeling:</strong> by enriching the medium
+          with <sup>18</sup>O&#8322;, MIMS can distinguish photosynthetic O&#8322; evolution
+          (from H<sub>2</sub><sup>16</sup>O splitting at PSII) from simultaneous respiratory O&#8322; uptake,
+          enabling measurement of gross photosynthesis
+          (<a href="https://doi.org/10.1104/pp.58.3.336" target="_blank" rel="noopener">Radmer&nbsp;&amp;&nbsp;Kok,&nbsp;1976</a>;
+          <a href="https://doi.org/10.1007/s11120-009-9474-7" target="_blank" rel="noopener">Beckmann&nbsp;et&nbsp;al.,&nbsp;2009</a>).</li>
+      <li><strong>High sensitivity:</strong> modern quadrupole and sector-field mass spectrometers coupled
+          to membrane inlets achieve detection limits in the low &micro;g&nbsp;L<sup>&minus;1</sup> to sub-&micro;g&nbsp;L<sup>&minus;1</sup>
+          range, sufficient for detecting trace metabolic gases (e.g. isoprene, ethylene, N&#8322;O) in
+          microalgal cultures
+          (<a href="https://doi.org/10.1016/j.biortech.2023.129068" target="_blank" rel="noopener">Zavrel&nbsp;et&nbsp;al.,&nbsp;2023</a>).</li>
+      <li><strong>Broad applicability:</strong> MIMS has been applied to aqueous cell suspensions, biofilms,
+          leaf discs, sediments, and fermentation broths &mdash; spanning studies of nutrient cycling,
+          environmental stress responses, and metabolic engineering
+          (<a href="https://doi.org/10.3389/fpls.2020.01302" target="_blank" rel="noopener">Burlacot&nbsp;et&nbsp;al.,&nbsp;2020</a>).</li>
+      <li><strong>Minimal sample preparation:</strong> the semi-permeable membrane separates the liquid sample from
+          the vacuum of the mass spectrometer, reducing matrix effects and excluding non-volatile interferents
+          while allowing continuous online analysis
+          (<a href="https://doi.org/10.1016/0003-9861(63)90546-0" target="_blank" rel="noopener">Hoch&nbsp;&amp;&nbsp;Kok,&nbsp;1963</a>).</li>
     </ul>
+    <p class="mb-0" style="font-size:0.88em; color:#6c757d;">
+      <strong>References:</strong>
+      Hoch &amp; Kok (1963) <em>Arch. Biochem. Biophys.</em> 101:160&ndash;170 &middot;
+      Radmer &amp; Kok (1976) <em>Plant Physiol.</em> 58:336&ndash;340 &middot;
+      Beckmann et al. (2009) <em>Photosynth. Res.</em> 102:511&ndash;522 &middot;
+      Burlacot et al. (2020) <em>Front. Plant Sci.</em> 11:1302 &middot;
+      Zavrel et al. (2023) <em>Bioresour. Technol.</em> 381:129068
+    </p>
   </div>
 </details>
 
@@ -99,6 +123,41 @@
       <li>Optionally add calibration values to convert slopes to real concentration or rate units</li>
       <li>Download the summary .xlsx file</li>
     </ol>
+    <p class="mb-1"><strong>Net vs.&nbsp;Gross photosynthesis &mdash; terminology used in this tool</strong></p>
+    <p class="mb-2">
+      In gas-exchange measurements the directly observable O&#8322; evolution rate in light is called
+      <strong>Net photosynthesis</strong> (also &ldquo;apparent photosynthesis&rdquo;). It is the balance of photosynthetic
+      O&#8322; production and simultaneous respiratory O&#8322; consumption &mdash; so it is <em>lower</em> than the true
+      rate of photosynthetic O&#8322; evolution.
+    </p>
+    <p class="mb-2">
+      <strong>Gross photosynthesis</strong> is obtained by correcting the net rate for respiration:
+    </p>
+    <p class="mb-2" style="text-align:center; font-weight:600;">
+      Gross&nbsp;=&nbsp;Net&nbsp;+&nbsp;|Respiration| &nbsp;&nbsp;&nbsp;
+      <span style="font-weight:normal;">(equivalently: light&nbsp;slope&nbsp;&minus;&nbsp;dark&nbsp;slope, since the dark slope is negative)</span>
+    </p>
+    <p class="mb-2">
+      This assumes that dark respiration is representative of respiration occurring simultaneously
+      during illumination. In reality, light-dependent O&#8322; uptake (photorespiration, Mehler reaction,
+      chlororespiration) can differ from dark respiration. True gross O&#8322; evolution can only be measured
+      directly using <sup>18</sup>O&#8322; isotope labeling combined with MIMS
+      (<a href="https://doi.org/10.1104/pp.58.3.336" target="_blank" rel="noopener">Radmer&nbsp;&amp;&nbsp;Kok,&nbsp;1976</a>).
+    </p>
+    <p class="mb-2" style="font-size:0.9em; color:#555;">
+      <strong>Note on terminology:</strong> the terms &ldquo;net&rdquo; and &ldquo;gross&rdquo; can carry different meanings
+      in different contexts. In biochemistry, &ldquo;gross&rdquo; (or &ldquo;true&rdquo;) photosynthesis sometimes refers to total
+      carboxylation (V<sub>c</sub>), while &ldquo;net photosynthesis&rdquo; = carboxylation &minus; photorespiration &minus; dark respiration
+      (<a href="https://doi.org/10.1111/pce.12569" target="_blank" rel="noopener">Wohlfahrt&nbsp;&amp;&nbsp;Gu,&nbsp;2015</a>).
+      In ecosystem science, Gross Primary Production (GPP) = carboxylation &minus; photorespiration, excluding dark respiration
+      (<a href="https://doi.org/10.1111/pce.12569" target="_blank" rel="noopener">ibid.</a>).
+      In this tool &mdash; as is standard in MIMS gas-exchange studies
+      (<a href="https://doi.org/10.3389/fpls.2020.01302" target="_blank" rel="noopener">Burlacot&nbsp;et&nbsp;al.,&nbsp;2020</a>)
+      &mdash; &ldquo;Net&rdquo; is the measured rate and &ldquo;Gross&rdquo; is the rate corrected for dark respiration.
+    </p>
+
+    <hr style="margin:0.8em 0;">
+
     <p class="mb-1"><strong>Calibration of MIMS signals</strong></p>
     <p class="mb-2">
       Calibration is done by linear regression between measured signal and known concentration:
@@ -216,41 +275,30 @@
   <div class="card shadow-sm">
     <div class="card-body bg-light">
       <div class="row">
-        <div class="col-md-7 mb-3">
+        <div class="col-md-7 mb-2">
           <label for="normalize-by-select" class="form-label font-weight-bold">Reference Signal (e.g., Argon):</label>
           <select id="normalize-by-select" class="form-control"></select>
           <small class="text-muted">Select the chemically inert gas used to track instrument sensitivity.</small>
         </div>
-        <div class="col-md-5 mb-3">
+        <div class="col-md-5 mb-2">
           <label for="norm-timepoint" class="form-label font-weight-bold">Baseline Time Point (min):</label>
           <input type="number" id="norm-timepoint" class="form-control" value="" step="any" placeholder="auto">
           <small class="text-muted">Time where the signal is most stable. Defaults to the first recorded time point.</small>
         </div>
       </div>
 
-      <div class="mt-2" id="how-it-works-accordion">
-        <div class="card mb-0 border-0">
-          <div class="card-header bg-white p-0 border rounded" id="how-it-works-heading">
-            <button class="btn btn-link btn-block text-left text-secondary small font-weight-bold py-2 px-3 collapsed"
-                    type="button"
-                    data-toggle="collapse"
-                    data-target="#how-it-works-body"
-                    aria-expanded="false"
-                    aria-controls="how-it-works-body">
-              &#8505;&#65039; How does drift compensation work <span class="float-right" style="font-size:0.85em;">&#9660;</span>
-            </button>
-          </div>
-          <div id="how-it-works-body" class="collapse" aria-labelledby="how-it-works-heading" data-parent="#how-it-works-accordion">
-            <div class="card-body bg-white border border-top-0 rounded-bottom small text-secondary pt-2">
-              <ul class="mb-0 pl-3">
-                <li>The <strong>Reference Signal</strong> is self-normalized to its value at your chosen <strong>Baseline Time</strong> (setting it to 1.0 at that moment).</li>
-                <li>This creates a &ldquo;drift factor&rdquo; that is applied to all other signals.</li>
-                <li>This compensates for changes in vacuum pressure or filament temperature while <strong>preserving the original magnitude</strong> of your data.</li>
-              </ul>
-            </div>
-          </div>
+      <details class="mt-0">
+        <summary style="cursor:pointer; font-weight:bold; color:#0a3c58; padding:0.35em 0; font-size:0.92em;">
+          How does drift compensation work &#9660;
+        </summary>
+        <div class="card card-body mt-1" style="font-size:0.92em; background:#f8f9fa;">
+          <ul class="mb-0">
+            <li>The <strong>Reference Signal</strong> is self-normalized to its value at your chosen <strong>Baseline Time</strong> (setting it to 1.0 at that moment).</li>
+            <li>This creates a &ldquo;drift factor&rdquo; that is applied to all other signals.</li>
+            <li>This compensates for changes in vacuum pressure or filament temperature while <strong>preserving the original magnitude</strong> of your data.</li>
+          </ul>
         </div>
-      </div>
+      </details>
 
       <div id="norm-timepoint-error" style="color:red; margin-top:10px; font-weight:bold;"></div>
       <div class="mt-3">
@@ -305,7 +353,7 @@
 <!-- Photosynthesis mode toggle + pre-select (shown with step 6) -->
 <div id="photo-mode-row" style="display:none; align-items:center; gap:0.5em; flex-wrap:wrap; margin-bottom:0.4em;">
   <button id="photo-mode-btn" type="button" class="btn btn-outline-success btn-sm" onclick="togglePhotoMode()">&#127807; Photosynthesis rates</button>
-  <small class="text-muted">Mark regressions as Light / Dark to calculate net &amp; gross photosynthesis and respiration rates.</small>
+  <small class="text-muted">Mark regressions as Light / Dark to calculate Net (measured in light), Respiration (measured in dark), and Gross (light &minus; dark) rates.</small>
   <span id="photo-preselect-group" style="display:none; align-items:center; gap:0.4em;">
     <span class="text-muted small border-left pl-2">Tag new as:</span>
     <div class="btn-group btn-group-sm" role="group">
@@ -317,9 +365,45 @@
 </div>
 
 <!-- Results tabs (shown when regressions exist) -->
-<div id="results-tabs-container" style="display:none; margin-top:10px;">
+<div id="results-tabs-container" style="display:none; margin-top:16px;">
 
-  <!-- Bootstrap 4 tabs -->
+  <!-- Tab bar with prominent styling -->
+  <style>
+    #resultsTabs {
+      background: linear-gradient(135deg, #e8edf2 0%, #dce3ec 100%);
+      border-radius: 8px 8px 0 0;
+      padding: 6px 8px 0 8px;
+      border: 1px solid #c8d0da;
+      border-bottom: none;
+    }
+    #resultsTabs .nav-item { margin-bottom: -1px; }
+    #resultsTabs .nav-link {
+      color: #495057;
+      font-weight: 600;
+      font-size: 0.9em;
+      padding: 0.55em 1em;
+      border: 1px solid transparent;
+      border-radius: 6px 6px 0 0;
+      transition: background 0.15s, color 0.15s;
+    }
+    #resultsTabs .nav-link:hover:not(.active) {
+      background: rgba(255,255,255,0.6);
+      color: #212529;
+    }
+    #resultsTabs .nav-link.active {
+      background: #ffffff;
+      color: #0a3c58;
+      border-color: #c8d0da #c8d0da #fff;
+      font-weight: 700;
+    }
+    #mims-results-tab-content {
+      border: 1px solid #c8d0da;
+      border-top: none;
+      border-radius: 0 0 8px 8px;
+      background: #ffffff;
+      padding: 14px 12px 8px 12px;
+    }
+  </style>
   <ul class="nav nav-tabs" id="resultsTabs" role="tablist">
     <li class="nav-item">
       <a class="nav-link" id="tab-reg-link" data-toggle="tab" href="#tab-regression" role="tab">Regression coefficients</a>
@@ -341,7 +425,7 @@
     </li>
   </ul>
 
-  <div class="tab-content" style="padding:14px 0 0 0;">
+  <div class="tab-content" id="mims-results-tab-content">
     <div class="tab-pane fade" id="tab-regression" role="tabpanel">
       <div id="regression-results-table"></div>
     </div>
@@ -364,20 +448,33 @@
 
 </div>
 
-<!-- Calibration & Unit Conversion (populated by JS) -->
-<div style="border-top:2px solid #dee2e6; margin-top:2rem; margin-bottom:0.5rem;"></div>
-<div id="calibration-section" style="display:none;"></div>
-
-<!-- Normalisation Factor (populated by JS) -->
-<div id="normfactor-section" style="display:none;"></div>
-
+<!-- Optional: Calibration & Normalisation (grouped, subdued) -->
+<div id="optional-settings-wrapper" style="display:none; margin-top:1.2em;">
+  <details id="optional-settings-details">
+    <summary style="cursor:pointer; font-weight:600; color:#6c757d; padding:0.35em 0; font-size:0.93em;">
+      Optional: Calibration &amp; Normalisation &#9660;
+    </summary>
+    <div style="margin-top:0.5em;">
+      <div id="calibration-section"></div>
+      <div id="normfactor-section"></div>
+    </div>
+  </details>
+</div>
 <br>
 
 <!-- Step 7: Summary XLSX download -->
 <div id="xlsx-download-section" style="display:none;">
-  <p><b>7. Download summary .XLSX file</b>
-  <br><small class="text-muted">Includes raw data, normalized data and regression coefficients for all selected intervals.</small></p>
-  <button id="download-xlsx" class="btn btn-success">Download summary .XLSX file</button>
+  <div class="card shadow-sm" style="border-left:4px solid #28a745;">
+    <div class="card-body" style="background:#f0fff4;">
+      <div class="d-flex flex-wrap align-items-center justify-content-between" style="gap:0.75em;">
+        <div>
+          <p class="mb-0 font-weight-bold" style="font-size:1.05em;">7. Download summary .XLSX file</p>
+          <small class="text-muted">Includes raw data, normalized data, regression coefficients and plots for all selected intervals.</small>
+        </div>
+        <button id="download-xlsx" class="btn btn-success btn-lg" style="white-space:nowrap;">&#128229; Download .XLSX</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Interpretation guide (shown by JS after normalized plot is displayed) -->
@@ -387,8 +484,9 @@
   </summary>
   <div class="card card-body" style="font-size:0.92em; background:#f8f9fa; margin-top:0.5em;">
     <ul class="mb-0">
-      <li>A <strong>rising O&#8322; signal</strong> (m/z 32) after light onset = net photosynthetic oxygen evolution; the regression slope gives the gross photosynthetic rate. A <strong>falling O&#8322; signal</strong> in darkness = respiratory oxygen consumption.</li>
+      <li>A <strong>rising O&#8322; signal</strong> (m/z 32) after light onset reflects <strong>net photosynthesis</strong> &mdash; the balance of photosynthetic O&#8322; evolution and simultaneous respiratory O&#8322; consumption. A <strong>falling O&#8322; signal</strong> in darkness reflects <strong>respiration</strong> (O&#8322; consumption).</li>
       <li>A <strong>falling CO&#8322; signal</strong> (m/z 44) during illumination indicates net carbon fixation by photosynthesis. A rising CO&#8322; in the dark = respiratory CO&#8322; release.</li>
+      <li>When <em>Photosynthesis rates</em> mode is enabled: <strong>Net rate</strong> = slope measured in light (apparent photosynthesis); <strong>Gross rate</strong> = Net + |Respiration| (light slope corrected for dark respiration). See the <em>&ldquo;How to use&rdquo;</em> section above for a detailed explanation of these terms.</li>
       <li><strong>Normalization to Ar</strong> (m/z 40) is essential &mdash; argon is chemically inert, so any change in the Ar signal reflects instrumental drift or temperature fluctuations. Normalizing to Ar removes these artifacts.</li>
       <li>The <strong>linear regression slope</strong> over a selected time window gives the gas exchange rate in normalized signal units per minute. Compare slopes between conditions &mdash; do not compare raw absolute values between separate runs.</li>
       <li>To select a regression window: zoom in on the normalized plot to the desired time range, then click <em>Find linear regressions for current zoom</em>.</li>

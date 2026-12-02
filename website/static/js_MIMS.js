@@ -601,6 +601,20 @@ function toggleClickMode() {
     btn.classList.toggle('btn-outline-warning', !clickRegressionMode);
     btn.textContent = clickRegressionMode ? '🎯 Click mode ON — click a plot to place regression' : '🎯 Click mode';
   }
+  // Highlight plot containers when click mode is active
+  ['raw-container', 'normalized-container'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      if (clickRegressionMode) {
+        el.style.border     = '2px solid #ffc107';
+        el.style.boxShadow  = '0 0 0 3px rgba(255,193,7,0.3)';
+      } else {
+        el.style.border     = '';
+        el.style.boxShadow  = '';
+      }
+      el.style.transition = 'border 0.2s, box-shadow 0.2s';
+    }
+  });
 }
 
 document.getElementById('confirm-selection-button').addEventListener('click', function() {
@@ -1437,9 +1451,9 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
             'Light start (min)': parseFloat(light.start_time.toFixed(2)),
             'Light end (min)':   parseFloat(light.end_time.toFixed(2)),
             'Dark #': paired ? paired.selectionId : '',
-            'Net slope (r.u./min)':   typeof net   === 'number' ? net   : null,
-            'Resp. slope (r.u./min)': typeof resp  === 'number' ? resp  : null,
-            'Gross slope (r.u./min)': typeof gross === 'number' ? gross : null,
+            'Net slope, measured in light (r.u./min)':   typeof net   === 'number' ? net   : null,
+            'Resp. slope, measured in dark (r.u./min)': typeof resp  === 'number' ? resp  : null,
+            'Gross slope, light-dark (r.u./min)': typeof gross === 'number' ? gross : null,
           };
           if (hasCal) {
             const u = cal.unit || 'r.u.';
@@ -1513,9 +1527,9 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
               'Dark #':            paired ? paired.selectionId : '',
             };
             if (isMultiNorm) row['Sample'] = rcLight ? (rcLight.sampleName || '') : '';
-            row['Net rate']   = sanitizeCell(net);
-            row['Resp. rate'] = sanitizeCell(resp);
-            row['Gross rate'] = sanitizeCell(gross);
+            row['Net rate (measured in light)']   = sanitizeCell(net);
+            row['Resp. rate (measured in dark)'] = sanitizeCell(resp);
+            row['Gross rate (light-dark)'] = sanitizeCell(gross);
             row['Unit']       = unit;
             rcPhotoRows.push(row);
           });
@@ -1752,21 +1766,21 @@ function renderPhotoRates() {
 
   let html = `
   <p class="text-muted small mb-2">
-    <strong>Net rate</strong> = light slope &nbsp;|&nbsp;
-    <strong>Respiration</strong> = dark slope &nbsp;|&nbsp;
-    <strong>Gross rate</strong> = light slope &minus; dark slope<br>
+    <strong>Net</strong> (measured in light) = light slope &nbsp;|&nbsp;
+    <strong>Respiration</strong> (measured in dark) = dark slope &nbsp;|&nbsp;
+    <strong>Gross</strong> (light &minus; dark) = light slope &minus; dark slope = Net + |Respiration|<br>
     Dark regression paired with nearest light regression (by time). All slopes from normalized signal.
   </p>
   <div class="table-responsive">
-  <table class="table table-sm table-bordered" style="font-size:0.85em;">
+  <table class="table table-sm table-bordered" style="font-size:0.88em;">
     <thead class="thead-light">
       <tr>
         <th>Signal</th>
         <th>Light #</th><th>Light window (min)</th>
         <th>Dark #</th><th>Dark window (min)</th>
-        <th>Net (r.u./min)</th>
-        <th>Respiration (r.u./min)</th>
-        <th>Gross (r.u./min)</th>
+        <th>Net<br><small class="text-muted font-weight-normal">measured in light</small><br><small class="text-muted font-weight-normal">(r.u./min)</small></th>
+        <th>Respiration<br><small class="text-muted font-weight-normal">measured in dark</small><br><small class="text-muted font-weight-normal">(r.u./min)</small></th>
+        <th>Gross<br><small class="text-muted font-weight-normal">light &minus; dark</small><br><small class="text-muted font-weight-normal">(r.u./min)</small></th>
         ${hasAnyCal ? '<th>Net (cal.)</th><th>Resp. (cal.)</th><th>Gross (cal.)</th>' : ''}
         ${hasNorm ? `<th>Net / ${nfUnit}</th><th>Resp. / ${nfUnit}</th><th>Gross / ${nfUnit}</th>` : ''}
         ${hasNorm && mimsNormFactor.mode === 'multi' ? '<th>Sample</th>' : ''}
@@ -1884,9 +1898,9 @@ function renderPhotoRatePlots() {
       });
 
       const traces = [
-        mkTrace('Net', netY, hoverNet, COLOR_NET, 'circle-open'),
-        mkTrace('Respiration', respY, hoverResp, COLOR_RESP, 'square-open'),
-        mkTrace('Gross', grossY, hoverGross, COLOR_GROSS, 'diamond-open')
+        mkTrace('Net (measured)', netY, hoverNet, COLOR_NET, 'circle-open'),
+        mkTrace('Respiration (dark)', respY, hoverResp, COLOR_RESP, 'square-open'),
+        mkTrace('Gross (light\u2212dark)', grossY, hoverGross, COLOR_GROSS, 'diamond-open')
       ];
 
       Plotly.newPlot(safeId, traces, {
@@ -2016,9 +2030,9 @@ function renderCalibratedPlots() {
             marker: { size: 12, color, symbol, line: { width: 2.5, color } }
           });
           Plotly.newPlot(safePhId, [
-            mkT('Net', netY, hNet, COLOR_NET, 'circle-open'),
-            mkT('Respiration', respY, hResp, COLOR_RESP, 'square-open'),
-            mkT('Gross', grossY, hGross, COLOR_GROSS, 'diamond-open')
+            mkT('Net (measured)', netY, hNet, COLOR_NET, 'circle-open'),
+            mkT('Respiration (dark)', respY, hResp, COLOR_RESP, 'square-open'),
+            mkT('Gross (light\u2212dark)', grossY, hGross, COLOR_GROSS, 'diamond-open')
           ], {
             title: { text: `${signal} — photosynthesis rates (${unit}/min)`, font: { size: 15, color: '#2c3e50' }, x: 0.5 },
             paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
@@ -2140,27 +2154,35 @@ function renderSlopeCharts() {
 // ======================
 // 11) Calibration & Unit Conversion
 // ======================
+function _updateOptionalSettingsWrapper() {
+  const wrapper = document.getElementById('optional-settings-wrapper');
+  if (!wrapper) return;
+  const cal  = document.getElementById('calibration-section');
+  const norm = document.getElementById('normfactor-section');
+  const hasContent = (cal && cal.innerHTML.trim()) || (norm && norm.innerHTML.trim());
+  wrapper.style.display = hasContent ? '' : 'none';
+}
+
 function renderCalibrationSection() {
   const calDiv = document.getElementById('calibration-section');
   if (!calDiv) return;
 
   if (regressionResults.length === 0) {
-    calDiv.style.display = 'none';
     calDiv.innerHTML = '';
+    _updateOptionalSettingsWrapper();
     return;
   }
 
   const uniqueSignals = [...new Set(regressionResults.map(r => r.signal))];
-  calDiv.style.display = 'block';
 
   let html = `
-  <div class="card shadow-sm mt-3" id="calibration-card">
-    <div class="card-header d-flex justify-content-between align-items-center"
-         style="background:#f0fff4; cursor:pointer;"
+  <div class="card mt-2" id="calibration-card" style="border-color:#dee2e6;">
+    <div class="card-header d-flex justify-content-between align-items-center py-2"
+         style="background:#f8f9fa; cursor:pointer; font-size:0.93em;"
          data-toggle="collapse" data-target="#calibration-body" aria-expanded="false">
       <span>
         <strong>Unit Conversion &amp; Calibration</strong>
-        <span class="text-muted ml-2 small">Optional — convert slopes to real concentration or rate units</span>
+        <span class="text-muted ml-2 small">convert slopes to real concentration or rate units</span>
       </span>
       <span class="small">&#9660;</span>
     </div>
@@ -2261,6 +2283,7 @@ function renderCalibrationSection() {
   </div>`;
 
   calDiv.innerHTML = html;
+  _updateOptionalSettingsWrapper();
 }
 
 function updateCalibrationInputs(_signal, safeId) {
@@ -2385,11 +2408,10 @@ function renderNormFactorSection() {
   if (!div) return;
 
   if (regressionResults.length === 0) {
-    div.style.display = 'none';
     div.innerHTML = '';
+    _updateOptionalSettingsWrapper();
     return;
   }
-  div.style.display = 'block';
 
   const active = mimsNormFactor != null;
   const bodyEl = document.getElementById('normfactor-body');
@@ -2461,13 +2483,13 @@ function renderNormFactorSection() {
     <p class="text-muted small mt-1 mb-0">Tip: intervals are matched by regression midpoint time. Overlapping intervals use the first match.</p>`;
 
   div.innerHTML = `
-  <div class="card shadow-sm mt-3">
-    <div class="card-header d-flex justify-content-between align-items-center"
-         style="background:#f5f0ff; cursor:pointer;"
+  <div class="card mt-2" style="border-color:#dee2e6;">
+    <div class="card-header d-flex justify-content-between align-items-center py-2"
+         style="background:#f8f9fa; cursor:pointer; font-size:0.93em;"
          data-toggle="collapse" data-target="#normfactor-body" aria-expanded="${wasOpen ? 'true' : 'false'}">
       <span>
         <strong>Normalise rates by sample property</strong>
-        <span class="text-muted ml-2 small">Optional — divide by dry weight, cell count, OD, volume, etc.</span>
+        <span class="text-muted ml-2 small">divide by dry weight, cell count, OD, volume, etc.</span>
         ${activeBadge}
       </span>
       <span class="small">&#9660;</span>
@@ -2497,6 +2519,7 @@ function renderNormFactorSection() {
       </div>
     </div>
   </div>`;
+  _updateOptionalSettingsWrapper();
 }
 
 function applyNormFactor() {
@@ -2783,9 +2806,9 @@ function renderRecalcTab() {
         };
 
         const traces = [
-          ...mkPhotoTraces('net',   'Net',         COLOR_NET,   'circle-open'),
-          ...mkPhotoTraces('resp',  'Respiration', COLOR_RESP,  'square-open'),
-          ...mkPhotoTraces('gross', 'Gross',       COLOR_GROSS, 'diamond-open')
+          ...mkPhotoTraces('net',   'Net (measured)',         COLOR_NET,   'circle-open'),
+          ...mkPhotoTraces('resp',  'Respiration (dark)', COLOR_RESP,  'square-open'),
+          ...mkPhotoTraces('gross', 'Gross (light\u2212dark)',       COLOR_GROSS, 'diamond-open')
         ];
 
         Plotly.newPlot(safeId, traces, {
