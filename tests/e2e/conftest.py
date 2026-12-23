@@ -22,7 +22,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parent.parent.parent  # Flask_server/
 FIXTURES = ROOT / "tests" / "fixtures"
-PORT = 5099
+PORT = int(os.environ.get("E2E_PORT", "5099"))   # override to run several e2e sessions in parallel
 
 
 def _port_open(port, host="127.0.0.1"):

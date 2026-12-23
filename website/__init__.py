@@ -497,6 +497,7 @@ def create_app(*, testing=False):
     from .sigma_analysis import sigma_bp
     from .pbr_analysis import pbr_analysis_bp
     from .fluorescence_annotation import fluorescence_annotation
+    from .xlsx_export import xlsx_export
 
     app.register_blueprint(views, url_prefix='/')
     app.register_blueprint(auth, url_prefix='/')
@@ -523,6 +524,7 @@ def create_app(*, testing=False):
     app.register_blueprint(sigma_bp, url_prefix='/')
     app.register_blueprint(pbr_analysis_bp, url_prefix='/')
     app.register_blueprint(fluorescence_annotation, url_prefix='/')
+    app.register_blueprint(xlsx_export, url_prefix='/')  # shared Excel builder (/api/export_xlsx)
 
     # ── Stocks app (optional — loaded when stocks package is importable) ─────
     _stocks_path = os.environ.get('STOCKS_APP_PATH')
