@@ -29,6 +29,9 @@ N_CURVES = 12
 
 def _run_multicurve(page, fluorometer, fixture, n=N_CURVES, timeout=120000):
     """Upload a multi-curve file, keep the first n curves, run the batch pass."""
+    # The fixed cookie banner covers modal buttons; dismiss it as a user would.
+    if page.locator("#cookie-consent-banner").is_visible():
+        page.locator("#cookie-got-it-btn").click()
     page.select_option("#fluorometer", fluorometer)
     page.locator("#ojip-files").set_input_files(str(FIXTURES / fixture))
     page.locator("#analyze-btn").click()
@@ -41,7 +44,7 @@ def _run_multicurve(page, fluorometer, fixture, n=N_CURVES, timeout=120000):
     page.locator("#mc-analyze-btn").click()
     page.wait_for_function(
         """(n) => Array.isArray(paramMatrix) && paramMatrix.length === n
-                  && paramMatrix.every(r => r)""",
+                  && paramMatrix.filter(Boolean).length === n""",
         arg=n, timeout=timeout)
     rows = page.evaluate("paramMatrix.filter(r => r && !r.error)")
     assert len(rows) == n, [r for r in page.evaluate("paramMatrix") if r.get("error")]

@@ -1151,6 +1151,13 @@ function _grpFiles() {
   return m;
 }
 
+// Sample SD (n−1), identical to Excel STDEV.S. Single source for every group SD in
+// this tool (charts and exports). n < 2 → 0 (no spread can be estimated).
+function _sampleSD(vals, mu) {
+  if (vals.length < 2) return 0;
+  return Math.sqrt(vals.reduce(function(s, v) { return s + (v - mu) * (v - mu); }, 0) / (vals.length - 1));
+}
+
 function calcGroupTraceStats() {
   var grpFilesMap = _grpFiles();
   var t = skData.raw_time;
@@ -1163,7 +1170,7 @@ function calcGroupTraceStats() {
     for (var j = 0; j < n_pts; j++) {
       var vals = arrs.map(function(a) { return a[j]; }).filter(function(v) { return v != null && isFinite(v); });
       var mu   = vals.length ? vals.reduce(function(s, v) { return s + v; }, 0) / vals.length : null;
-      var sd   = mu !== null ? Math.sqrt(vals.reduce(function(s, v) { return s + (v - mu) * (v - mu); }, 0) / vals.length) : null;
+      var sd   = mu !== null ? _sampleSD(vals, mu) : null;
       means.push(mu); sds.push(sd);
     }
     st[grp] = { files: files, means: means, sds: sds };
@@ -1186,7 +1193,7 @@ function calcGroupDerivedStats(metric) {
     for (var j = 0; j < n_pts; j++) {
       var vals = arrs.map(function(a) { return a[j]; }).filter(function(v) { return v != null && isFinite(v); });
       var mu   = vals.length ? vals.reduce(function(s, v) { return s + v; }, 0) / vals.length : null;
-      var sd   = mu !== null ? Math.sqrt(vals.reduce(function(s, v) { return s + (v - mu) * (v - mu); }, 0) / vals.length) : null;
+      var sd   = mu !== null ? _sampleSD(vals, mu) : null;
       means.push(mu); sds.push(sd);
     }
     st[grp] = { files: files, means: means, sds: sds };
@@ -1206,7 +1213,7 @@ function calcGroupSummaryStats() {
       }).filter(function(v) { return v != null && isFinite(v); });
       if (!vals.length) return;
       var mu = vals.reduce(function(s, v) { return s + v; }, 0) / vals.length;
-      var sd = Math.sqrt(vals.reduce(function(s, v) { return s + (v - mu) * (v - mu); }, 0) / vals.length);
+      var sd = _sampleSD(vals, mu);
       st[grp].params[k] = { mean: mu, sd: sd, n: vals.length };
     });
   });
@@ -1256,7 +1263,7 @@ function _buildGrpTracesChartConfig(exportPtToPx) {
     for (var j = 0; j < n_pts; j++) {
       var vals = arrs.map(function(a) { return a[j]; }).filter(function(v) { return v != null && isFinite(v); });
       var mu   = vals.length ? vals.reduce(function(sum, v) { return sum + v; }, 0) / vals.length : null;
-      var sd   = mu !== null ? Math.sqrt(vals.reduce(function(sum, v) { return sum + (v - mu) * (v - mu); }, 0) / vals.length) : null;
+      var sd   = mu !== null ? _sampleSD(vals, mu) : null;
       means.push(mu); sds.push(sd);
     }
     var c      = _skPubColor(gi, grpNames.length);
@@ -1581,7 +1588,7 @@ function calcGroupStStats(metric) {
       }).filter(function(v) { return v != null; });
       if (!vals.length) return;
       var mu = vals.reduce(function(s, v) { return s + v; }, 0) / vals.length;
-      var sd = Math.sqrt(vals.reduce(function(s, v) { return s + (v - mu) * (v - mu); }, 0) / vals.length);
+      var sd = _sampleSD(vals, mu);
       stats[grp][phLabel] = { mean: mu, sd: sd, n: vals.length };
     });
   });

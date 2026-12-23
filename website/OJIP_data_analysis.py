@@ -4151,9 +4151,7 @@ def ojip_add_charts():
     group_export = data.get('group_export')
     params_table = data.get('params_table')   # {header: [...], rows: [[...]]}
 
-    summary_fname  = f'{file_stem}_summary.xlsx'
-    summary_full   = os.path.join(UPLOAD_FOLDER, summary_fname)
-    summary_static = f'uploads/{summary_fname}'
+    summary_fname  = f'{file_stem}_analysis.xlsx'
 
     try:
         wb = Workbook()
@@ -4221,6 +4219,10 @@ def ojip_add_charts():
                     hdr += [f'{g} mean', f'{g} SD', f'{g} N']
                 ws_st.append(hdr)
                 for p in param_order:
+                    # Text parameters (FJ_ref, …) and parameters without any valid value
+                    # have no group statistics — don't write empty rows for them.
+                    if not any(grp_stats.get(g, {}).get('params', {}).get(p) for g in grp_names):
+                        continue
                     stat_row = [param_labels.get(p, p)]
                     for g in grp_names:
                         s = grp_stats.get(g, {}).get('params', {}).get(p)
@@ -4285,8 +4287,11 @@ def ojip_add_charts():
             for line in methods_text.split('\n'):
                 ws_meth.append([line])
 
-        wb.save(summary_full)
-        return jsonify({'status': 'success', 'xlsx_path': summary_static})
+        # Privacy: never publish results under static/ — return the bytes inline.
+        buf = io.BytesIO()
+        wb.save(buf)
+        return jsonify({'status': 'success', 'filename': summary_fname,
+                        'xlsx_b64': base64.b64encode(buf.getvalue()).decode('ascii')})
     except Exception:
         import traceback; traceback.print_exc()
         return jsonify({'status': 'error', 'message': 'An internal server error occurred.'}), 500

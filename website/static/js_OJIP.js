@@ -863,9 +863,7 @@ const MC = (() => {
             const count = vals.length;
             const mean = vals.reduce((s, v) => s + v, 0) / count;
             // Sample SD (n-1 denominator) for biological replicates
-            const sd = count > 1
-              ? Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / (count - 1))
-              : 0;
+            const sd = _sampleSD(vals, mean);
             meanLineData.push({ x: xVal, y: mean });
             errorBarData.push({ x: xVal, y: mean, yMin: mean - sd, yMax: mean + sd, _n: count, _sd: sd });
           }
@@ -2030,21 +2028,32 @@ const MC = (() => {
     if (!paramMatrix) return;
     const paramKeys = _activeParamKeys();
     const refActive = _refFM.active;
+    // RFC 4180 field: quote when needed, double embedded quotes.
+    const csvField = v => {
+      const t = v == null ? '' : String(v);
+      return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
     const header = ['index', 'name', 'timestamp', ...paramKeys.map(k => PARAM_LABELS[k] || k)];
     if (refActive) header.push('FM (own)');
-    const rows = [header.join(',')];
+    header.push('status');   // 'OK' or 'ERROR: …' — parameter columns stay numeric/blank
+    const rows = [header.map(csvField).join(',')];
     for (const r of paramMatrix) {
       if (!r) continue;
+      const fields = [r.slot + 1, r.name];
       if (r.error) {
-        rows.push(`${r.slot + 1},"${r.name}","","ERROR: ${r.error}"`);
-        continue;
+        fields.push('', ...paramKeys.map(() => ''));
+        if (refActive) fields.push('');
+        fields.push(`ERROR: ${r.error}`);
+      } else {
+        const ts = mcDataset?.curves.find(c => c.index === _slotToIndex(r.slot))?.timestamp || '';
+        fields.push(ts, ...paramKeys.map(k => r[k] ?? ''));
+        if (refActive) fields.push(r._FM_own ?? '');
+        fields.push('OK');
       }
-      const ts = mcDataset?.curves.find(c => c.index === _slotToIndex(r.slot))?.timestamp || '';
-      const vals = paramKeys.map(k => r[k] ?? '');
-      if (refActive) vals.push(r._FM_own ?? '');
-      rows.push([r.slot + 1, `"${r.name}"`, `"${ts}"`, ...vals].join(','));
+      rows.push(fields.map(csvField).join(','));
     }
-    const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+    // UTF-8 BOM so Excel decodes φP₀, ψE₀, M₀ … correctly.
+    const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${mcDataset?.stem || 'ojip'}_params.csv`;
@@ -3535,9 +3544,7 @@ const MC = (() => {
         const vals = pts.filter(p => p.x === xVal).map(p => p.y);
         if (!vals.length) { html += '<td class="text-center text-muted">-</td>'; continue; }
         const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
-        const sd = vals.length > 1
-          ? Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / (vals.length - 1))
-          : 0;
+        const sd = _sampleSD(vals, mean);
         html += `<td class="text-center text-nowrap">${mean.toPrecision(4)} &pm; ${sd.toPrecision(3)}`;
         html += `<br><span class="text-muted" style="font-size:0.85em;">n=${vals.length}</span></td>`;
       }
@@ -3568,9 +3575,7 @@ const MC = (() => {
         const vals = pts.filter(p => p.x === xVal).map(p => p.y);
         if (!vals.length) return '-';
         const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
-        const sd = vals.length > 1
-          ? Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / (vals.length - 1))
-          : 0;
+        const sd = _sampleSD(vals, mean);
         return `${mean.toPrecision(4)} \u00b1 ${sd.toPrecision(3)} (n=${vals.length})`;
       });
       return [gv, ...cells].join('\t');
@@ -6195,6 +6200,13 @@ function checkGroupsReady() {
   }
 }
 
+// Sample SD (n−1), identical to Excel STDEV.S. Single source for every group/replicate
+// SD in this tool (charts, tables, exports). n < 2 → 0 (no spread can be estimated).
+function _sampleSD(vals, mu) {
+  if (vals.length < 2) return 0;
+  return Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / (vals.length - 1));
+}
+
 // ── group statistics ──────────────────────────────────────────────────────
 function calcGroupStats() {
   const grpFiles = {};
@@ -6212,7 +6224,7 @@ function calcGroupStats() {
       for (let j = 0; j < len; j++) {
         const vals = arrs.map(a => a[j]).filter(v => v != null && isFinite(v));
         const mu   = vals.reduce((s, v) => s + v, 0) / vals.length;
-        const sd   = Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / vals.length);
+        const sd   = _sampleSD(vals, mu);
         means.push(mu); sds.push(sd);
       }
       stats[grp].curves[nm] = { means, sds };
@@ -6224,7 +6236,7 @@ function calcGroupStats() {
       const vals = files.map(f => paramData[f]?.[p]).filter(v => v != null && isFinite(v));
       if (!vals.length) continue;
       const mu = vals.reduce((s, v) => s + v, 0) / vals.length;
-      const sd = Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / vals.length);
+      const sd = _sampleSD(vals, mu);
       stats[grp].params[p] = { mean: mu, sd, n: vals.length };
     }
   }
@@ -7639,10 +7651,7 @@ async function downloadXlsxWithCharts() {
       return;
     }
     if (result.status === 'error') throw new Error(result.message);
-    const dlA  = document.createElement('a');
-    dlA.href     = '/static/' + result.xlsx_path;
-    dlA.download = (ojipData.file_stem || 'OJIP') + '_analysis.xlsx';
-    dlA.click();
+    _downloadXlsxB64(result.xlsx_b64, result.filename || ((ojipData.file_stem || 'OJIP') + '_analysis.xlsx'));
   } catch (err) {
     console.error('[OJIP export] fetch threw:', err);
     alert('Chart export failed: ' + err.message);
@@ -7650,6 +7659,19 @@ async function downloadXlsxWithCharts() {
     link.style.pointerEvents = '';
     link.innerHTML = '<i class="fa fa-download"></i> Download .xlsx';
   }
+}
+
+// Download a workbook returned inline as base64 (server never stores result files).
+function _downloadXlsxB64(b64, filename) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 // ── export to statistics page ─────────────────────────────────────────────

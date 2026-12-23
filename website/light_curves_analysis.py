@@ -364,7 +364,7 @@ def lc_export():
     Build summary xlsx from client-supplied JSON.
     Receives: {files, step_data, params, raw_curves, light_intensities,
                raw_time_us, file_stem, group_export, charts}
-    Returns:  {status, xlsx_path}
+    Returns:  {status, filename, xlsx_b64}  (workbook built in memory, never written to disk)
     """
     data             = request.get_json(force=True)
     files            = data.get('files', [])
@@ -380,9 +380,7 @@ def lc_export():
     if not file_stem:
         file_stem = 'lc'
 
-    out_fname  = f'{file_stem}_lc_results.xlsx'
-    out_path   = os.path.join(UPLOAD_FOLDER, out_fname).replace('\\', '/')
-    out_static = f'uploads/{out_fname}'
+    out_fname  = f'{file_stem}_analysis.xlsx'
 
     try:
         wb = Workbook()
@@ -489,16 +487,17 @@ def lc_export():
             grp_stats    = group_export.get('stats', {})
             samples      = group_export.get('samples', [])
             param_order  = group_export.get('param_order', param_keys)
+            stats_order  = group_export.get('stats_order', param_order)
             grp_labels   = group_export.get('param_labels', param_labels)
             grp_names    = list(grp_stats.keys())
 
-            if grp_stats and param_order:
+            if grp_stats and stats_order:
                 ws_st = wb.create_sheet('Group_Statistics')
                 hdr   = ['Parameter']
                 for g in grp_names:
                     hdr += [f'{g} mean', f'{g} SD', f'{g} N']
                 ws_st.append(hdr)
-                for p in param_order:
+                for p in stats_order:
                     stat_row = [grp_labels.get(p, p)]
                     for g in grp_names:
                         s = (grp_stats.get(g) or {}).get('params', {}).get(p)
@@ -526,9 +525,11 @@ def lc_export():
             for line in methods_text.split('\n'):
                 ws_meth.append([line])
 
-        wb.save(out_path)
-        _cleanup_old_files(UPLOAD_FOLDER)
-        return jsonify({'status': 'success', 'xlsx_path': out_static})
+        # Privacy: never publish results under static/ — return the bytes inline.
+        buf = io.BytesIO()
+        wb.save(buf)
+        return jsonify({'status': 'success', 'filename': out_fname,
+                        'xlsx_b64': base64.b64encode(buf.getvalue()).decode('ascii')})
 
     except Exception:
         import traceback; traceback.print_exc()

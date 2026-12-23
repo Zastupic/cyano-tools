@@ -582,22 +582,22 @@ def ex_em_redirect():
 def eem_process():
     max_files = 100
 
-    # Collect excitation and emission wavelengths from form
+    # Collect excitation and emission wavelengths from form. Duplicates (same
+    # value typed twice, or 440 / 440.4 → 440) are dropped: they would only
+    # repeat the extraction and give duplicate chart IDs / export sheet names.
     ex_wls_requested = []
     em_wls_requested = []
     for i in range(1, 7):
-        v = request.form.get(f'ex_{i}', '').strip()
-        if v:
+        for key, target in ((f'ex_{i}', ex_wls_requested), (f'em_{i}', em_wls_requested)):
+            v = request.form.get(key, '').strip()
+            if not v:
+                continue
             try:
-                ex_wls_requested.append(int(float(v)))
+                wl = int(float(v))
             except ValueError:
-                pass
-        v = request.form.get(f'em_{i}', '').strip()
-        if v:
-            try:
-                em_wls_requested.append(int(float(v)))
-            except ValueError:
-                pass
+                continue
+            if wl not in target:
+                target.append(wl)
 
     try:
         norm_ex = int(float(request.form.get('ex_for_norm', 0) or 0))

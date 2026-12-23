@@ -691,8 +691,10 @@ def _process_aquapen(files, protocol_key, upload_folder):
             'ft':        proto['ft_labels'],
             'fv':        proto['fv_labels'],
             'npq':       proto['npq_labels'],
-            'npq_fmmax': proto['fm_labels'],   # same time axis as fm
-            'qn':        proto['fm_labels'],   # same time axis as fm
+            # Same pulses/time axis as fm, but labelled with their own prefix
+            # (like NPQ_L1, QP_L1, …) instead of the Fm labels.
+            'npq_fmmax': _relabel_fm_labels(proto['fm_labels'], 'NPQ_Fmmax'),
+            'qn':        _relabel_fm_labels(proto['fm_labels'], 'qN'),
             'qp':        proto['qp_labels'],
             'qy':        proto['qy_labels'],
             'etr':       proto['etr_labels'],
@@ -705,6 +707,11 @@ def _process_aquapen(files, protocol_key, upload_folder):
         'st_phases_meta': st_phases_meta,
         'state_transitions': st_result,
     }
+
+
+def _relabel_fm_labels(fm_labels, prefix):
+    """Fm pulse labels ('Fm', 'Fm_L1', …) → same pulses with another parameter prefix."""
+    return [prefix + lbl[2:] if lbl.startswith('Fm') else lbl for lbl in fm_labels]
 
 
 # ─── routes ──────────────────────────────────────────────────────────────────
@@ -893,7 +900,7 @@ def slow_kin_export():
                 ('fv', 'Fv', param_time, param_labels.get('fv')),
                 ('npq', 'NPQ (Fm)', param_time_npq, param_labels.get('npq')),
                 ('npq_fmmax', 'NPQ (Fm_max)', param_time, param_labels.get('npq_fmmax')),
-                ('qn', 'qN', param_time, param_labels.get('fm')),
+                ('qn', 'qN', param_time, param_labels.get('qn')),
                 ('qp', 'qP', param_time_npq, param_labels.get('qp')),
                 ('qy', 'Y(II)', param_time, param_labels.get('qy')),
                 ('etr', 'ETR', param_time, param_labels.get('etr')),

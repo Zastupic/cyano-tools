@@ -1186,7 +1186,7 @@ function calcGroupStats() {
     for (let j = 0; j < n_steps; j++) {
       const vals = etrArrs.map(a => a[j]).filter(v => v != null && isFinite(v));
       const mu   = vals.reduce((s, v) => s + v, 0) / (vals.length || 1);
-      const sd   = Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / (vals.length || 1));
+      const sd   = _sampleSD(vals, mu);
       means.push(mu); sds.push(sd);
     }
     st[grp].etr = { means, sds };
@@ -1196,11 +1196,18 @@ function calcGroupStats() {
       const vals = files.map(f => lcData.params[f]?.[k]).filter(v => v != null && isFinite(v));
       if (!vals.length) continue;
       const mu = vals.reduce((s, v) => s + v, 0) / vals.length;
-      const sd = Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / vals.length);
+      const sd = _sampleSD(vals, mu);
       st[grp].params[k] = { mean: mu, sd, n: vals.length };
     }
   }
   return st;
+}
+
+// Sample SD (n−1), identical to Excel STDEV.S. Single source for every group SD in
+// this tool (charts and export). n < 2 → 0 (no spread can be estimated).
+function _sampleSD(vals, mu) {
+  if (vals.length < 2) return 0;
+  return Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / (vals.length - 1));
 }
 
 // ── group raw fluorescence stats ──────────────────────────────────────────
@@ -1216,7 +1223,7 @@ function calcGroupRawStats() {
     for (let j = 0; j < n_t; j++) {
       const vals = arrs.map(a => a[j]).filter(v => v != null && isFinite(v));
       const mu   = vals.reduce((s, v) => s + v, 0) / (vals.length || 1);
-      const sd   = Math.sqrt(vals.reduce((s, v) => s + (v - mu) ** 2, 0) / (vals.length || 1));
+      const sd   = _sampleSD(vals, mu);
       means.push(mu); sds.push(sd);
     }
     st[grp] = { files, means, sds };
@@ -1529,7 +1536,8 @@ async function downloadXlsxWithCharts() {
     group_export = {
       stats:        grp_stats,
       samples,
-      param_order:  PARAM_TABLE_KEYS,
+      param_order:  PARAM_TABLE_KEYS,   // Group_Samples columns (incl. per-sample SE)
+      stats_order:  PARAM_KEYS,         // Group_Statistics rows (group stats of SE are not meaningful)
       param_labels: PARAM_LABELS,
     };
   }
@@ -1575,16 +1583,26 @@ async function downloadXlsxWithCharts() {
       return;
     }
     if (result.status === 'error') throw new Error(result.message);
-    const dlA  = document.createElement('a');
-    dlA.href     = '/static/' + result.xlsx_path;
-    dlA.download = (lcData.file_stem || 'LC') + '_analysis.xlsx';
-    dlA.click();
+    _downloadXlsxB64(result.xlsx_b64, result.filename || ((lcData.file_stem || 'LC') + '_analysis.xlsx'));
   } catch (err) {
     alert('Export failed: ' + err.message);
   } finally {
     link.style.pointerEvents = '';
     link.innerHTML = '<i class="fa fa-download"></i> Download .xlsx';
   }
+}
+
+// Download a workbook returned inline as base64 (server never stores result files).
+function _downloadXlsxB64(b64, filename) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 function _buildMethodsHtml(toolTitle, plainText) {

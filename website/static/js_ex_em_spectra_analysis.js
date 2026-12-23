@@ -2144,18 +2144,70 @@ function buildWorkbook() {
     // ── Sheet 3: PARAFAC parameters ────────────────────────────────────────
     appendParafacSheet(wb);
 
-    eemData.ex_wls.forEach(function(exWl) {
+    // _uniqueWls: a duplicated wavelength would give two identical sheets with
+    // the same name, which makes SheetJS throw and kills the whole export.
+    _uniqueWls(eemData.ex_wls).forEach(function(exWl) {
         var spec = eemData.emission_spectra[String(exWl)];
         if (!spec || !spec.wl.length) return;
         appendSpectraSheet(wb, spec, files, 'Em (nm)', 'Em@Ex' + exWl, 'NormEm@Ex' + exWl);
     });
-    eemData.em_wls.forEach(function(emWl) {
+    _uniqueWls(eemData.em_wls).forEach(function(emWl) {
         var spec = eemData.excitation_spectra[String(emWl)];
         if (!spec || !spec.wl.length) return;
         appendSpectraSheet(wb, spec, files, 'Ex (nm)', 'Ex@Em' + emWl, 'NormEx@Em' + emWl);
     });
     appendDeconvSheets(wb);
     return wb;
+}
+
+// Wavelength list without repeats (first occurrence kept, order preserved).
+function _uniqueWls(wls) {
+    var seen = {};
+    return (wls || []).filter(function(w) {
+        var k = String(w);
+        if (seen[k]) return false;
+        seen[k] = true;
+        return true;
+    });
+}
+
+// Column keys for the fitted peaks of one deconvolution result, parallel to the
+// Gaussians in res.fitParams. Export columns are matched by these keys, never by
+// peak index, so samples whose peak set / order differs (custom peak lists,
+// manually adjusted fits) cannot put a value under another peak's header.
+// Unlabelled peaks (e.g. adjusted fits) fall back to deconvPeakLabel(mu); a
+// repeated label in one sample gets a ' #2', ' #3' … suffix.
+function _deconvPeakKeys(res) {
+    var n = res.fitParams.length / 3, labels = res.peakLabels || [], seen = {}, out = [];
+    for (var i = 0; i < n; i++) {
+        var lbl = labels[i] || deconvPeakLabel(res.fitParams[i * 3 + 1]);
+        seen[lbl] = (seen[lbl] || 0) + 1;
+        out.push({ key: seen[lbl] > 1 ? lbl + ' #' + seen[lbl] : lbl, label: lbl, idx: i });
+    }
+    return out;
+}
+
+// Union of peak keys over all fitted samples of one preset, in a stable order:
+// the preset's batch peak list first, then any other key in order of first
+// appearance (files order). Returns [{key, label}].
+function _deconvKeyUnion(preset, results, files) {
+    var found = {}, order = [];
+    files.forEach(function(f) {
+        var r = results[f];
+        if (!r || !r.fitParams) return;
+        _deconvPeakKeys(r).forEach(function(pk) {
+            if (!(pk.key in found)) { found[pk.key] = pk.label; order.push(pk.key); }
+        });
+    });
+    var canon = [], seen = {};
+    ((deconvBatchPeaks && deconvBatchPeaks[preset]) || []).forEach(function(p) {
+        if (!p || !p.label) return;
+        seen[p.label] = (seen[p.label] || 0) + 1;
+        var k = seen[p.label] > 1 ? p.label + ' #' + seen[p.label] : p.label;
+        if (k in found && canon.indexOf(k) < 0) canon.push(k);
+    });
+    return canon.concat(order.filter(function(k) { return canon.indexOf(k) < 0; }))
+        .map(function(k) { return { key: k, label: found[k] }; });
 }
 
 function appendGaussParamsSheet(wb, files) {
@@ -2167,31 +2219,14 @@ function appendGaussParamsSheet(wb, files) {
 
     var presetTitles = { ex440: 'Ex 440', ex620: 'Ex 620', ex560: 'Ex 560' };
 
-    // For each preset, determine peak labels from first result
-    var presetPeakLabels = {};
+    // For each preset, the union of peak keys over all samples (matched by label)
+    var presetPeakKeys = {};
     activePresets.forEach(function(pr) {
-        var res = deconvBatchResults[pr];
-        var labels = [];
-        Object.keys(res).some(function(k) {
-            if (res[k] && res[k].peakLabels && res[k].peakLabels.length) {
-                labels = res[k].peakLabels.slice();
-                return true;
-            }
-            return false;
-        });
-        // Fallback: generate labels from fit params of first result
-        if (!labels.length) {
-            Object.keys(res).some(function(k) {
-                if (res[k] && res[k].fitParams) {
-                    var n = res[k].fitParams.length / 3;
-                    for (var i = 0; i < n; i++) labels.push('P' + (i + 1));
-                    return true;
-                }
-                return false;
-            });
-        }
-        presetPeakLabels[pr] = labels;
+        presetPeakKeys[pr] = _deconvKeyUnion(pr, deconvBatchResults[pr], files);
     });
+    function presetHasFamily(pr, fam) {
+        return presetPeakKeys[pr].some(function(pk) { return (PEAK_FAMILIES[pk.label] || '') === fam; });
+    }
 
     // Determine which families exist across all presets
     var familyNames = ['PSII', 'PSI', 'PBS_free'];
@@ -2203,16 +2238,12 @@ function appendGaussParamsSheet(wb, files) {
         var title = presetTitles[pr];
         header.push(title + ' R\u00B2');
         // Individual peak area columns
-        presetPeakLabels[pr].forEach(function(lbl) {
-            header.push(title + ' ' + lbl + ' Area');
+        presetPeakKeys[pr].forEach(function(pk) {
+            header.push(title + ' ' + pk.key + ' Area');
         });
-        // Family sum columns
+        // Family sum columns — only if at least one peak maps to it in this preset
         familyNames.forEach(function(fam) {
-            // Only add family column if at least one peak maps to it in this preset
-            var hasFamily = presetPeakLabels[pr].some(function(lbl) {
-                return (PEAK_FAMILIES[lbl] || '') === fam;
-            });
-            if (hasFamily) header.push(title + ' ' + familyLabels[fam]);
+            if (presetHasFamily(pr, fam)) header.push(title + ' ' + familyLabels[fam]);
         });
     });
 
@@ -2247,45 +2278,36 @@ function appendGaussParamsSheet(wb, files) {
         var row = [fname];
         activePresets.forEach(function(pr) {
             var res = deconvBatchResults[pr] && deconvBatchResults[pr][fname];
-            var labels = presetPeakLabels[pr];
+            var keys = presetPeakKeys[pr];
 
             if (!res || !res.fitParams) {
                 // Empty cells: R² + individual peaks + families
                 row.push('');
-                labels.forEach(function() { row.push(''); });
+                keys.forEach(function() { row.push(''); });
                 familyNames.forEach(function(fam) {
-                    var hasFamily = labels.some(function(lbl) {
-                        return (PEAK_FAMILIES[lbl] || '') === fam;
-                    });
-                    if (hasFamily) row.push('');
+                    if (presetHasFamily(pr, fam)) row.push('');
                 });
                 return;
             }
 
             row.push(res.r2);
 
-            // Compute individual peak areas and family sums
-            var nPeaks = res.fitParams.length / 3;
-            var peakLabelsRes = res.peakLabels || [];
-            var famSums = {};
-
-            labels.forEach(function(lbl, i) {
-                if (i < nPeaks) {
-                    var area = _peakArea(res.fitParams, i);
-                    row.push(area);
-                    var fam = PEAK_FAMILIES[peakLabelsRes[i] || lbl] || '';
-                    if (fam) famSums[fam] = (famSums[fam] || 0) + area;
-                } else {
-                    row.push('');
-                }
+            // Individual peak areas keyed by label; family sums from this
+            // sample's own labels. A peak/family the sample lacks stays blank.
+            var areaByKey = {}, famSums = {};
+            _deconvPeakKeys(res).forEach(function(pk) {
+                var area = _peakArea(res.fitParams, pk.idx);
+                areaByKey[pk.key] = area;
+                var fam = PEAK_FAMILIES[pk.label] || '';
+                if (fam) famSums[fam] = (famSums[fam] || 0) + area;
+            });
+            keys.forEach(function(pk) {
+                row.push(pk.key in areaByKey ? areaByKey[pk.key] : '');
             });
 
             // Family sum columns
             familyNames.forEach(function(fam) {
-                var hasFamily = labels.some(function(lbl) {
-                    return (PEAK_FAMILIES[lbl] || '') === fam;
-                });
-                if (hasFamily) row.push(famSums[fam] || 0);
+                if (presetHasFamily(pr, fam)) row.push(fam in famSums ? famSums[fam] : '');
             });
         });
 
@@ -2309,35 +2331,21 @@ function appendDeconvSheets(wb) {
         var results = deconvBatchResults[preset];
         if (!results || !Object.keys(results).length) return;
 
-        // Determine max peaks across all samples for column layout
-        var maxPeaks = 0;
-        Object.keys(results).forEach(function(fname) {
-            var res = results[fname];
-            if (res && res.fitParams) {
-                var np = res.fitParams.length / 3;
-                if (np > maxPeaks) maxPeaks = np;
-            }
-        });
+        // Build data rows (use eemData.files order for consistency)
+        var files = eemData ? eemData.files : Object.keys(results);
 
-        // Build header row — use peak labels if available
-        var refLabels = [];
-        var firstRes = null;
-        Object.keys(results).some(function(k) {
-            if (results[k] && results[k].peakLabels) { firstRes = results[k]; return true; }
-            return false;
-        });
+        // Columns = union of peak keys over all samples, matched by label
+        var keys = _deconvKeyUnion(preset, results, files);
         var header = ['Sample', 'R\u00B2'];
-        for (var p = 0; p < maxPeaks; p++) {
-            var pn = (firstRes && firstRes.peakLabels[p]) || ('P' + (p + 1));
+        keys.forEach(function(pk) {
+            var pn = pk.key;
             header.push(pn + ' Assignment', pn + ' Position (nm)',
                        pn + ' FWHM (nm)', pn + ' Amplitude',
                        pn + ' Area', pn + ' Area (%)');
-        }
+        });
 
         var rows = [header];
 
-        // Build data rows (use eemData.files order for consistency)
-        var files = eemData ? eemData.files : Object.keys(results);
         files.forEach(function(fname) {
             var res = results[fname];
             if (!res || !res.fitParams) return;
@@ -2351,20 +2359,19 @@ function appendDeconvSheets(wb) {
             }
             var totalArea = areas.reduce(function(a, b) { return a + b; }, 0);
 
-            var plabels = res.peakLabels || [];
+            var byKey = {};
+            _deconvPeakKeys(res).forEach(function(pk) { byKey[pk.key] = pk; });
             var row = [fname, res.r2];
-            for (var i = 0; i < maxPeaks; i++) {
-                if (i < nPeaks) {
-                    var A   = res.fitParams[i * 3];
-                    var mu  = res.fitParams[i * 3 + 1];
-                    var sig = Math.abs(res.fitParams[i * 3 + 2]);
-                    var lbl = plabels[i] || deconvPeakLabel(mu);
-                    row.push(lbl, mu, 2.355 * sig, A, areas[i],
-                            totalArea > 0 ? areas[i] / totalArea * 100 : 0);
-                } else {
-                    row.push('', '', '', '', '', '');
-                }
-            }
+            keys.forEach(function(col) {
+                var pk = byKey[col.key];
+                if (!pk) { row.push('', '', '', '', '', ''); return; }
+                var i   = pk.idx;
+                var A   = res.fitParams[i * 3];
+                var mu  = res.fitParams[i * 3 + 1];
+                var sig = Math.abs(res.fitParams[i * 3 + 2]);
+                row.push(pk.label, mu, 2.355 * sig, A, areas[i],
+                        totalArea > 0 ? areas[i] / totalArea * 100 : 0);
+            });
             rows.push(row);
         });
 
@@ -5439,6 +5446,8 @@ function reExtractSpectraFromMaps() {
         if (ev && String(ev).trim()) exWls.push(parseInt(parseFloat(ev)));
         if (mv && String(mv).trim()) emWls.push(parseInt(parseFloat(mv)));
     }
+    exWls = _uniqueWls(exWls);
+    emWls = _uniqueWls(emWls);
     var normEx = parseInt(parseFloat(document.getElementById('eem-ex-norm').value)) || 0;
     var normEm = parseInt(parseFloat(document.getElementById('eem-em-norm').value)) || 0;
     var normExMin = parseFloat(document.getElementById('eem-ex-norm-min').value) || 0;

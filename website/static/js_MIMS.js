@@ -1013,6 +1013,37 @@ function setRegressionSort(key) {
 // ======================
 // 9) XLSX export (with chart images via ExcelJS)
 // ======================
+
+// 'Data' sheet rows shared by the _data.xlsx and _analyzed.xlsx exports.
+// Times are written as full-precision numbers (not toFixed strings).
+function buildMimsDataRows(selectedModel) {
+  const refField = document.getElementById('normalize-by-select').value;
+  const tpValue = parseFloat(document.getElementById('norm-timepoint').value);
+  let refRowIndex = 0, bestDiff = Infinity;
+  mimsRawData.forEach((row, i) => {
+    const diff = Math.abs((row[mimsXField] || 0) - tpValue);
+    if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
+  });
+  const refInitialValue = mimsRawData[refRowIndex][refField];
+
+  return mimsRawData.map(row => {
+    const out = {};
+    if (selectedModel === 'HPR40') out['Time (ms)'] = row['ms'];
+    else out['Time (s)'] = row['Time'];
+    out['Time (min)'] = typeof row['min'] === 'number' ? row['min'] : null;
+    mimsYFields.forEach(field => {
+      const unit = mimsFieldUnits[field] || '';
+      out[unit ? `${field} [${unit}]` : field] = row[field];
+    });
+    mimsYFields.forEach(field => {
+      const val = row[field]; const refVal = row[refField];
+      if (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
+        out[`${field}/${refField}_normalized`] = val / (refVal / refInitialValue);
+    });
+    return out;
+  });
+}
+
 document.getElementById('download-xlsx').addEventListener('click', async function() {
   if (!mimsRawData.length) { alert('No data available for export.'); return; }
 
@@ -1025,36 +1056,13 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
     const refField = document.getElementById('normalize-by-select').value;
     const baseName = selectedFile ? selectedFile.name.replace(/\.[^/.]+$/, '') : 'MIMS_Analysis';
 
-    // --- Build data arrays (same logic as before) ---
-    const tpValue = parseFloat(document.getElementById('norm-timepoint').value);
-    let refRowIndex = 0, bestDiff = Infinity;
-    mimsRawData.forEach((row, i) => {
-      const diff = Math.abs((row[mimsXField] || 0) - tpValue);
-      if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
-    });
-    const refInitialValue = mimsRawData[refRowIndex][refField];
-
-    const dataRows = mimsRawData.map(row => {
-      const out = {};
-      if (selectedModel === 'HPR40') out['Time (ms)'] = row['ms'];
-      else out['Time (s)'] = row['Time'];
-      out['Time (min)'] = row['min'] !== undefined && row['min'] !== null ? parseFloat(row['min'].toFixed(2)) : null;
-      mimsYFields.forEach(field => {
-        const unit = mimsFieldUnits[field] || '';
-        out[unit ? `${field} [${unit}]` : field] = row[field];
-      });
-      mimsYFields.forEach(field => {
-        const val = row[field]; const refVal = row[refField];
-        if (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-          out[`${field}/${refField}_normalized`] = val / (refVal / refInitialValue);
-      });
-      return out;
-    });
+    const dataRows = buildMimsDataRows(selectedModel);
 
     const regressionRows = regressionResults.map(r => {
       const row = { 'Selection #': r.selectionId };
+      // start_time / end_time are in minutes (xField 'min' for every parser)
       if (selectedModel.includes('HPR40')) { row['Start Time (ms)'] = r.start_time_ms; row['End Time (ms)'] = r.end_time_ms; }
-      else { row['Start Time (s)'] = r.start_time; row['End Time (s)'] = r.end_time; }
+      else { row['Start Time (s)'] = r.start_time * 60; row['End Time (s)'] = r.end_time * 60; }
       row['Start Time (min)'] = typeof r.start_time === 'number' ? parseFloat(r.start_time.toFixed(2)) : '';
       row['End Time (min)']   = typeof r.end_time   === 'number' ? parseFloat(r.end_time.toFixed(2))   : '';
       row['Signal'] = r.signal;
@@ -1064,17 +1072,19 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
       row['R2 Raw']        = typeof r.r2Raw  === 'number' && !isNaN(r.r2Raw)  ? r.r2Raw  : null;
       row['R2 Normalized'] = typeof r.r2Norm === 'number' && !isNaN(r.r2Norm) ? r.r2Norm : null;
       const cal = mimsCalibrations[r.signal];
+      // Per-factor rate: same recalcRate() as the on-screen table (single or multi-sample)
+      const rc = mimsNormFactor ? recalcRate(r) : null;
       if (cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope)) {
         const baseSlope = typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm) ? r.slopeNorm : r.slopeRaw;
         if (typeof baseSlope === 'number' && !isNaN(baseSlope)) {
           row[`Calibrated Rate (${cal.unit || 'r.u.'}/min)`] = baseSlope * cal.slope;
           if (cal.type === 'points') row['Calibration R2'] = typeof cal.calR2 === 'number' ? cal.calR2 : null;
-          if (mimsNormFactor) row[`Calibrated Rate / ${mimsNormFactor.unit} / min`] = (baseSlope * cal.slope) / mimsNormFactor.value;
+          if (mimsNormFactor) row[`Calibrated Rate / ${mimsNormFactor.unit} / min`] = rc ? rc.value : null;
         }
       } else if (mimsNormFactor) {
         const baseSlope = typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm) ? r.slopeNorm : r.slopeRaw;
         if (typeof baseSlope === 'number' && !isNaN(baseSlope))
-          row[`Rate / ${mimsNormFactor.unit} / min`] = baseSlope / mimsNormFactor.value;
+          row[`Rate / ${mimsNormFactor.unit} / min`] = rc ? rc.value : null;
       }
       return row;
     });
@@ -1463,11 +1473,12 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
           }
           if (mimsNormFactor) {
             const nfu = mimsNormFactor.unit;
-            const toRC = (v, s) => (typeof v === 'number' && !isNaN(v)) ? (hasCal ? v * s : v) / mimsNormFactor.value : null;
-            const s = hasCal ? cal.slope : 1;
-            row[`Net / ${nfu} / min`]   = toRC(net,   s);
-            row[`Resp. / ${nfu} / min`] = toRC(resp,  s);
-            row[`Gross / ${nfu} / min`] = toRC(gross, s);
+            // Same helper as the on-screen Photosynthesis Rates table
+            const rc = photoRecalcRates(signal, light, net, resp, gross);
+            row[`Net / ${nfu} / min`]   = rc ? rc.net   : null;
+            row[`Resp. / ${nfu} / min`] = rc ? rc.resp  : null;
+            row[`Gross / ${nfu} / min`] = rc ? rc.gross : null;
+            if (mimsNormFactor.mode === 'multi') row['Sample'] = rc ? (rc.sampleName || '') : '';
           }
           photoRows.push(row);
         });
@@ -1513,12 +1524,16 @@ document.getElementById('download-xlsx').addEventListener('click', async functio
                   Math.abs((d.start_time + d.end_time) / 2 - lMid) <
                   Math.abs((best.start_time + best.end_time) / 2 - lMid) ? d : best)
               : null;
-            const rcLight = recalcRate(light);
-            const rcDark  = paired ? recalcRate(paired) : null;
-            const net     = rcLight ? rcLight.value : null;
-            const resp    = rcDark  ? rcDark.value  : null;
-            const gross   = (net != null && resp != null) ? net - resp : null;
-            const unit    = rcLight ? rcLight.unit : (rcDark ? rcDark.unit : '');
+            // Same helper (and same rule: the LIGHT regression's sample factor for
+            // net, resp and gross) as the on-screen table and 'Photosynthesis Rates'.
+            const baseSlope = r => (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
+            const ls      = baseSlope(light);
+            const ds      = paired ? baseSlope(paired) : null;
+            const rcLight = photoRecalcRates(signal, light, ls, ds, ds != null ? ls - ds : null);
+            const net     = rcLight ? rcLight.net   : null;
+            const resp    = rcLight ? rcLight.resp  : null;
+            const gross   = rcLight ? rcLight.gross : null;
+            const unit    = rcLight ? rcLight.unit  : '';
             const row = {
               'Signal':            signal,
               'Light #':           light.selectionId,
@@ -1575,32 +1590,7 @@ document.getElementById('download-early-xlsx').addEventListener('click', functio
   const wb = XLSX.utils.book_new();
   wb.Props = { Title: 'MIMS Data Export', Author: 'MIMS App', CreatedDate: new Date() };
   const selectedModel = (document.querySelector('select[name="MIMS_model"]') || {}).value || 'HPR40';
-  const refField = document.getElementById('normalize-by-select').value;
-  const tpValue = parseFloat(document.getElementById('norm-timepoint').value);
-
-  let refRowIndex = 0, bestDiff = Infinity;
-  mimsRawData.forEach((row, i) => {
-    const diff = Math.abs((row[mimsXField] || 0) - tpValue);
-    if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
-  });
-  const refInitialValue = mimsRawData[refRowIndex][refField];
-
-  const dataSheet = mimsRawData.map(row => {
-    const out = {};
-    if (selectedModel === 'HPR40') out['Time (ms)'] = row['ms'];
-    else out['Time (s)'] = row['Time'];
-    out['Time (min)'] = row['min'] !== undefined && row['min'] !== null ? row['min'].toFixed(2) : null;
-    mimsYFields.forEach(field => {
-      const unit = mimsFieldUnits[field] || '';
-      out[unit ? `${field} [${unit}]` : field] = row[field];
-    });
-    mimsYFields.forEach(field => {
-      const val = row[field]; const refVal = row[refField];
-      if (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-        out[`${field}/${refField}_normalized`] = val / (refVal / refInitialValue);
-    });
-    return out;
-  });
+  const dataSheet = buildMimsDataRows(selectedModel);
 
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dataSheet), 'Data');
   const baseName = selectedFile ? selectedFile.name.replace(/\.[^/.]+$/, '') : 'MIMS_Data';
@@ -1750,19 +1740,8 @@ function renderPhotoRates() {
   const nfUnit    = hasNorm ? mimsNormFactor.unit : '';
   const fmtSlope  = v => (v != null && typeof v === 'number' && !isNaN(v)) ? v.toExponential(3) : '—';
 
-  // Compute recalculated photo rates for a row (uses getSampleForRegression for multi)
-  const photoRecalc = (r, netVal, respVal, grossVal) => {
-    if (!hasNorm) return null;
-    const sample = getSampleForRegression(r.light || r.paired);
-    if (!sample) return null;
-    const cal = mimsCalibrations[r.signal];
-    const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-    const toRC = v => (v != null && typeof v === 'number' && !isNaN(v))
-      ? ((hasCal ? v * cal.slope : v) / sample.value)
-      : null;
-    const rcUnit = hasCal ? `${cal.unit || 'r.u.'} / ${nfUnit} / min` : `r.u. / ${nfUnit} / min`;
-    return { net: toRC(netVal), resp: toRC(respVal), gross: toRC(grossVal), unit: rcUnit, sampleName: sample.name };
-  };
+  const photoRecalc = (r, netVal, respVal, grossVal) =>
+    photoRecalcRates(r.signal, r.light || r.paired, netVal, respVal, grossVal);
 
   let html = `
   <p class="text-muted small mb-2">
@@ -2598,6 +2577,24 @@ function recalcRate(r) {
   const base = hasCal ? s * cal.slope : s;
   const rateUnit = hasCal ? `${cal.unit || 'r.u.'} / ${sample.unit} / min` : `r.u. / ${sample.unit} / min`;
   return { value: base / sample.value, unit: rateUnit, sampleName: sample.name };
+}
+
+// Recalculated (per-factor) photosynthesis rates for one light/dark row.
+// The sample factor is resolved from refReg (light regression, or the dark one
+// when there is no light) via getSampleForRegression — single or multi mode.
+// Used by the on-screen Photosynthesis Rates table AND the XLSX export.
+// Returns { net, resp, gross, unit, sampleName } or null.
+function photoRecalcRates(signal, refReg, netVal, respVal, grossVal) {
+  if (!mimsNormFactor || !refReg) return null;
+  const sample = getSampleForRegression(refReg);
+  if (!sample) return null;
+  const cal = mimsCalibrations[signal];
+  const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
+  const toRC = v => (v != null && typeof v === 'number' && !isNaN(v))
+    ? ((hasCal ? v * cal.slope : v) / sample.value)
+    : null;
+  const rcUnit = hasCal ? `${cal.unit || 'r.u.'} / ${sample.unit} / min` : `r.u. / ${sample.unit} / min`;
+  return { net: toRC(netVal), resp: toRC(respVal), gross: toRC(grossVal), unit: rcUnit, sampleName: sample.name };
 }
 
 // ======================
