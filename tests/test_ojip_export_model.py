@@ -201,6 +201,26 @@ def test_csv_has_the_parameters_columns():
     assert '"OK; FJ not detected"' in text            # text fields are quoted
 
 
+def test_repeated_sample_names_match_the_curve_columns():
+    """Two curves with the same name (OJIP Imaging: same line, two wells): the curve
+    sheets head them 'x' and 'x (2)' in curve order (#). Parameters, Timing_detection
+    and the CSV must use the same labels, so every row can be matched to its column."""
+    model, _ = _model()
+    for s, name in zip(model['samples'], ['dup', 'dup', 's2', 's4']):   # #1, #3, #2, #4
+        s['Sample'] = name
+    model['curve_sheets'][0]['aoa'][0] = ['time_ms', 'dup', 's2', 'dup', 's4']
+    wb, _ = _wb(model)
+    _, params = _table(wb['Parameters'])
+    by_num = {r['#']: r['Sample'] for r in params}
+    assert by_num[1] == 'dup' and by_num[3] == 'dup (2)'
+    curve_hdr = [c.value for c in next(wb['OJIP_norm'].iter_rows(max_row=1))][1:]
+    assert set(by_num[n] for n in (1, 2, 3, 4)) == set(curve_hdr)
+    _, timing = _table(wb['Timing_detection'])
+    assert [r['Sample'] for r in timing] == [r['Sample'] for r in params]
+    text, _ = build_csv(model)
+    assert '"dup (2)"' in text
+
+
 def test_legacy_payload_is_mapped():
     payload = {
         'file_stem': 'old', 'charts': [],

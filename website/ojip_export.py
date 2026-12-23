@@ -116,9 +116,23 @@ def _groups_in_order(samples):
     return out
 
 
+def _unique_sample_labels(samples):
+    """Repeated Sample names get the curve-column labels ('x', 'x (2)' …), assigned in
+    curve order (#) exactly as _unique_names() heads the curve sheets."""
+    named = [s for s in samples if not _blank(s.get('Sample'))]
+    names = [str(s['Sample']) for s in named]
+    if len(set(names)) == len(names):
+        return
+    num = lambda s: s.get('#') if isinstance(s.get('#'), (int, float)) else math.inf
+    in_curve_order = sorted(named, key=num)          # stable: no '#' → list order
+    for s, label in zip(in_curve_order, _unique_names([s['Sample'] for s in in_curve_order])):
+        s['Sample'] = label
+
+
 def ordered_samples(ex):
     """Samples ordered by group (first appearance; ungrouped last), then analysis order."""
-    samples = [s for s in (ex.get('samples') or []) if isinstance(s, dict)]
+    samples = [dict(s) for s in (ex.get('samples') or []) if isinstance(s, dict)]
+    _unique_sample_labels(samples)
     order = {g: i for i, g in enumerate(_groups_in_order(samples))}
     return sorted(samples, key=lambda s: order.get(s.get('Group'), len(order)))
 

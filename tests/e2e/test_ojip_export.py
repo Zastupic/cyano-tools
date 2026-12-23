@@ -227,13 +227,21 @@ def test_single_parameters_equal_screen(exports):
 def test_mc_parameters_equal_screen(exports, flow):
     scr = exports[flow]['screen']
     by_slot = {r['slot'] + 1: r for r in scr['rows']}
+    # Sample = the screen name; a name repeated on screen gets the curve-column label
+    # ('x', 'x (2)', … in curve order #) so each row matches its curve column
+    # (developer decision 2026-12-23: export may differ from the screen here).
+    label, seen = {}, {}
+    for num in sorted(by_slot):
+        name = str(by_slot[num]['name'])
+        seen[name] = seen.get(name, 0) + 1
+        label[num] = name if seen[name] == 1 else f'{name} ({seen[name]})'
     for kind in ('xlsx', 'zip'):
         data = exports[flow][kind][1]
         _, rows = _table(_wb(data)['Parameters'])
         assert sorted(r['#'] for r in rows) == sorted(by_slot)
         for r in rows:
             s = by_slot[r['#']]
-            assert str(r['Sample']) == str(s['name'])
+            assert str(r['Sample']) == label[r['#']]
             assert r['Group'] == (s['line'] if flow == 'mc_ojipimaging' else None)
             assert r['Status'] == ('ERROR: ' + s['error'] if s['error'] else r['Status'])
             _assert_params_equal(r, s['vals'], scr['defs'], f'{flow}/{kind} #{r["#"]}')
