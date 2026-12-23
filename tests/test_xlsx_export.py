@@ -377,3 +377,22 @@ def test_bad_charts_rejected(chart, msg):
     spec['sheets'].append({'name': 'Plots', 'kind': 'charts', 'charts': [chart]})
     with pytest.raises(SpecError, match=msg):
         build_workbook(spec)
+
+
+def test_lines_only_series_and_image_width():
+    spec = _spec()
+    spec['sheets'][-1]['images'] = [{'title': 'big', 'png_b64': _png_b64(1200, 600), 'width': 600},
+                                    {'title': 'small', 'png_b64': _png_b64(300, 100), 'width': 600}]
+    spec['sheets'].append({'name': 'Plots', 'kind': 'charts', 'charts': [
+        {'title': 'fit', 'type': 'scatter', 'source': 'Parameters_by_pulse', 'x': 'Time',
+         'y': ['Ft', 'NPQ'], 'lines_only': ['NPQ']}]})
+    buf, _ = build_workbook(spec)
+    xml = _chart_xml(buf)[0]
+    # first series (Ft) keeps circle markers, second (NPQ) has none
+    assert xml.index('symbol val="circle"') < xml.index('symbol val="none"')
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zf:
+        drawings = ''.join(zf.read(n).decode() for n in zf.namelist()
+                           if n.startswith('xl/drawings/drawing'))
+    emu = 9525                                              # EMU per pixel
+    assert f'cx="{600 * emu}" cy="{300 * emu}"' in drawings  # scaled, aspect ratio kept
+    assert f'cx="{300 * emu}" cy="{100 * emu}"' in drawings  # never scaled up

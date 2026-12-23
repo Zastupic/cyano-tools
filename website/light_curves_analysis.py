@@ -646,7 +646,7 @@ def build_lc_export_spec(data):
     if samples:
         charts.append({'title': 'Fitted rETR curves (Platt 1980)', 'type': 'scatter',
                        'source': 'ETR_fit_curve', 'x': 'PAR',
-                       'y': [sample_key[f] for f in samples],
+                       'y': [sample_key[f] for f in samples], 'lines_only': True,
                        'x_title': f'PAR ({PAR_UNIT})', 'y_title': f'rETR ({ETR_UNIT})'})
     if samples and n_steps:
         sheets.append({'name': 'Charts', 'kind': 'charts',
@@ -658,7 +658,7 @@ def build_lc_export_spec(data):
     for c in data.get('charts') or []:
         url = str((c or {}).get('data_url') or '')
         if ',' in url and url.split(',', 1)[1]:
-            images.append({'title': c.get('title') or '', 'png_b64': url})
+            images.append({'title': c.get('title') or '', 'png_b64': url, 'width': 700})
     if images:
         sheets.append({'name': 'Chart_images', 'kind': 'images',
                        'description': 'Pictures of the charts as shown in the app.',

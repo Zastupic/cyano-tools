@@ -21,7 +21,7 @@ Spec
      "freeze_cols": 2,                       # optional; default = leading ID columns
      "block_by": "Pulse"},                   # optional alternating shading per block
     {"name": "Methods", "kind": "text", "lines": ["...", "..."]},
-    {"name": "Charts", "kind": "images", "images": [{"title": "...", "png_b64": "..."}]},
+    {"name": "Charts", "kind": "images", "images": [{"title": "...", "png_b64": "...", "width": 700}]},
     {"name": "Group_summary", "kind": "group_stats", "source": "Results",
      "group": "Group", "by": [], "carry": [], "params": ["fvfm"],
      "stats": ["n", "mean", "sd", "sem"], "layout": "columns"}   # columns | long | plot
@@ -394,8 +394,11 @@ def _write_images(ws, images):
     """Images stacked vertically, each under an optional bold title row."""
     written = 0                      # rows appended so far (write-only sheets append in order)
     row = 1                          # next free row
-    for title, raw in images:
+    for title, raw, width in images:
         img = XlImage(io.BytesIO(raw))
+        if width and img.width and float(width) < img.width:      # scale down, keep aspect ratio
+            img.height = int(round(img.height * float(width) / img.width))
+            img.width = int(round(float(width)))
         if title:
             for _ in range(row - 1 - written):
                 ws.append([None])
@@ -470,9 +473,11 @@ def _build_chart(ch, tables):
         for k, y in enumerate(ys):
             yj = _col_index(cols, y, title)
             series = Series(ref(yj, True), ref(xj) if xj else None, title_from_data=True)
-            series.marker.symbol = 'circle'
+            lines_only = ch.get('lines_only') is True or (
+                isinstance(ch.get('lines_only'), list) and y in ch['lines_only'])
+            series.marker.symbol = 'none' if lines_only else 'circle'
             series.smooth = False
-            if ch.get('markers_only'):
+            if ch.get('markers_only') and not lines_only:
                 series.graphicalProperties.line.noFill = True
             if errs:
                 series.errBars = _err_bars(ref(_col_index(cols, errs[k], title)))
@@ -577,7 +582,7 @@ def build_workbook(spec, now=None):
             for im in images:
                 if not isinstance(im, dict):
                     raise SpecError('each image must be an object')
-                decoded.append((im.get('title'), _decode_image(im.get('png_b64'))))
+                decoded.append((im.get('title'), _decode_image(im.get('png_b64')), im.get('width')))
             plan.append((name, sh, kind, decoded))
         elif kind == 'charts':
             charts = sh.get('charts') or []
