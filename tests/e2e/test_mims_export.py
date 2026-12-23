@@ -1,15 +1,21 @@
 """
 E2E tests for the browser-built MIMS exports (js_MIMS.js).
 
-* ``<name>_data.xlsx``     — SheetJS, "Download data .XLSX file" (#download-early-xlsx)
-* ``<name>_analyzed.xlsx`` — ExcelJS, "Download .XLSX" (#download-xlsx)
+* ``mims_<name>_data_<stamp>.xlsx``     — "Download data .XLSX file" (#download-early-xlsx)
+* ``mims_<name>_analyzed_<stamp>.xlsx`` — "Download .XLSX" (#download-xlsx)
+
+Since Phase 2 of the export redesign both are built by the shared server builder
+(CyanoExport → /api/export_xlsx). Sheet/column renames (Phase 2): 'Regression Table' →
+'Intervals' (times) + 'Rates_long' (one row per interval × signal × quantity);
+'Photosynthesis Rates' + 'Recalculated Photo Rates' → 'Photosynthesis'.
 
 Regressions are created by calling the page's own ``applyLinearRegression``
 (the same function the zoom-select / "Confirm selection" UI calls), so the
 tests do not depend on Plotly drag gestures.
 
 Bugs pinned here:
-1. Regression Table 'Start/End Time (s)' held minutes for MS GAS / QMS files.
+1. Regression Table 'Start/End Time (s)' held minutes for MS GAS / QMS files
+   (now 'Intervals' 'Start/End (s)').
 2. Data sheet 'Time (min)' was written as text (toFixed) in _data.xlsx.
 3. Multi-sample normalisation ({mode:'multi', samples}) exported blank
    'Rate / <unit> / min' columns (divided by the undefined ``.value``).
@@ -79,14 +85,14 @@ def test_regression_table_seconds_are_seconds(page, label):
     _load_example(page, label)
     _add_regressions(page, [(0.2, 0.3), (0.6, 0.7)])
     wb = _download(page, "download-xlsx")
-    headers, rows = _sheet_dicts(wb["Regression Table"])
-    assert "Start Time (s)" in headers and "End Time (s)" in headers
+    headers, rows = _sheet_dicts(wb["Intervals"])
+    assert "Start (s)" in headers and "End (s)" in headers
     assert rows
     for r in rows:
-        smin, emin = r["Start Time (min)"].value, r["End Time (min)"].value
-        assert r["Start Time (s)"].value == pytest.approx(60 * smin, abs=0.6)   # min col is 2-dp
-        assert r["End Time (s)"].value == pytest.approx(60 * emin, abs=0.6)
-        assert r["End Time (s)"].value > r["Start Time (s)"].value
+        smin, emin = r["Start (min)"].value, r["End (min)"].value
+        assert r["Start (s)"].value == pytest.approx(60 * smin, abs=0.6)   # min col was 2-dp; now full precision
+        assert r["End (s)"].value == pytest.approx(60 * emin, abs=0.6)
+        assert r["End (s)"].value > r["Start (s)"].value
 
 
 # ── Bug 2: Time (min) stored as text ───────────────────────────────────────
@@ -144,10 +150,11 @@ def test_multi_sample_norm_rates_exported(page):
     factor = {1: 2.0, 2: 2.0, 3: 5.0}
 
     wb = _download(page, "download-xlsx")
-    headers, rows = _sheet_dicts(wb["Regression Table"])
-    assert "Rate / mgChl / min" in headers
-    assert "Calibrated Rate / mgChl / min" in headers
-    by_key = {(r["Selection #"].value, r["Signal"].value): r for r in rows}
+    headers, rows = _sheet_dicts(wb["Rates_long"])
+    # per-factor rates: Quantity 'Rate per sample factor', unit in the Unit column
+    by_key = {(r["Interval #"].value, str(r["Signal"].value)): r for r in rows
+              if r["Quantity"].value == "Rate per sample factor"}
+    units = {str(r["Signal"].value): r["Unit"].value for r in by_key.values()}
 
     checked = 0
     for reg in regs:
@@ -157,32 +164,36 @@ def test_multi_sample_norm_rates_exported(page):
         row = by_key[(reg["selectionId"], reg["signal"])]
         f = factor[reg["selectionId"]]
         if reg["signal"] == cal_sig:
-            assert row["Calibrated Rate / mgChl / min"].value == pytest.approx(base * 3.0 / f, rel=1e-9, abs=0)
+            assert units[cal_sig] == "umol / mgChl / min"            # calibrated per-factor rate
+            assert row["Value"].value == pytest.approx(base * 3.0 / f, rel=1e-9, abs=0)
         else:
-            assert row["Rate / mgChl / min"].value == pytest.approx(base / f, rel=1e-9, abs=0)
+            assert units[reg["signal"]] == "r.u. / mgChl / min"
+            assert row["Value"].value == pytest.approx(base / f, rel=1e-9, abs=0)
         checked += 1
     assert checked >= 3
 
-    # Photosynthesis Rates sheet: light #1 / dark #2, both in sample A
-    ph_headers, ph_rows = _sheet_dicts(wb["Photosynthesis Rates"])
-    for col in ("Net / mgChl / min", "Resp. / mgChl / min", "Gross / mgChl / min"):
+    # Photosynthesis sheet: light #1 / dark #2, both in sample A
+    ph_headers, ph_rows = _sheet_dicts(wb["Photosynthesis"])
+    for col in ("Net per sample factor", "Resp. per sample factor", "Gross per sample factor"):
         assert col in ph_headers
     regs_by = {(r["selectionId"], r["signal"]): r for r in regs}
     for pr in ph_rows:
-        sig = pr["Signal"].value
+        sig = str(pr["Signal"].value)
+        assert pr["Per-factor unit"].value.endswith("/ mgChl / min")
         light, dark = regs_by[(1, sig)], regs_by[(2, sig)]
         s = 3.0 if sig == cal_sig else 1.0
         net, resp = _base_slope(light), _base_slope(dark)
-        assert pr["Net / mgChl / min"].value == pytest.approx(net * s / 2.0, rel=1e-9, abs=0)
-        assert pr["Resp. / mgChl / min"].value == pytest.approx(resp * s / 2.0, rel=1e-9, abs=0)
-        assert pr["Gross / mgChl / min"].value == pytest.approx((net - resp) * s / 2.0, rel=1e-9, abs=0)
+        assert pr["Net per sample factor"].value == pytest.approx(net * s / 2.0, rel=1e-9, abs=0)
+        assert pr["Resp. per sample factor"].value == pytest.approx(resp * s / 2.0, rel=1e-9, abs=0)
+        assert pr["Gross per sample factor"].value == pytest.approx((net - resp) * s / 2.0, rel=1e-9, abs=0)
 
 
 # ── Bug 4: light/dark pair spanning two samples (decided 2026-12-23) ───────
 # Rule: a light/dark row uses the LIGHT regression's sample factor for net,
-# resp and gross, as the on-screen Photosynthesis Rates table, the
-# Recalculated tab plots and the 'Photosynthesis Rates' sheet already do.
-# 'Recalculated Photo Rates' used to divide the dark rate by its own sample.
+# resp and gross, as the on-screen Photosynthesis Rates table and the
+# Recalculated tab plots do. The old 'Recalculated Photo Rates' sheet used to
+# divide the dark rate by its own sample; since Phase 2 it is merged into the
+# single 'Photosynthesis' sheet (per-factor columns).
 
 def test_recalc_photo_rates_use_light_sample(page):
     _load_example(page, "Quadera")
@@ -199,17 +210,15 @@ def test_recalc_photo_rates_use_light_sample(page):
     net, resp = _base_slope(light) * 3.0, _base_slope(dark) * 3.0
     f_light = 2.0  # sample A
 
-    _, rc_rows = _sheet_dicts(wb["Recalculated Photo Rates"])
-    rc = [r for r in rc_rows if r["Signal"].value == cal_sig]
+    _, rc_rows = _sheet_dicts(wb["Photosynthesis"])
+    rc = [r for r in rc_rows if str(r["Signal"].value) == cal_sig]
     assert len(rc) == 1
     rc = rc[0]
     assert rc["Sample"].value == "A"
-    assert rc["Net rate (measured in light)"].value == pytest.approx(net / f_light, rel=1e-9, abs=0)
-    assert rc["Resp. rate (measured in dark)"].value == pytest.approx(resp / f_light, rel=1e-9, abs=0)
-    assert rc["Gross rate (light-dark)"].value == pytest.approx((net - resp) / f_light, rel=1e-9, abs=0)
+    assert rc["Net per sample factor"].value == pytest.approx(net / f_light, rel=1e-9, abs=0)
+    assert rc["Resp. per sample factor"].value == pytest.approx(resp / f_light, rel=1e-9, abs=0)
+    assert rc["Gross per sample factor"].value == pytest.approx((net - resp) / f_light, rel=1e-9, abs=0)
 
-    # and the two sheets agree
-    _, ph_rows = _sheet_dicts(wb["Photosynthesis Rates"])
-    ph = [r for r in ph_rows if r["Signal"].value == cal_sig][0]
-    assert ph["Resp. / mgChl / min"].value == pytest.approx(rc["Resp. rate (measured in dark)"].value, rel=1e-9, abs=0)
-    assert ph["Gross / mgChl / min"].value == pytest.approx(rc["Gross rate (light-dark)"].value, rel=1e-9, abs=0)
+    # and the calibrated and per-factor columns of that row agree (same light factor)
+    assert rc["Resp. per sample factor"].value == pytest.approx(rc["Resp. (cal.)"].value / f_light, rel=1e-9, abs=0)
+    assert rc["Gross per sample factor"].value == pytest.approx(rc["Gross (cal.)"].value / f_light, rel=1e-9, abs=0)
