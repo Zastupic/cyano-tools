@@ -54,7 +54,7 @@ def test_lc_export_returns_workbook_inline_and_writes_nothing(client):
 
     before = _xlsx_files()
     wb = _assert_inline_workbook(client.post('/api/lc_export', json=payload))
-    assert 'Parameters' in wb.sheetnames
+    assert 'Fit_parameters' in wb.sheetnames          # shared-builder layout (Phase 2)
     assert _xlsx_files() == before, 'lc_export wrote a file to UPLOAD_FOLDER'
 
 

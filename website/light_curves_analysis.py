@@ -1,13 +1,11 @@
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for
 import os
 import base64
-import io
 import time
 import numpy as np
-from openpyxl import Workbook
-from openpyxl.drawing.image import Image
 from scipy.optimize import curve_fit
 from . import UPLOAD_FOLDER
+from .xlsx_export import build_workbook, SpecError
 from werkzeug.utils import secure_filename
 
 light_curves_analysis = Blueprint('light_curves_analysis', __name__)
@@ -19,6 +17,14 @@ LC_PROTOCOLS = {
     'LC2': {'name': 'LC2', 'n_steps': 5,  'par': [100, 200, 300, 500, 1000]},
     'LC3': {'name': 'LC3', 'n_steps': 7,  'par': [10, 20, 50, 100, 300, 500, 1000]},
 }
+
+
+# ── model ────────────────────────────────────────────────────────────────────
+
+def platt_model(x, ETRmPot, alpha, beta):
+    """Platt et al. (1980) P–I model. Single source for the fit (lc_process) and the
+    exported fitted curve (ETR_fit_curve)."""
+    return ETRmPot * (1 - np.exp(-(alpha * x / ETRmPot))) * np.exp(-(beta * x / ETRmPot))
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -101,6 +107,7 @@ def lc_process():
 
     Summary_file  = pd.DataFrame()
     file_names    = []
+    source_files  = {}   # sample → original upload name (for the export's File column)
     last_stem     = 'lc'
 
     for file_number, file in enumerate(files):
@@ -128,6 +135,7 @@ def lc_process():
             Summary_file[fname_no_ext] = df.iloc[:, 1].values
 
         file_names.append(fname_no_ext)
+        source_files[fname_no_ext] = os.path.basename(file.filename or '')
 
     if Summary_file.empty:
         return jsonify({'status': 'error', 'message': 'No valid data found in uploaded files.'}), 400
@@ -198,9 +206,6 @@ def lc_process():
     # ── fit Platt curves ──────────────────────────────────────────────────────
     BETA_ZERO_THRESHOLD = 1e-6   # below this, β is indistinguishable from zero
 
-    def model_platt(x, ETRmPot, alpha, beta):
-        return ETRmPot * (1 - np.exp(-(alpha * x / ETRmPot))) * np.exp(-(beta * x / ETRmPot))
-
     ETRMAX_measured = ETRALL.max()   # max measured ETR per file
 
     # Check for unfittable data (mode-aware)
@@ -257,7 +262,7 @@ def lc_process():
 
         try:
             popt, pcov = curve_fit(
-                model_platt, par_for_fit, etr_for_fit,
+                platt_model, par_for_fit, etr_for_fit,
                 p0=np.array([etrmPot_init, 0.05, 0.05]),
                 bounds=((0, 0, 0), (etrmPot_init, 25, 25)),
                 maxfev=2000
@@ -268,7 +273,12 @@ def lc_process():
                             'message': f'Curve fitting failed for {fname}.'}), 400
 
         ETRmPot_fit, alpha, beta = popt   # all ≥ 0 by curve_fit bounds
-        fit_etr = model_platt(par_arr, *popt)  # always over full PAR range
+        fit_etr = platt_model(par_arr, *popt)  # always over full PAR range
+
+        # Goodness of fit on the points actually used in the fit
+        resid  = np.asarray(etr_for_fit, dtype=float) - platt_model(par_for_fit, *popt)
+        ss_tot = float(np.sum((etr_for_fit - np.mean(etr_for_fit)) ** 2))
+        r2     = 1.0 - float(np.sum(resid ** 2)) / ss_tot if ss_tot > 0 else float('nan')
 
         # Standard errors from covariance matrix (handle inf/NaN)
         if pcov is not None and np.isfinite(pcov).all():
@@ -315,6 +325,8 @@ def lc_process():
             'alpha_se':           _safe(alpha_se),
             'beta_se':            _safe(beta_se),
             'etr_mpot_se':        _safe(etr_mpot_se),
+            'r2':                 _safe(r2),
+            'n_fit_points':       int(len(par_for_fit)),
             'beta_warning':       beta_warning,
             'etr_mpot_at_bound':  etr_mpot_at_bound,
             'no_photoinhibition': no_photoinhibition,
@@ -350,6 +362,8 @@ def lc_process():
         'negative_etr_mode': negative_etr_mode,
         'light_intensities': PAR,
         'files':             file_names,
+        'source_files':      source_files,
+        'etr_max_factor':    etr_max_factor,
         'file_stem':         last_stem,
         'raw_time_us':       raw_time_us,
         'raw_curves':        raw_curves,
@@ -358,179 +372,348 @@ def lc_process():
     })
 
 
+# ── Excel export (shared builder, export_format.md section 3 "Light curves") ──
+
+PAR_UNIT = 'µmol photons m⁻² s⁻¹'
+ETR_UNIT = 'µmol e⁻ m⁻² s⁻¹'
+ND = 'n.d.'
+FIT_CURVE_POINTS = 101          # PAR grid of ETR_fit_curve: 0 … max PAR
+
+NEG_ETR_MODES = {
+    'clip_zero':     'negative rETR clipped to 0 before fitting',
+    'positive_only': 'steps with rETR ≤ 0 excluded from fitting',
+    'keep':          'negative rETR kept as measured for fitting',
+}
+
+# Fit_parameters columns after Group | Sample | File (keys = lc_process params keys)
+FIT_COLUMNS = [
+    {'key': 'alpha',            'label': 'α',               'fmt': '0.0000'},
+    {'key': 'alpha_se',         'label': 'SE(α)',           'fmt': '0.0000'},
+    {'key': 'beta',             'label': 'β',               'fmt': '0.0000'},
+    {'key': 'beta_se',          'label': 'SE(β)',           'fmt': '0.0000'},
+    {'key': 'etr_max_measured', 'label': 'ETRmax measured', 'unit': ETR_UNIT, 'fmt': '0.00'},
+    {'key': 'etr_max_from_ab',  'label': 'ETRmax α/β',      'unit': ETR_UNIT, 'fmt': '0.00'},
+    {'key': 'etr_mpot',         'label': 'ETRmPot',         'unit': ETR_UNIT, 'fmt': '0.00'},
+    {'key': 'etr_mpot_se',      'label': 'SE(ETRmPot)',     'unit': ETR_UNIT, 'fmt': '0.00'},
+    {'key': 'ik',               'label': 'Ik',              'unit': PAR_UNIT, 'fmt': '0.0'},
+    {'key': 'ib',               'label': 'Ib',              'unit': PAR_UNIT, 'fmt': '0.0'},
+    {'key': 'r2',               'label': 'R²',              'fmt': '0.0000'},
+    {'key': 'n_fit_points',     'label': 'n points'},
+]
+# Group statistics: the fit parameters the Groups tab shows (SEs excluded: a mean of SEs
+# is not meaningful). Same list as PARAM_KEYS in js_light_curves.js.
+GROUP_PARAMS = ['alpha', 'beta', 'etr_max_measured', 'etr_max_from_ab', 'etr_mpot', 'ik', 'ib']
+
+# Per-step quantities (keys = lc_process step_data keys): Steps_long column + wide sheet
+STEP_COLUMNS = [
+    # key,           label,              unit,      fmt,     wide sheet
+    ('ft',           'Ft',               'a.u.',    '0',      'Ft'),
+    ('fm',           'Fm′',              'a.u.',    '0',      'Fm'),
+    ('qy',           'Y(II)',            '',        '0.0000', 'YII'),
+    ('etr_measured', 'rETR',             ETR_UNIT,  '0.00',   'ETR_measured'),
+    ('etr_for_fit',  'rETR used in fit', ETR_UNIT,  '0.00',   'ETR_used_for_fit'),
+    ('etr_fitted',   'rETR fitted',      ETR_UNIT,  '0.00',   'ETR_fitted'),
+    ('npq',          'NPQ',              '',        '0.000',  'NPQ'),
+    ('qp',           'qP',               '',        '0.000',  'qP'),
+    ('qn',           'qN',               '',        '0.000',  'qN'),
+]
+
+
+def _nd(v):
+    """A value that should exist: None/NaN (could not be determined) → 'n.d.'."""
+    if v is None:
+        return ND
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return ND
+    return f if np.isfinite(f) else ND
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if np.isfinite(f) else None
+
+
+def _ordered_samples(files, groups):
+    """[(group or None, sample)] ordered by group, then sample.
+
+    Group order = order of first appearance in the client's `groups` map (the order the
+    Groups tab uses); samples keep the upload order; unassigned samples come last.
+    """
+    group_order = list(dict.fromkeys(g for f, g in groups.items() if g and f in files))
+    out = [(g, f) for g in group_order for f in files if groups.get(f) == g]
+    out += [(None, f) for f in files if not groups.get(f)]
+    return out
+
+
+def _fit_qc_flags(p, negative_etr_mode):
+    flags = []
+    if p.get('no_photoinhibition'):
+        flags.append('no photoinhibition (β ≈ 0): ETRmax = ETRmPot, Ib not defined')
+    if p.get('beta_warning'):
+        flags.append('SE(β) > 50% of β: β poorly constrained')
+    if p.get('etr_mpot_at_bound'):
+        flags.append('ETRmPot at upper fit bound')
+    if p.get('has_negative_qy'):
+        n = p.get('negative_qy_count') or 0
+        flags.append(f'negative Y(II) at {n} step(s): {NEG_ETR_MODES.get(negative_etr_mode, negative_etr_mode)}')
+    if any(_nd(p.get(k)) == ND for k in ('alpha_se', 'beta_se', 'etr_mpot_se')):
+        flags.append('standard errors not determinable')
+    missing = [c['label'] for c in FIT_COLUMNS
+               if c['key'] not in ('alpha_se', 'beta_se', 'etr_mpot_se')
+               and _nd(p.get(c['key'])) == ND
+               and not (c['key'] == 'ib' and p.get('no_photoinhibition'))]
+    if missing:
+        flags.append('not determined: ' + ', '.join(missing))
+    return '; '.join(flags) or None
+
+
+def _step_qc_note(measured, negative_etr_mode, values):
+    notes = []
+    if any(v is None for v in values):
+        notes.append('missing Ft/Fm′ value at this step')
+    if measured is not None and measured < 0 and negative_etr_mode == 'clip_zero':
+        notes.append('rETR < 0 clipped to 0 for the fit')
+    elif measured is not None and measured <= 0 and negative_etr_mode == 'positive_only':
+        notes.append('excluded from the fit (rETR ≤ 0)')
+    elif measured is not None and measured < 0:
+        notes.append('rETR < 0 kept for the fit')
+    return '; '.join(notes) or None
+
+
+def fit_curve_grid(light_intensities):
+    """PAR grid of the exported fitted curves: FIT_CURVE_POINTS points from 0 to max PAR."""
+    par_max = max([float(v) for v in light_intensities] or [0.0])
+    return np.linspace(0.0, par_max, FIT_CURVE_POINTS)
+
+
+def fit_curve_values(params, par_grid):
+    """Fitted rETR on par_grid from one sample's (exported) ETRmPot, α, β; n.d. if missing."""
+    etr_mpot, alpha, beta = (_num(params.get(k)) for k in ('etr_mpot', 'alpha', 'beta'))
+    if etr_mpot is None or alpha is None or beta is None or etr_mpot <= 0:
+        return [ND] * len(par_grid)
+    with np.errstate(all='ignore'):
+        return [_nd(v) for v in platt_model(par_grid, etr_mpot, alpha, beta)]
+
+
+def build_lc_export_spec(data):
+    """Workbook spec (website/xlsx_export.py) from the /api/lc_export payload.
+
+    Payload: lc_process JSON (files, source_files, step_data, params, raw_curves,
+    raw_time_us, light_intensities, protocol, fluorometer, negative_etr_mode,
+    etr_max_factor, file_stem) + groups {file: group}, charts [{title, data_url}],
+    methods_text, filename, exported.
+    """
+    files      = [str(f) for f in (data.get('files') or [])]
+    step_data  = data.get('step_data') or {}
+    params     = data.get('params') or {}
+    raw_curves = data.get('raw_curves') or {}
+    par        = list(data.get('light_intensities') or [])
+    raw_time   = list(data.get('raw_time_us') or [])
+    groups     = {str(k): (str(v).strip() if v is not None else '')
+                  for k, v in (data.get('groups') or {}).items()}
+    neg_mode   = data.get('negative_etr_mode') or 'clip_zero'
+    src_files  = data.get('source_files')
+    src_files  = src_files if isinstance(src_files, dict) else {}
+    file_of    = {f: str(src_files.get(f) or f) for f in files}
+    order      = _ordered_samples(files, groups)
+    samples    = [f for _, f in order]
+    n_steps    = len(par)
+
+    id_cols = ['Group', 'Sample', {'key': 'File', 'type': 'text'}]
+    sample_key = {f: f's{i}' for i, f in enumerate(samples)}      # wide-sheet column keys
+    sample_cols = [{'key': sample_key[f], 'label': f} for f in samples]
+    par_col = {'key': 'PAR', 'label': 'PAR', 'unit': PAR_UNIT, 'fmt': '0'}
+
+    # ── Fit_parameters ────────────────────────────────────────────────────────
+    fit_rows = []
+    for g, f in order:
+        p = params.get(f) or {}
+        row = {'Group': g, 'Sample': f, 'File': file_of[f],
+               'QC flags': _fit_qc_flags(p, neg_mode)}
+        for c in FIT_COLUMNS:
+            row[c['key']] = _nd(p.get(c['key']))
+        fit_rows.append(row)
+
+    # ── Steps_long + wide per-step sheets ─────────────────────────────────────
+    def step_val(f, key, i):
+        vals = (step_data.get(f) or {}).get(key) or []
+        return vals[i] if i < len(vals) else None
+
+    steps_rows = []
+    wide = {key: [] for key, *_ in STEP_COLUMNS}
+    for i, light in enumerate(par):
+        for key in wide:
+            wide[key].append({'Step': i + 1, 'PAR': light})
+    for g, f in order:
+        for i, light in enumerate(par):
+            raw_vals = {key: _num(step_val(f, key, i)) for key, *_ in STEP_COLUMNS}
+            measured = raw_vals['etr_measured']
+            row = {'Group': g, 'Sample': f, 'File': file_of[f], 'Step': i + 1, 'PAR': light}
+            for key, *_ in STEP_COLUMNS:
+                v = raw_vals[key]
+                if key == 'etr_for_fit' and v is None and neg_mode == 'positive_only' \
+                        and measured is not None and measured <= 0:
+                    v = None                      # excluded from the fit: not applicable
+                else:
+                    v = _nd(v)
+                row[key] = v
+                wide[key][i][sample_key[f]] = v
+            row['QC note'] = _step_qc_note(measured, neg_mode,
+                                           [raw_vals[k] for k in ('ft', 'fm')])
+            steps_rows.append(row)
+
+    step_cols = [{'key': key, 'label': label, 'unit': unit, 'fmt': fmt}
+                 for key, label, unit, fmt, _ in STEP_COLUMNS]
+
+    # ── fitted model on a fine PAR grid (same function as the fit) ───────────
+    grid = fit_curve_grid(par)
+    curve_rows = [{'PAR': float(x)} for x in grid]
+    for f in samples:
+        for r, v in zip(curve_rows, fit_curve_values(params.get(f) or {}, grid)):
+            r[sample_key[f]] = v
+
+    # ── raw fluorescence (seconds) ────────────────────────────────────────────
+    raw_rows = []
+    for i, t in enumerate(raw_time):
+        tf = _num(t)
+        r = {'time': tf / 1e6 if tf is not None else None}
+        for f in samples:
+            vals = raw_curves.get(f) or []
+            r[sample_key[f]] = _nd(vals[i]) if i < len(vals) else ND
+        raw_rows.append(r)
+
+    # ── sheets ────────────────────────────────────────────────────────────────
+    sheets = [
+        {'name': 'Fit_parameters',
+         'description': 'One row per sample: Platt (1980) fit parameters, standard errors (SE), '
+                        'R² and number of fitted points, QC flags.',
+         'columns': id_cols + FIT_COLUMNS + [{'key': 'QC flags', 'type': 'text'}],
+         'rows': fit_rows},
+        {'name': 'Steps_long',
+         'description': 'One row per sample × light step (long format for pivot tables).',
+         'columns': id_cols + ['Step', par_col] + step_cols + [{'key': 'QC note', 'type': 'text'}],
+         'rows': steps_rows, 'block_by': 'Sample'},
+    ]
+    for key, label, unit, fmt, sheet in STEP_COLUMNS:
+        sheets.append({
+            'name': sheet,
+            'description': f'{label}{f" ({unit})" if unit else ""} per light step, '
+                           'one column per sample (plot-ready).',
+            'columns': ['Step', par_col] + [dict(c, fmt=fmt) for c in sample_cols],
+            'rows': wide[key], 'freeze_cols': 2})
+    sheets += [
+        {'name': 'ETR_fit_curve',
+         'description': f'Fitted Platt model rETR ({ETR_UNIT}) on {FIT_CURVE_POINTS} PAR points '
+                        '(0 to max PAR), computed from the Fit_parameters values with the same '
+                        'model function as the fit; one column per sample (plot-ready).',
+         'columns': [par_col] + [dict(c, fmt='0.00') for c in sample_cols],
+         'rows': curve_rows, 'freeze_cols': 1},
+        {'name': 'Group_ETR', 'kind': 'group_stats', 'source': 'Steps_long',
+         'description': 'Group mean and SD of measured rETR per light step (plot-ready: '
+                        'mean columns, then SD columns for error bars).',
+         'group': 'Group', 'by': ['Step'], 'carry': ['PAR'], 'params': ['etr_measured'],
+         'stats': ['mean', 'sd'], 'layout': 'plot'},
+        {'name': 'Group_summary', 'kind': 'group_stats', 'source': 'Fit_parameters',
+         'description': 'One row per group: n, mean, SD, SEM, CV of the fit parameters.',
+         'group': 'Group', 'params': GROUP_PARAMS,
+         'stats': ['n', 'mean', 'sd', 'sem', 'cv'], 'layout': 'columns'},
+        {'name': 'Raw_fluorescence',
+         'description': 'Raw fluorescence signal (a.u.) vs time, one column per sample.',
+         'columns': [{'key': 'time', 'label': 'Time', 'unit': 's', 'fmt': '0.000000'}]
+                    + sample_cols,
+         'rows': raw_rows, 'freeze_cols': 1},
+    ]
+
+    methods = str(data.get('methods_text') or '').split('\n')
+    sheets.append({'name': 'Methods', 'kind': 'text',
+                   'description': 'Methods text for a publication.',
+                   'lines': methods if any(l.strip() for l in methods)
+                   else ['Methods text not available.']})
+
+    group_names = list(dict.fromkeys(g if g else 'Ungrouped' for g, _ in order))
+    charts = [{'title': 'Group mean rETR vs PAR (± SD)', 'type': 'scatter',
+               'source': 'Group_ETR', 'x': 'PAR',
+               'y': [f'plot|{gi}|mean' for gi in range(len(group_names))],
+               'y_err': [f'plot|{gi}|sd' for gi in range(len(group_names))],
+               'x_title': f'PAR ({PAR_UNIT})', 'y_title': f'rETR ({ETR_UNIT})'}]
+    if samples:
+        charts.append({'title': 'Fitted rETR curves (Platt 1980)', 'type': 'scatter',
+                       'source': 'ETR_fit_curve', 'x': 'PAR',
+                       'y': [sample_key[f] for f in samples],
+                       'x_title': f'PAR ({PAR_UNIT})', 'y_title': f'rETR ({ETR_UNIT})'})
+    if samples and n_steps:
+        sheets.append({'name': 'Charts', 'kind': 'charts',
+                       'description': 'Native Excel charts that read the data sheets '
+                                      '(n.d. cells plot as 0).',
+                       'charts': charts})
+
+    images = []
+    for c in data.get('charts') or []:
+        url = str((c or {}).get('data_url') or '')
+        if ',' in url and url.split(',', 1)[1]:
+            images.append({'title': c.get('title') or '', 'png_b64': url})
+    if images:
+        sheets.append({'name': 'Chart_images', 'kind': 'images',
+                       'description': 'Pictures of the charts as shown in the app.',
+                       'images': images})
+
+    factor = data.get('etr_max_factor')
+    info = [
+        ['Instrument', data.get('fluorometer') or 'AquaPen'],
+        ['Protocol', data.get('protocol') or ''],
+        [f'PAR steps ({PAR_UNIT})', ', '.join(str(v) for v in par)],
+        ['Samples', len(samples)],
+        ['Groups', ', '.join(group_names)],
+        ['Y(II)', "(Fm′ − Ft) / Fm′; rETR = Y(II) × PAR"],
+        ['NPQ, qP, qN', "NPQ = (Fm′max − Fm′)/Fm′; qP = (Fm′ − Ft)/(Fm′ − F0); "
+                        "qN = (Fm′max − Fm′)/(Fm′max − F0); Fm′max = highest Fm′ of the curve"],
+        ['Model', 'Platt et al. (1980): rETR = ETRmPot·(1 − exp(−α·PAR/ETRmPot))·exp(−β·PAR/ETRmPot); '
+                  'non-linear least squares (scipy curve_fit), bounds ETRmPot, α, β ≥ 0'],
+        ['Derived parameters', 'ETRmax α/β = ETRmPot·(α/(α+β))·(β/(α+β))^(β/α) (= ETRmPot if β ≈ 0); '
+                               'Ik = ETRmax/α; Ib = ETRmPot/β (Ralph & Gademann 2005)'],
+        ['ETRmax measured', 'highest measured rETR of the curve'],
+        ['Negative-ETR mode', f'{neg_mode}: {NEG_ETR_MODES.get(neg_mode, "")}'.rstrip(': ')],
+        ['ETR factor', factor if factor is not None else ''],
+        ['ETR factor meaning', 'upper fit bound of ETRmPot = ETR factor × highest rETR used in the fit'],
+        ['R²', '1 − SS_res/SS_tot over the points used in the fit'],
+        ['Group statistics', 'samples without a group are summarised as "Ungrouped"'],
+    ]
+
+    return {
+        'tool': 'lightcurves',
+        'dataset': secure_filename(str(data.get('file_stem') or 'lc')) or 'lc',
+        'filename': data.get('filename') or None,
+        'exported': data.get('exported') or None,
+        'info': info,
+        'sheets': sheets,
+    }
+
+
 @light_curves_analysis.route('/api/lc_export', methods=['POST'])
 def lc_export():
     """
-    Build summary xlsx from client-supplied JSON.
-    Receives: {files, step_data, params, raw_curves, light_intensities,
-               raw_time_us, file_stem, group_export, charts}
+    Build the light-curves workbook with the shared builder (website/xlsx_export.py).
+    Receives the lc_process JSON + groups, charts, methods_text, filename, exported
+    (see build_lc_export_spec).
     Returns:  {status, filename, xlsx_b64}  (workbook built in memory, never written to disk)
     """
-    data             = request.get_json(force=True)
-    files            = data.get('files', [])
-    step_data        = data.get('step_data', {})
-    params           = data.get('params', {})
-    raw_curves       = data.get('raw_curves', {})
-    light_intensities = data.get('light_intensities', [])
-    raw_time_us      = data.get('raw_time_us', [])
-    file_stem        = secure_filename(data.get('file_stem', 'lc') or 'lc')
-    group_export     = data.get('group_export')
-    charts           = data.get('charts', [])
-
-    if not file_stem:
-        file_stem = 'lc'
-
-    out_fname  = f'{file_stem}_analysis.xlsx'
-
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'status': 'error', 'message': 'Invalid export request.'}), 400
     try:
-        wb = Workbook()
-
-        # ── Parameters sheet ──────────────────────────────────────────────────
-        ws_params = wb.worksheets[0]
-        ws_params.title = 'Parameters'
-        param_keys    = ['alpha', 'alpha_se', 'beta', 'beta_se',
-                         'etr_max_measured', 'etr_max_from_ab',
-                         'etr_mpot', 'etr_mpot_se', 'ik', 'ib']
-        param_labels  = {
-            'alpha': 'Alpha', 'alpha_se': 'Alpha SE',
-            'beta': 'Beta', 'beta_se': 'Beta SE',
-            'etr_max_measured': 'ETRmax (measured)',
-            'etr_max_from_ab':  'ETRmax (alpha/beta)',
-            'etr_mpot':         'ETRmPot', 'etr_mpot_se': 'ETRmPot SE',
-            'ik':               'Ik', 'ib': 'Ib',
-        }
-        ws_params.append(['Sample'] + [param_labels.get(k, k) for k in param_keys])
-        for fname in files:
-            p = params.get(fname, {})
-            row = [fname]
-            for k in param_keys:
-                v = p.get(k)
-                if k == 'ib' and v is None:
-                    row.append('n.d.')
-                else:
-                    row.append(v)
-            ws_params.append(row)
-
-        # ── Step-data sheets ──────────────────────────────────────────────────
-        metric_sheets = [
-            ('ETR_measured',      'etr_measured'),
-            ('ETR_used_for_fit',  'etr_for_fit'),
-            ('ETR_fitted',        'etr_fitted'),
-            ('Ft',                'ft'),
-            ('Fm',                'fm'),
-            ('QY',                'qy'),
-            ('NPQ',              'npq'),
-            ('qP',               'qp'),
-            ('qN',               'qn'),
-        ]
-        for sheet_name, key in metric_sheets:
-            ws = wb.create_sheet(sheet_name)
-            ws.append(['Light_intensity'] + files)
-            n_steps = len(light_intensities)
-            for i, par in enumerate(light_intensities):
-                row = [par]
-                for fname in files:
-                    vals = (step_data.get(fname) or {}).get(key, [])
-                    row.append(vals[i] if i < len(vals) else None)
-                ws.append(row)
-
-        # ── Raw fluorescence sheet ────────────────────────────────────────────
-        ws_raw = wb.create_sheet('Raw_fluorescence')
-        ws_raw.append(['time_us'] + files)
-        for i, t in enumerate(raw_time_us):
-            row = [t]
-            for fname in files:
-                vals = raw_curves.get(fname, [])
-                row.append(vals[i] if i < len(vals) else None)
-            ws_raw.append(row)
-
-        # ── Charts sheet ──────────────────────────────────────────────────────
-        ws_charts = wb.create_sheet('Charts')
-        row = 1
-        for c in charts:
-            url = c.get('data_url', '')
-            if not url or ',' not in url:
-                continue
-            b64 = url.split(',', 1)[1]
-            if not b64:
-                continue
-            try:
-                img_bytes = base64.b64decode(b64)
-            except Exception:
-                continue
-            if len(img_bytes) < 8:
-                continue
-            img_buf = io.BytesIO(img_bytes)
-            try:
-                xl_img = Image(img_buf)
-            except Exception:
-                continue
-            img_buf.seek(0)
-            TARGET_W = 700
-            orig_w, orig_h = xl_img.width, xl_img.height  # type: ignore[attr-defined]
-            if orig_w > 0:
-                scale = TARGET_W / orig_w
-                xl_img.width  = TARGET_W                  # type: ignore[attr-defined]
-                xl_img.height = round(orig_h * scale)     # type: ignore[attr-defined]
-            else:
-                xl_img.width, xl_img.height = TARGET_W, 400  # type: ignore[attr-defined]
-            title = c.get('title', '')
-            if title:
-                ws_charts.cell(row=row, column=1, value=title)
-                row += 1
-            xl_img.anchor = f'A{row}'
-            ws_charts.add_image(xl_img)
-            row += round(xl_img.height / 20) + 2  # type: ignore[attr-defined]
-
-        # ── Group statistics sheets ───────────────────────────────────────────
-        if group_export:
-            grp_stats    = group_export.get('stats', {})
-            samples      = group_export.get('samples', [])
-            param_order  = group_export.get('param_order', param_keys)
-            stats_order  = group_export.get('stats_order', param_order)
-            grp_labels   = group_export.get('param_labels', param_labels)
-            grp_names    = list(grp_stats.keys())
-
-            if grp_stats and stats_order:
-                ws_st = wb.create_sheet('Group_Statistics')
-                hdr   = ['Parameter']
-                for g in grp_names:
-                    hdr += [f'{g} mean', f'{g} SD', f'{g} N']
-                ws_st.append(hdr)
-                for p in stats_order:
-                    stat_row = [grp_labels.get(p, p)]
-                    for g in grp_names:
-                        s = (grp_stats.get(g) or {}).get('params', {}).get(p)
-                        if s:
-                            stat_row += [round(s['mean'], 6), round(s['sd'], 6), s.get('n')]
-                        else:
-                            stat_row += [None, None, None]
-                    ws_st.append(stat_row)
-
-            if samples and param_order:
-                ws_sp = wb.create_sheet('Group_Samples')
-                ws_sp.append(['Sample', 'Group'] + [grp_labels.get(p, p) for p in param_order])
-                for sr in samples:
-                    sample_row = [sr.get('sample'), sr.get('group')]
-                    for p in param_order:
-                        v = sr.get(p)
-                        sample_row.append(round(v, 6) if v is not None else None)
-                    ws_sp.append(sample_row)
-
-        # ── Methods sheet ─────────────────────────────────────────────────────
-        methods_text = data.get('methods_text', '')
-        if methods_text:
-            ws_meth = wb.create_sheet('Methods')
-            ws_meth.column_dimensions['A'].width = 120
-            for line in methods_text.split('\n'):
-                ws_meth.append([line])
-
-        # Privacy: never publish results under static/ — return the bytes inline.
-        buf = io.BytesIO()
-        wb.save(buf)
-        return jsonify({'status': 'success', 'filename': out_fname,
-                        'xlsx_b64': base64.b64encode(buf.getvalue()).decode('ascii')})
-
+        buf, fname = build_workbook(build_lc_export_spec(data))
+    except SpecError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     except Exception:
         import traceback; traceback.print_exc()
         return jsonify({'status': 'error', 'message': 'An internal server error occurred.'}), 500
+    # Privacy: never publish results under static/ — return the bytes inline.
+    return jsonify({'status': 'success', 'filename': fname,
+                    'xlsx_b64': base64.b64encode(buf.getvalue()).decode('ascii')})

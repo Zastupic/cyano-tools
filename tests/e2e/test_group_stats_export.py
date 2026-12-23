@@ -68,7 +68,41 @@ def test_light_curves_group_statistics_rows_and_sample_sd(page):
         lcData.files.forEach((f, i) => { groups[f] = i < 4 ? 'A' : 'B'; });
     }""")
     wb = _download(page, '#xlsx-summary-link')
-    _assert_group_stats_match_samples(wb, 'Group_Statistics', 'Group_Samples')
+    # Shared-builder layout (Phase 2): Group_Statistics → Group_summary (one row per group,
+    # '<param> n | mean | SD | …' columns), Group_Samples → Fit_parameters.
+    _assert_group_summary_matches_samples(wb, 'Group_summary', 'Fit_parameters')
+
+
+def _assert_group_summary_matches_samples(wb, summary_sheet, samples_sheet):
+    """Builder layout 'columns': no empty statistic columns, n and SD (n−1) recomputed."""
+    st = wb[summary_sheet]
+    hdr = [c.value for c in st[1]]
+    summary = [dict(zip(hdr, r)) for r in st.iter_rows(min_row=2, values_only=True)]
+    assert len(summary) >= 2, summary
+    sp = wb[samples_sheet]
+    sp_hdr = [c.value for c in sp[1]]
+    sample_rows = [dict(zip(sp_hdr, r)) for r in sp.iter_rows(min_row=2, values_only=True)]
+
+    params = [h[:-len(' n')] for h in hdr if h and h.endswith(' n')]
+    assert params, hdr
+    checked = 0
+    for param in params:
+        mean_col = next(h for h in hdr if h.startswith(f'{param} mean'))
+        sd_col = next(h for h in hdr if h.startswith(f'{param} SD'))
+        src_col = next(h for h in sp_hdr if h == param or (h or '').startswith(param + ' ('))
+        # no fully empty statistic columns
+        assert any(isinstance(r[mean_col], (int, float)) for r in summary), f'empty: {param}'
+        for r in summary:
+            vals = [s[src_col] for s in sample_rows
+                    if s['Group'] == r['Group'] and isinstance(s.get(src_col), (int, float))
+                    and math.isfinite(s[src_col])]
+            assert r[f'{param} n'] == len(vals)
+            if len(vals) < 2:
+                continue
+            assert r[sd_col] == pytest.approx(statistics.stdev(vals), rel=1e-4, abs=1e-6), \
+                f'{param} / {r["Group"]}: SD is not the sample SD (n-1)'
+            checked += 1
+    assert checked > 0
 
 
 @pytest.mark.ojip

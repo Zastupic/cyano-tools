@@ -1510,50 +1510,31 @@ async function downloadXlsxWithCharts() {
       if (du) charts.push({ title: 'Group ' + (PARAM_LABELS[k] || k), data_url: du });
     });
   }
-  // Group export data
-  let group_export = null;
-  if (hasGroups()) {
-    const stats = calcGroupStats();
-    const grp_stats = {};
-    for (const [grp, s] of Object.entries(stats)) {
-      grp_stats[grp] = {
-        files: s.files,
-        params: Object.fromEntries(
-          Object.entries(s.params).map(([k, v]) => [k, { mean: v.mean, sd: v.sd, n: v.n }])
-        ),
-      };
-    }
-    const samples = lcData.files
-      .filter(f => groups[f])
-      .map(fname => {
-        const row = { sample: fname, group: groups[fname] };
-        for (const k of PARAM_TABLE_KEYS) {
-          const v = lcData.params[fname]?.[k];
-          row[k] = (v != null && isFinite(v)) ? v : null;
-        }
-        return row;
-      });
-    group_export = {
-      stats:        grp_stats,
-      samples,
-      param_order:  PARAM_TABLE_KEYS,   // Group_Samples columns (incl. per-sample SE)
-      stats_order:  PARAM_KEYS,         // Group_Statistics rows (group stats of SE are not meaningful)
-      param_labels: PARAM_LABELS,
-    };
-  }
+  // Group assignments only: the server's shared builder computes every exported group
+  // statistic (Group_ETR, Group_summary) with the same rule as _sampleSD (n−1).
+  const groupMap = {};
+  for (const [f, g] of Object.entries(groups)) if (g && lcData.files.includes(f)) groupMap[f] = g;
+  // lightcurves_<dataset>_<YYYY-MM-DD_HHMM>.xlsx and the export time, in the user's local time
+  const naming = CyanoExport.prepare({ tool: 'lightcurves', dataset: lcData.file_stem || 'lc' });
 
   const payload = JSON.stringify({
     file_stem:          lcData.file_stem,
     files:              lcData.files,
+    source_files:       lcData.source_files,
     step_data:          lcData.step_data,
     params:             lcData.params,
     raw_curves:         lcData.raw_curves,
     light_intensities:  lcData.light_intensities,
     raw_time_us:        lcData.raw_time_us,
+    fluorometer:        lcData.fluorometer,
+    protocol:           lcData.protocol,
     negative_etr_mode:  lcData.negative_etr_mode,
+    etr_max_factor:     lcData.etr_max_factor,
+    groups:             groupMap,
     charts,
-    group_export,
     methods_text:       generateLCMethodsText(),
+    filename:           naming.filename,
+    exported:           naming.exported,
   });
 
   const payloadSize = new Blob([payload]).size;
@@ -1583,7 +1564,7 @@ async function downloadXlsxWithCharts() {
       return;
     }
     if (result.status === 'error') throw new Error(result.message);
-    _downloadXlsxB64(result.xlsx_b64, result.filename || ((lcData.file_stem || 'LC') + '_analysis.xlsx'));
+    _downloadXlsxB64(result.xlsx_b64, result.filename || naming.filename);
   } catch (err) {
     alert('Export failed: ' + err.message);
   } finally {
@@ -1597,12 +1578,8 @@ function _downloadXlsxB64(b64, filename) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const url = URL.createObjectURL(new Blob([bytes], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  CyanoExport.saveBlob(new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
 }
 
 function _buildMethodsHtml(toolTitle, plainText) {
