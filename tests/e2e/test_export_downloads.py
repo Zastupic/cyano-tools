@@ -34,8 +34,9 @@ def test_light_curves_xlsx_button_downloads_inline_workbook(page):
     name, wb, hits = _download_after_example(
         page, '/light_curves_analysis', '#xlsx-summary-link', '#xlsx-summary-link')
     assert name.endswith('.xlsx')
-    assert 'Parameters' in wb.sheetnames and 'ETR_measured' in wb.sheetnames
-    assert wb['Parameters'].max_row >= 2
+    # shared-builder layout (Phase 2): Parameters → Fit_parameters
+    assert 'Fit_parameters' in wb.sheetnames and 'ETR_measured' in wb.sheetnames
+    assert wb['Fit_parameters'].max_row >= 2
     assert hits == []
 
 

@@ -1117,7 +1117,7 @@
       <i class="fa fa-file-text-o mr-1"></i> Methods text
     </button>
     <small class="text-muted">
-      Contains parameters, ETR and fluorescence step data, raw fluorescence, charts, group statistics, and a Methods section — all in one file.
+      Contains fit parameters, step data (long and plot-ready), fitted curves, group statistics, raw fluorescence, a Methods section and charts — all in one file.
     </small>
   </div>
 
@@ -1155,6 +1155,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-error-bars@4.4.3/build/index.umd.min.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+<script src="{{ url_for('static', filename='js_export_common.js') }}"></script>
 <script src="{{ url_for('static', filename='js_light_curves.js') }}"></script>
 
 <!-- ── Methods section text modal ── -->

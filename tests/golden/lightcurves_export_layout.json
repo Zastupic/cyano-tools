@@ -1,0 +1,287 @@
+{
+ "_about": "Light-curves export layout (example data, groups A/B, no chart images). Regenerate with UPDATE_GOLDEN=1 after an intended change.",
+ "layout": [
+  {
+   "sheet": "Info",
+   "header": [
+    "Key",
+    "Value"
+   ],
+   "rows": 37
+  },
+  {
+   "sheet": "Fit_parameters",
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "α",
+    "SE(α)",
+    "β",
+    "SE(β)",
+    "ETRmax measured (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax α/β (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmPot (µmol e⁻ m⁻² s⁻¹)",
+    "SE(ETRmPot) (µmol e⁻ m⁻² s⁻¹)",
+    "Ik (µmol photons m⁻² s⁻¹)",
+    "Ib (µmol photons m⁻² s⁻¹)",
+    "R²",
+    "n points",
+    "QC flags"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "Steps_long",
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "Ft (a.u.)",
+    "Fm′ (a.u.)",
+    "Y(II)",
+    "rETR (µmol e⁻ m⁻² s⁻¹)",
+    "rETR used in fit (µmol e⁻ m⁻² s⁻¹)",
+    "rETR fitted (µmol e⁻ m⁻² s⁻¹)",
+    "NPQ",
+    "qP",
+    "qN",
+    "QC note"
+   ],
+   "rows": 50
+  },
+  {
+   "sheet": "Ft",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "Fm",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "YII",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "ETR_measured",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "ETR_used_for_fit",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "ETR_fitted",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "NPQ",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "qP",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "qN",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "ETR_fit_curve",
+   "header": [
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 102
+  },
+  {
+   "sheet": "Group_ETR",
+   "header": [
+    "Step",
+    "PAR (µmol photons m⁻² s⁻¹)",
+    "A mean (µmol e⁻ m⁻² s⁻¹)",
+    "B mean (µmol e⁻ m⁻² s⁻¹)",
+    "A SD (µmol e⁻ m⁻² s⁻¹)",
+    "B SD (µmol e⁻ m⁻² s⁻¹)"
+   ],
+   "rows": 8
+  },
+  {
+   "sheet": "Group_summary",
+   "header": [
+    "Group",
+    "α n",
+    "α mean",
+    "α SD",
+    "α SEM",
+    "α CV (%)",
+    "β n",
+    "β mean",
+    "β SD",
+    "β SEM",
+    "β CV (%)",
+    "ETRmax measured n",
+    "ETRmax measured mean (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax measured SD (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax measured SEM (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax measured CV (%)",
+    "ETRmax α/β n",
+    "ETRmax α/β mean (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax α/β SD (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax α/β SEM (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmax α/β CV (%)",
+    "ETRmPot n",
+    "ETRmPot mean (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmPot SD (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmPot SEM (µmol e⁻ m⁻² s⁻¹)",
+    "ETRmPot CV (%)",
+    "Ik n",
+    "Ik mean (µmol photons m⁻² s⁻¹)",
+    "Ik SD (µmol photons m⁻² s⁻¹)",
+    "Ik SEM (µmol photons m⁻² s⁻¹)",
+    "Ik CV (%)",
+    "Ib n",
+    "Ib mean (µmol photons m⁻² s⁻¹)",
+    "Ib SD (µmol photons m⁻² s⁻¹)",
+    "Ib SEM (µmol photons m⁻² s⁻¹)",
+    "Ib CV (%)"
+   ],
+   "rows": 3
+  },
+  {
+   "sheet": "Raw_fluorescence",
+   "header": [
+    "Time (s)",
+    "lc3 white light 010 ue m-2 s-1",
+    "lc3 white light 025 ue m-2 s-1",
+    "lc3 white light 050 ue m-2 s-1",
+    "lc3 white light 100 ue m-2 s-1",
+    "lc3 white light 300 ue m-2 s-1",
+    "lc3 white light 500 ue m-2 s-1",
+    "lc3 white light 999 ue m-2 s-1"
+   ],
+   "rows": 52
+  },
+  {
+   "sheet": "Methods",
+   "header": [
+    "Methods paragraph one."
+   ],
+   "rows": 3
+  },
+  {
+   "sheet": "Charts",
+   "header": [
+    null
+   ],
+   "rows": 1
+  }
+ ]
+}
