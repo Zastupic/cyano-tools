@@ -272,7 +272,10 @@ def test_group_statistics_recomputed_independently(exports, wid):
             vals = [r[p] for r in prow if r['Group'] == srow['Group'] and _num(r[p])]
             assert srow[_stat(d, 'n')] == len(vals), (srow['Group'], p)
             if not vals:
-                assert srow[_stat(d, 'mean')] == ND
+                # blank if every value is blank (not applicable, e.g. dip parameters), else n.d.
+                members = [r[p] for r in prow if r['Group'] == srow['Group']]
+                expected = None if all(v is None for v in members) else ND
+                assert srow[_stat(d, 'mean')] == expected, (srow['Group'], p)
                 continue
             assert srow[_stat(d, 'mean')] == pytest.approx(statistics.mean(vals), rel=1e-9, abs=1e-12)
             sd = statistics.stdev(vals) if len(vals) > 1 else 0
