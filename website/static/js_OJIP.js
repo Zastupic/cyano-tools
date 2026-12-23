@@ -592,6 +592,9 @@ const MC = (() => {
   // ── M4: Time-series overview ─────────────────────────────────────────
   function renderTimeSeries() {
     if (!paramMatrix) return;
+    // ΔVt control-group choices for the export (groups = OJIP Imaging lines)
+    refreshDvtControlOptions(mcDataset?.fluorometer === 'OJIPImaging'
+      ? _exportGroupOrder(paramMatrix.filter(Boolean).map(r => _slotMeta(r.slot)?.line)) : []);
 
     const container = document.getElementById('tab-timeseries');
     if (!container) return;
@@ -2023,49 +2026,23 @@ const MC = (() => {
     renderAggregateCurves();
   }
 
-  // ── M8: Export helpers ───────────────────────────────────────────────
-  function downloadParamsCSV() {
+  // ── M8: Export (CSV / XLSX) — one layout for every path, see buildExportModel ──
+  /** Parameter table as CSV: the columns of the xlsx Parameters sheet (server-built). */
+  async function downloadParamsCSV() {
     if (!paramMatrix) return;
-    const paramKeys = _activeParamKeys();
-    const refActive = _refFM.active;
-    // RFC 4180 field: quote when needed, double embedded quotes.
-    const csvField = v => {
-      const t = v == null ? '' : String(v);
-      return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
-    };
-    const header = ['index', 'name', 'timestamp', ...paramKeys.map(k => PARAM_LABELS[k] || k)];
-    if (refActive) header.push('FM (own)');
-    header.push('status');   // 'OK' or 'ERROR: …' — parameter columns stay numeric/blank
-    const rows = [header.map(csvField).join(',')];
-    for (const r of paramMatrix) {
-      if (!r) continue;
-      const fields = [r.slot + 1, r.name];
-      if (r.error) {
-        fields.push('', ...paramKeys.map(() => ''));
-        if (refActive) fields.push('');
-        fields.push(`ERROR: ${r.error}`);
-      } else {
-        const ts = mcDataset?.curves.find(c => c.index === _slotToIndex(r.slot))?.timestamp || '';
-        fields.push(ts, ...paramKeys.map(k => r[k] ?? ''));
-        if (refActive) fields.push(r._FM_own ?? '');
-        fields.push('OK');
-      }
-      rows.push(fields.map(csvField).join(','));
+    try {
+      const j = await postOjipExport(buildExportModel(null), 'csv');
+      CyanoExport.saveBlob(new Blob([j.csv], { type: 'text/csv;charset=utf-8' }), j.filename);
+    } catch (e) {
+      alert('CSV export failed: ' + e.message);
     }
-    // UTF-8 BOM so Excel decodes φP₀, ψE₀, M₀ … correctly.
-    const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${mcDataset?.stem || 'ojip'}_params.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
   }
 
-  // ── M8: XLSX export (client-side via SheetJS) ───────────────────────
+  /** Full workbook: parameters, timing, group statistics, all curve sheets, Methods. */
   async function downloadParamsXLSX() {
-    if (!paramMatrix || typeof XLSX === 'undefined') return;
+    if (!paramMatrix) return;
 
-    // Show spinner on the button while building the workbook
+    // Show spinner on the button while the workbook is built
     const btn = document.getElementById('mc-xlsx-btn');
     let origHTML, origClass;
     if (btn) {
@@ -2079,60 +2056,12 @@ const MC = (() => {
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 20)));
 
     try {
-      const paramKeys = _activeParamKeys();
-      const refActive = _refFM.active;
-      const header = ['Index', 'Name', 'Timestamp', ...paramKeys.map(k => PARAM_LABELS[k] || k)];
-      if (refActive) header.push('FM (own)');
-      const rows = [header];
-      for (const r of paramMatrix) {
-        if (!r) continue;
-        const ts = mcDataset?.curves.find(c => c.index === _slotToIndex(r.slot))?.timestamp || '';
-        if (r.error) {
-          rows.push([r.slot + 1, r.name, ts, 'ERROR: ' + r.error]);
-        } else {
-          const vals = paramKeys.map(k => r[k] ?? '');
-          if (refActive) vals.push(r._FM_own ?? '');
-          rows.push([r.slot + 1, r.name, ts, ...vals]);
-        }
-      }
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(rows);
-      XLSX.utils.book_append_sheet(wb, ws, 'JIP Parameters');
-
-      // Curve data sheets (same as params_summary.xlsx in the batch ZIP)
-      const validRows = paramMatrix.filter(r => r && !r.error);
-      if (mcDataset && mcDataset.timeUs && validRows.length) {
-        const allSheets = { raw: true, shifted_F0: true, shifted_FM: true,
-                            double_norm: true, uncorrected: true };
-        for (const { name, aoa } of buildCurveSheets(validRows, allSheets)) {
-          XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
-        }
-      }
-
-      // Add instrument metadata sheet if available
-      if (mcDataset?.instrumentMeta) {
-        const meta = mcDataset.instrumentMeta;
-        const metaRows = [['Property', 'Value']];
-        for (const [k, v] of Object.entries(meta)) {
-          if (v != null) metaRows.push([k, v]);
-        }
-        metaRows.push(['Filename', mcDataset.filename]);
-        metaRows.push(['Curves analyzed', validRows.length]);
-        metaRows.push(['Total curves', mcDataset.curves.length]);
-        const ms = XLSX.utils.aoa_to_sheet(metaRows);
-        XLSX.utils.book_append_sheet(wb, ms, 'Metadata');
-      }
-
-      // Method sheet
-      const mi = _collectMethodInfo();
-      if (mi && Object.keys(mi).length > 0) {
-        const methodLines = _formatMethodInfoText(mi).split('\n').map(line => [line]);
-        const msWs = XLSX.utils.aoa_to_sheet(methodLines);
-        msWs['!cols'] = [{ wch: 72 }];
-        XLSX.utils.book_append_sheet(wb, msWs, 'Method');
-      }
-
-      XLSX.writeFile(wb, `${mcDataset?.stem || 'ojip'}_params.xlsx`);
+      const all = { raw: true, shifted_F0: true, shifted_FM: true,
+                    double_norm: true, uncorrected: true };
+      const j = await postOjipExport(buildExportModel(all), 'xlsx');
+      _downloadXlsxB64(j.xlsx_b64, j.filename);
+    } catch (e) {
+      alert('Excel export failed: ' + e.message);
     } finally {
       if (btn) {
         btn.innerHTML = origHTML;
@@ -2140,6 +2069,69 @@ const MC = (() => {
         btn.disabled = false;
       }
     }
+  }
+
+  /**
+   * Export model of the batch (layout: website/ojip_export.py). All curves are
+   * listed in Parameters (failed ones with n.d. values and the error in Status);
+   * curve sheets hold the analysed curves only. Group = Line for OJIP Imaging.
+   * @param {Object|null} which  curve sheets as for buildCurveSheets (null = none)
+   */
+  function buildExportModel(which) {
+    const isExcel = mcDataset?.fluorometer === 'OJIPImaging';
+    const refActive = _refFM.active;
+    const pdefs = _exportParamDefs(refActive);
+    const rows = (paramMatrix || []).filter(Boolean);
+    const curveOf = r => mcDataset?.curves.find(c => c.index === _slotToIndex(r.slot)) || null;
+    const groupOf = r => (isExcel ? (curveOf(r)?.line || null) : null);
+    const samples = rows.map(r => {
+      const co = curveOf(r);
+      const s = { Group: groupOf(r), Sample: r.name || `#${r.slot + 1}`,
+                  File: mcDataset?.filename || '', '#': r.slot + 1 };
+      // real acquisition time only (OJIP Imaging has Day / Hour columns instead)
+      const ts = co ? (_exportLocalIso(co.epochMs) || (isExcel ? null : co.timestamp)) : null;
+      if (ts) s.Timestamp = ts;
+      if (isExcel && co) Object.assign(s, { Line: co.line, Day: co.day, Hour: co.hours,
+                                            Plant: co.plantId, Tray: co.trayId });
+      if (r.error) s.error = r.error;
+      else Object.assign(s, _exportSampleFields(r, pdefs, _confMin));
+      return s;
+    });
+
+    const valid = rows.filter(r => !r.error);
+    let curve_sheets = [], curve_groups = [];
+    if (which && mcDataset && mcDataset.timeUs && valid.length) {
+      curve_sheets = buildCurveSheets(valid, which);
+      curve_groups = _curveCols(valid).map(c => groupOf(c.r));
+    }
+
+    const info = [['Mode', 'Multi-curve batch'], ['Data file', mcDataset?.filename || ''],
+                  ['Curves analysed', valid.length], ['Curves failed', rows.length - valid.length],
+                  ['Total curves', mcDataset?.curves.length ?? null],
+                  ..._exportInfo(mcDataset?.fluorometer)];
+    for (const [k, v] of Object.entries(mcDataset?.instrumentMeta || {})) {
+      if (v != null) info.push([k, v]);
+    }
+    const em = mcDataset?.excelMeta;
+    if (em) info.push(['Normalisation column', em.normColumn], ['Background / F0 points', em.bgMode],
+                      ['Native time unit', em.timeUnit]);
+    if (refActive) {
+      info.push(['Reference FM', `${_refFM.mode} (FM of every curve replaced; own FM in "FM (own)")`]);
+      info.push(['Reference FM values', Object.entries(_refFM.fmMap)
+        .map(([k, v]) => `${k === '*' ? 'all curves' : k}: ${v}`).join('; ')]);
+    }
+    const groupNames = _exportGroupOrder(samples.map(s => s.Group));
+    return {
+      mode: 'multi',
+      dataset: mcDataset?.stem || 'ojip_batch',
+      info,
+      group_definition: isExcel ? 'Line (genotype) column of the OJIP Imaging file' : null,
+      params: pdefs, quality: EXPORT_QUALITY_COLS, timing: EXPORT_TIMING_COLS,
+      samples, curve_sheets, curve_groups,
+      dvt_control: _exportDvtControl(groupNames),
+      images: [],
+      methods_text: _formatMethodInfoText(_collectMethodInfo()),
+    };
   }
 
   // ── M2-Excel: Client-side OJIP Imaging Excel parser ─────────────────
@@ -2785,13 +2777,19 @@ const MC = (() => {
    * as uploaded — only emitted when some curve was actually corrected.
    * Time rows where every curve is null (dropped background points) are omitted.
    */
-  function buildCurveSheets(rows, which) {
-    const timeMs = _datasetTimeMs();
+  /** One curve-sheet column per row that has parsed curve data (same order as rows). */
+  function _curveCols(rows) {
     const cols = [];
     for (const r of rows) {
       const co = mcDataset.curves.find(c => c.index === _slotToIndex(r.slot));
       if (co) cols.push({ r, co, name: r.name || `#${r.slot + 1}` });
     }
+    return cols;
+  }
+
+  function buildCurveSheets(rows, which) {
+    const timeMs = _datasetTimeMs();
+    const cols = _curveCols(rows);
     const header = ['time_ms', ...cols.map(c => c.name)];
     const toAoa = (series) => {
       const aoa = [header];
@@ -3821,7 +3819,7 @@ const MC = (() => {
     toggleSummaryTable, copySummaryTable, setFlaggedFilter: _setFlaggedFilter,
     onFlagThresholdChange: _onFlagThresholdChange,
     _updateSelCount, slotToIndex: _slotToIndex, slotMeta: _slotMeta,
-    captureAllSummaryCharts, buildCurveSheets,
+    captureAllSummaryCharts, buildCurveSheets, buildExportModel, confMin: _confMin,
     // Reference FM
     refFMUpdateUI: _refFMUpdateUI,
     refFMUpdateGroupValues: _refFMUpdateGroupValues,
@@ -3959,6 +3957,186 @@ function _activeParamKeys() {
   return Object.keys(PARAM_GROUPS)
     .filter(g => !skip.has(g))
     .flatMap(g => PARAM_GROUPS[g]);
+}
+
+// ── Excel / CSV export model ──────────────────────────────────────────────
+// Every OJIP export (single-file .xlsx, multi-curve .xlsx / CSV, the ZIP's
+// params_summary.xlsx) posts ONE "export model" to /api/ojip_add_charts; the
+// workbook layout lives in website/ojip_export.py (shared builder underneath).
+// Values are exported exactly as shown in the app (paramData / paramMatrix).
+
+/** Text columns that go to the Timing_detection sheet, not the numeric table. */
+const EXPORT_TIMING_COLS = [
+  { key: 'FJ_ref', label: 'FJ detection' }, { key: 'FI_ref', label: 'FI detection' },
+  { key: 'FP_ref', label: 'P detection' },  { key: 'FQ_ref', label: 'Q detection' },
+];
+/** Missing → blank (not applicable) instead of n.d.: no I-P dip present. */
+const EXPORT_BLANK_IF_MISSING = new Set(['dip_IP_amplitude', 'dip_IP_time_ms', 'dip_IP_d1_min']);
+/** Fit-quality columns (as in the multi-curve table: min conf, R², nRMSE %). */
+const EXPORT_QUALITY_COLS = [
+  { key: 'min_conf',  label: 'min conf', unit: '',  nd: false },
+  { key: 'fit_r2',    label: 'R²',       unit: '',  nd: false },
+  { key: 'nrmse_pct', label: 'nRMSE',    unit: '%', nd: false },
+];
+
+/** Screen label split into label + unit ('t(FJ) ms' → 't(FJ)', 'ms'). */
+function _exportLabelUnit(key) {
+  const lbl = PARAM_LABELS[key] || key;
+  const m = lbl.match(/^(.*?)\s*(?:\(ms\)|\bms)$/);
+  return m ? { label: m[1].trim(), unit: 'ms' } : { label: lbl, unit: '' };
+}
+
+/** The fixed numeric parameter columns (same set and order as the app's tables). */
+function _exportParamDefs(refFMActive) {
+  const textKeys = new Set(EXPORT_TIMING_COLS.map(c => c.key));
+  const defs = _activeParamKeys().filter(k => !textKeys.has(k)).map(k => {
+    const lu = _exportLabelUnit(k);
+    return { key: k, label: lu.label, unit: lu.unit, nd: !EXPORT_BLANK_IF_MISSING.has(k) };
+  });
+  if (refFMActive) defs.push({ key: '_FM_own', label: 'FM (own)', unit: '', nd: true });
+  return defs;
+}
+
+/** values / timing / qc of one analysed curve (r = paramData[f] or a paramMatrix row). */
+function _exportSampleFields(r, pdefs, confMin) {
+  const values = {};
+  for (const d of pdefs) values[d.key] = r[d.key];
+  values.min_conf  = confMin(r);
+  values.fit_r2    = r.fit_r2;
+  values.nrmse_pct = r.fit_nrmse != null ? r.fit_nrmse * 100 : null;
+  const timing = {};
+  for (const c of EXPORT_TIMING_COLS) timing[c.key] = r[c.key];
+  const qc = [];
+  if (r.FJ_detect_status === 'missing' || (r.FJ == null && r.F0 != null)) qc.push('FJ not detected');
+  if (r.FI_detect_status === 'missing' || (r.FI == null && r.F0 != null)) qc.push('FI not detected');
+  if (r.FP_ref === 'Not detected') qc.push('P not detected');
+  return { values, timing, qc };
+}
+
+/** 'YYYY-MM-DDTHH:MM:SS' in local time (the builder stores it as an Excel date). */
+function _exportLocalIso(epochMs) {
+  if (epochMs == null || !isFinite(epochMs)) return null;
+  const d = new Date(epochMs), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** Instrument + analysis settings for the Info sheet. */
+function _exportInfo(fluorometer) {
+  const mi = _collectMethodInfo();
+  const det = { d2_zero: 'D2 zero-crossing', poly_inflect: 'Polynomial inflection',
+                d2_min: 'D2 minimum', fixed: 'Fixed timing' };
+  return [
+    ['Instrument', fluorometer || mi.fluorometer || ''],
+    ['Fit method', mi.fit_method],
+    ['Knot reduction (kr)', mi.knots_reduction],
+    ['Knot placement', mi.knot_placement],
+    ['FJ timing (ms)', mi.FJ_time_ms],
+    ['FI timing (ms)', mi.FI_time_ms],
+    ['FJ detection', det[mi.fj_detect_mode] || mi.fj_detect_mode],
+    ['FI detection', det[mi.fi_detect_mode] || mi.fi_detect_mode],
+    ['FJ fallback (ms)', mi.fj_fallback_ms],
+    ['FI fallback (ms)', mi.fi_fallback_ms],
+    ['P point detection', mi.p_point_mode],
+    ['Q point detection', mi.s_point_mode],
+    ['F value read-out', mi.value_readout],
+    ['Allow missing landmarks', mi.allow_missing ? 'yes' : 'no'],
+    ['Trim first / last points', `${mi.trim_first} / ${mi.trim_last}`],
+    ['Background mode', mi.background_mode],
+    ['Background points (n)', mi.background_n],
+    ['F0 source', mi.f0_source],
+    ['F0 time override (ms)', mi.f0_time_ms],
+    ['O-J densification', mi.oj_densify ? (mi.oj_model || 'yes') : 'no'],
+  ];
+}
+
+/** Distinct non-empty group names in first-appearance order. */
+function _exportGroupOrder(names) {
+  const out = [];
+  for (const g of names) if (g != null && g !== '' && !out.includes(g)) out.push(g);
+  return out;
+}
+
+/** Keep the ΔVt control-group select in sync with the current groups (default: first). */
+function refreshDvtControlOptions(groupNames) {
+  const sel = document.getElementById('ojip-dvt-control');
+  const wrap = document.getElementById('ojip-dvt-wrap');
+  if (!sel) return;
+  // Keep the user's own choice (incl. "none") while it is still valid; default = first group.
+  const prev = sel.value, userChose = sel.dataset.user === '1';
+  const names = groupNames.map(String);
+  sel.innerHTML = '';
+  sel.add(new Option('none (no ΔVt sheet)', ''));
+  for (const g of names) sel.add(new Option(g, g));
+  sel.value = (userChose && (prev === '' || names.includes(prev))) ? prev : (names[0] || '');
+  if (wrap) wrap.classList.toggle('d-none', !groupNames.length);
+  if (wrap) wrap.classList.toggle('d-flex', groupNames.length > 0);
+}
+
+function _exportDvtControl(groupNames) {
+  refreshDvtControlOptions(groupNames);
+  return document.getElementById('ojip-dvt-control')?.value || '';
+}
+
+/** Export model of the single-file analysis (ojipData / paramData / groups). */
+function buildSingleExportModel(images) {
+  const files = ojipData.files;
+  const grouped = hasGroups();
+  const pdefs = _exportParamDefs(false);
+  const sampleOf = f => String(f).replace(/\.[^.]*$/, '');
+  const samples = files.map((f, i) => {
+    // parameters as shown (paramData); fit quality / timing status from the server's key_values
+    const r = Object.assign({}, ojipData.key_values[f] || {}, paramData[f] || {});
+    return Object.assign({ Group: grouped ? (groups[f] || null) : null,
+                           Sample: sampleOf(f), File: f, '#': i + 1 },
+                         _exportSampleFields(r, pdefs, MC.confMin));
+  });
+  const keep = ['raw', 'shifted_F0', 'shifted_FM', 'double_norm', 'residuals',
+                'reconstructed', 'd1', 'd2'];
+  const curves = {};
+  for (const f of files) {
+    const c = ojipData.curves[f] || {};
+    curves[f] = Object.fromEntries(keep.map(k => [k, c[k] || null]));
+  }
+  const groupNames = grouped ? _exportGroupOrder(files.map(f => groups[f])) : [];
+  return {
+    mode: 'single',
+    dataset: ojipData.file_stem || 'ojip',
+    info: [['Mode', 'Single-file analysis'], ['Files', files.length],
+           ..._exportInfo(ojipData.fluorometer)],
+    group_definition: 'Groups assigned in the Groups tab (unassigned files: Ungrouped)',
+    params: pdefs, quality: EXPORT_QUALITY_COLS, timing: EXPORT_TIMING_COLS,
+    samples,
+    curve_data: { time_raw_ms: ojipData.time_raw_ms, time_log_ms: ojipData.time_log_ms,
+                  files, curves },
+    dvt_control: _exportDvtControl(groupNames),
+    images: images || [],
+    methods_text: generateOJIPMethodsText(),
+  };
+}
+
+/** POST an export model; resolves to the JSON reply ({filename, xlsx_b64} or {filename, csv}). */
+async function postOjipExport(model, format) {
+  const named = CyanoExport.prepare({ tool: 'ojip', dataset: model.dataset, sheets: [] });
+  model.filename = named.filename;
+  model.exported = named.exported;
+  // NaN / ±Infinity → 'n.d.' (JSON.stringify would turn them into null = blank)
+  const body = JSON.stringify({ export: model, format: format || 'xlsx' },
+    (k, v) => (typeof v === 'number' && !isFinite(v)) ? CyanoExport.ND : v);
+  const resp = await fetch('/api/ojip_add_charts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  if (resp.status === 413) throw new Error('the export is too large for the server');
+  let j;
+  try { j = await resp.json(); }
+  catch (_) { throw new Error(`server returned an unexpected response (HTTP ${resp.status})`); }
+  if (!resp.ok || j.status !== 'success') throw new Error(j.message || `HTTP ${resp.status}`);
+  return j;
+}
+
+function _b64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 // ── colour palette ─────────────────────────────────────────────────────────
@@ -6190,6 +6368,7 @@ function refreshGroupSummary() {
 function hasGroups() { return new Set(Object.values(groups)).size >= 2; }
 
 function checkGroupsReady() {
+  refreshDvtControlOptions(hasGroups() && ojipData ? _exportGroupOrder(ojipData.files.map(f => groups[f])) : []);
   if (hasGroups()) {
     document.getElementById('group-results').style.display = '';
     if (activeTabId() === 'tab-groups') _renderAllOjipGroupCharts();
@@ -7558,103 +7737,14 @@ async function downloadXlsxWithCharts() {
     }
   }
 
-  // Collect group statistics + individual sample data when groups are defined
-  let group_export = null;
-  if (hasGroups()) {
-    const stats     = calcGroupStats();
-    const allParams = _activeParamKeys();
-
-    const grp_stats = {};
-    for (const [grp, s] of Object.entries(stats)) {
-      grp_stats[grp] = {
-        files:  s.files,
-        params: Object.fromEntries(
-          Object.entries(s.params).map(([p, v]) => [p, { mean: v.mean, sd: v.sd, n: v.n }])
-        ),
-      };
-    }
-
-    const samples = ojipData.files
-      .filter(f => groups[f])
-      .map(fname => {
-        const row = { sample: fname, group: groups[fname] };
-        for (const p of allParams) {
-          const v = paramData[fname]?.[p];
-          row[p] = (v != null && (typeof v === 'string' || isFinite(v))) ? v : null;
-        }
-        return row;
-      });
-
-    group_export = {
-      stats:        grp_stats,
-      samples,
-      param_order:  allParams,
-      param_labels: PARAM_LABELS,
-    };
-  }
-
-  // Build params_table for the Parameters sheet in the summary xlsx
-  const allParamKeys = _activeParamKeys();
-  const params_table = {
-    header: ['Sample', ...allParamKeys.map(p => PARAM_LABELS[p] || p)],
-    rows: ojipData.files.map(fname => {
-      const row = [fname];
-      for (const p of allParamKeys) {
-        const v = paramData[fname]?.[p];
-        row.push(v != null && (typeof v === 'string' || isFinite(v)) ? v : null);
-      }
-      return row;
-    }),
-  };
-
-  // Append full curve data so the server can write all raw data sheets.
-  const curve_data = {
-    time_raw_ms: ojipData.time_raw_ms,
-    time_log_ms: ojipData.time_log_ms,
-    files:       ojipData.files,
-    curves:      ojipData.curves,
-  };
-
-  // Methods text — embedded as a sheet instead of a separate HTML file.
-  const methods_text = generateOJIPMethodsText();
-
-  // Pre-flight: check JSON payload size before sending (same issue as file upload —
-  // server closes connection on oversize, browser sees NetworkError not 413).
-  const payload    = JSON.stringify({ file_stem: ojipData.file_stem, charts, group_export, params_table, curve_data, methods_text });
-  const payloadBytes = new Blob([payload]).size;
-  const payloadMB    = (payloadBytes / 1024 / 1024).toFixed(2);
-  console.log(`[OJIP export] charts: ${charts.length}, payload: ${payloadMB} MB`,
-              charts.map(c => ({ title: c.title, kb: ((c.data_url||'').length * 0.75 / 1024).toFixed(0) + ' KB' })));
-  if (payloadBytes > 80 * 1024 * 1024) {
-    alert(`Chart export failed: chart image data is ${payloadMB} MB, which exceeds the server limit.\n` +
-          `Try reducing the browser zoom level and re-exporting.`);
-    return;
-  }
-
+  // One export model for every OJIP export (layout: website/ojip_export.py);
+  // group statistics are computed by the shared builder from the Parameters sheet.
   try {
-    console.log(`[OJIP export] sending ${payloadMB} MB to /api/ojip_add_charts …`);
-    const resp = await fetch('/api/ojip_add_charts', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    payload,
-    });
-    console.log(`[OJIP export] response status: ${resp.status}`);
-    if (resp.status === 413) {
-      alert('Chart export failed: the chart image data is too large for the server.\nTry uploading fewer files at once or contact your administrator.');
-      return;
-    }
-    const rawText = await resp.text();
-    let result;
-    try { result = JSON.parse(rawText); }
-    catch (_) {
-      alert(`Chart export failed (HTTP ${resp.status}): server returned an unexpected response.\n\n` + rawText.slice(0, 300));
-      return;
-    }
-    if (result.status === 'error') throw new Error(result.message);
-    _downloadXlsxB64(result.xlsx_b64, result.filename || ((ojipData.file_stem || 'OJIP') + '_analysis.xlsx'));
+    const j = await postOjipExport(buildSingleExportModel(charts), 'xlsx');
+    _downloadXlsxB64(j.xlsx_b64, j.filename);
   } catch (err) {
-    console.error('[OJIP export] fetch threw:', err);
-    alert('Chart export failed: ' + err.message);
+    console.error('[OJIP export] failed:', err);
+    alert('Excel export failed: ' + err.message);
   } finally {
     link.style.pointerEvents = '';
     link.innerHTML = '<i class="fa fa-download"></i> Download .xlsx';
@@ -7663,15 +7753,8 @@ async function downloadXlsxWithCharts() {
 
 // Download a workbook returned inline as base64 (server never stores result files).
 function _downloadXlsxB64(b64, filename) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const url = URL.createObjectURL(new Blob([bytes], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  CyanoExport.saveBlob(new Blob([_b64ToBytes(b64)], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
 }
 
 // ── export to statistics page ─────────────────────────────────────────────
@@ -8577,34 +8660,11 @@ async function startBatchExport() {
   try {
     const zip = new JSZip();
 
-    // ── Phase 1: Client-side params + summaries + method_info (0–10%) ──
-    _setProgress(2, 'Generating parameter table...');
-    const paramKeys = _activeParamKeys();
-    const header = ['#', 'Name', ...paramKeys.map(k => PARAM_LABELS[k] || k)];
-    const rows = validRows.map(r => [
-      r.slot + 1, r.name || `#${r.slot + 1}`,
-      ...paramKeys.map(k => r[k] != null ? r[k] : '')
-    ]);
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-    XLSX.utils.book_append_sheet(wb, ws, 'Parameters');
-
-    // ── Curve sheets: time (ms) + one column per curve, per normalisation ──
-    if (mcDataset && mcDataset.timeUs) {
-      _setProgress(3, 'Writing curve data sheets...');
-      for (const { name, aoa } of MC.buildCurveSheets(validRows, _batchExportCurveSheetChoice())) {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
-      }
-    }
-
+    // ── Phase 1: params_summary.xlsx (same layout as the XLSX button) + method_info ──
+    _setProgress(2, 'Building the parameter workbook...');
+    const built = await postOjipExport(MC.buildExportModel(_batchExportCurveSheetChoice()), 'xlsx');
+    zip.file('params_summary.xlsx', _b64ToBytes(built.xlsx_b64));
     const mi = _collectMethodInfo();
-    if (mi && Object.keys(mi).length > 0) {
-      const methodLines = _formatMethodInfoText(mi).split('\n').map(line => [line]);
-      const msWs = XLSX.utils.aoa_to_sheet(methodLines);
-      msWs['!cols'] = [{ wch: 72 }];
-      XLSX.utils.book_append_sheet(wb, msWs, 'Method');
-    }
-    zip.file('params_summary.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
 
     _setProgress(4, 'Capturing summary plots...');
     const charts = MC.captureAllSummaryCharts();

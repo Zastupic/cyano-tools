@@ -70,5 +70,7 @@ def test_ojip_add_charts_returns_workbook_inline_and_writes_nothing(client):
     }
     before = _xlsx_files()
     wb = _assert_inline_workbook(client.post('/api/ojip_add_charts', json=payload))
-    assert wb['Parameters']['B2'].value == 0.8
+    # ID columns (Group | Sample | File | #) come first since the export redesign
+    header = [c.value for c in wb['Parameters'][1]]
+    assert wb['Parameters'].cell(row=2, column=header.index('Fv/Fm') + 1).value == 0.8
     assert _xlsx_files() == before, 'ojip_add_charts wrote a file to UPLOAD_FOLDER'

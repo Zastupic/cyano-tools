@@ -1,14 +1,9 @@
-from flask import Blueprint, render_template, request, jsonify, redirect, url_for, send_file, current_app
+from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app
 import os
 import base64
-import io
-import zipfile
 from typing import cast, overload, Optional, Union
 import pandas as pd
 import numpy as np
-from openpyxl.drawing.image import Image
-from openpyxl import Workbook
-from openpyxl.worksheet.worksheet import Worksheet
 from scipy.interpolate import UnivariateSpline, LSQUnivariateSpline, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import curve_fit
@@ -17,9 +12,12 @@ from . import UPLOAD_FOLDER, csrf, limiter
 from werkzeug.utils import secure_filename
 from .ojip_interpretation import interpret_ojip, generate_narrative, summarise_findings, compare_ojip_params
 import math as _math
+# Headless plotting backend for the whole app: this blueprint is imported first in
+# create_app(), and other tools (cell size / morphology) use pyplot without setting it.
 import matplotlib
 matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+from .ojip_export import build_xlsx as build_ojip_xlsx, build_csv as build_ojip_csv, legacy_to_export
+from .xlsx_export import SpecError
 
 OJIP_data_analysis = Blueprint('OJIP_data_analysis', __name__)
 
@@ -3555,25 +3553,6 @@ def ojip_process():
     SM = AREAOP / FV
     N  = SM * M0 * (1 / VJ)
 
-    # ── build xlsx ───────────────────────────────────────────────────────────
-    params_to_concat = [
-        F0, FK, FJ, FI, FM, OJ, JI, IP, VJ, VI, M0, PSIE0, PSIR0, DELTAR0, FVFM,
-        PHIE0, PHIR0, ABSRC, TR0RC, ET0RC, RE0RC, DI0RC,
-        pd.Series(AREAOJ), pd.Series(AREAJI), pd.Series(AREAIP), pd.Series(AREAOP),
-        SM, N, FJ_infl, FI_infl, FP_infl, FM_timings_series, FJ_deriv, FI_deriv, FP_deriv
-    ]
-    OJIP_param_all = pd.concat(params_to_concat, axis=1)
-    OJIP_param_all.columns = [
-        'Fin', 'FK', 'FJ', 'FI', 'Fmax', 'Amplitude(0-J)', 'Amplitude(J-I)', 'Amplitude(I-P)',
-        'VJ', 'VI', 'M0', 'ψE0', 'ψR0', 'δR0', 'ψP0 (Fv/Fm)', 'φE0', 'φR0',
-        'ABS/RC', 'TR0/RC', 'ET0/RC', 'RE0/RC', 'DI0/RC',
-        'Complementary area O-J', 'Complementary area J-I',
-        'Complementary area I-P', 'Complementary area (O-P)',
-        'Normalized complementary area Sm', 'N (turn-over number QA)',
-        'Time FJ', 'Time FI', 'Time FP', 'Time FM',
-        'Time Min 2nd Deriv Pre-FJ', 'Time Min 2nd Deriv Pre-FI', 'Time Min 2nd Deriv Pre-FP'
-    ]
-
     # ── build JSON payload ───────────────────────────────────────────────────
     # Ensure all data-column labels are plain Python strings so JSON serialises
     # them as strings (not numbers). Pandas may carry numpy scalar column names
@@ -4142,156 +4121,27 @@ def ojip_refit():
 @csrf.exempt
 def ojip_add_charts():
     """
-    Create a compact summary xlsx: Parameters + Charts + Group Statistics.
-    All data is received from the client — no server-side xlsx file is read.
+    Build an OJIP export in memory: the .xlsx, or the CSV of its Parameters sheet.
+
+    Body: {"export": <export model>, "format": "xlsx" | "csv"} — the layout is in
+    website/ojip_export.py (every export path: single-file, multi-curve, ZIP member).
+    The pre-redesign body (params_table / group_export / curve_data / charts) is mapped
+    onto the same model. The file comes back inline (base64 / text); nothing is stored.
     """
-    data         = request.get_json(force=True)
-    charts       = data.get('charts', [])
-    file_stem    = secure_filename(data.get('file_stem', 'ojip'))
-    group_export = data.get('group_export')
-    params_table = data.get('params_table')   # {header: [...], rows: [[...]]}
-
-    summary_fname  = f'{file_stem}_analysis.xlsx'
-
+    data = request.get_json(force=True, silent=True)
     try:
-        wb = Workbook()
-
-        # ── 1. Parameters sheet (data passed from client) ─────────────────────
-        ws_params = wb.worksheets[0]
-        ws_params.title = 'Parameters'
-        if params_table:
-            ws_params.append(params_table.get('header', []))
-            for r in params_table.get('rows', []):
-                ws_params.append(r)
-
-        # ── 2. Charts sheet ────────────────────────────────────────────────────
-        ws_charts = wb.create_sheet('Charts')
-        row = 1
-        for c in charts:
-            url = c.get('data_url', '')
-            if not url or ',' not in url:
-                continue
-            b64 = url.split(',', 1)[1]
-            if not b64:
-                continue
-            try:
-                img_bytes = base64.b64decode(b64)
-            except Exception:
-                continue
-            if len(img_bytes) < 8:
-                continue
-            img_buf = io.BytesIO(img_bytes)
-            try:
-                xl_img = Image(img_buf)
-            except Exception:
-                continue
-            img_buf.seek(0)
-            TARGET_W = 700
-            orig_w, orig_h = xl_img.width, xl_img.height  # type: ignore[attr-defined]
-            if orig_w > 0:
-                scale = TARGET_W / orig_w
-                xl_img.width  = TARGET_W                      # type: ignore[attr-defined]
-                xl_img.height = round(orig_h * scale)         # type: ignore[attr-defined]
-            else:
-                xl_img.width, xl_img.height = TARGET_W, 400  # type: ignore[attr-defined]
-
-            title = c.get('title', '')
-            if title:
-                ws_charts.cell(row=row, column=1, value=title)
-                row += 1
-
-            xl_img.anchor = f'A{row}'
-            ws_charts.add_image(xl_img)
-            row += round(xl_img.height / 20) + 2  # type: ignore[attr-defined]
-
-        # ── 3. Group statistics sheets ─────────────────────────────────────────
-        if group_export:
-            grp_stats    = group_export.get('stats', {})
-            samples      = group_export.get('samples', [])
-            param_order  = group_export.get('param_order', [])
-            param_labels = group_export.get('param_labels', {})
-            grp_names    = list(grp_stats.keys())
-
-            if grp_stats and param_order:
-                ws_st = wb.create_sheet('Group_Statistics')
-                hdr = ['Parameter']
-                for g in grp_names:
-                    hdr += [f'{g} mean', f'{g} SD', f'{g} N']
-                ws_st.append(hdr)
-                for p in param_order:
-                    # Text parameters (FJ_ref, …) and parameters without any valid value
-                    # have no group statistics — don't write empty rows for them.
-                    if not any(grp_stats.get(g, {}).get('params', {}).get(p) for g in grp_names):
-                        continue
-                    stat_row = [param_labels.get(p, p)]
-                    for g in grp_names:
-                        s = grp_stats.get(g, {}).get('params', {}).get(p)
-                        if s:
-                            m, sd = s['mean'], s['sd']
-                            stat_row += [
-                                round(m, 6) if isinstance(m, (int, float)) else m,
-                                round(sd, 6) if isinstance(sd, (int, float)) else sd,
-                                s.get('n'),
-                            ]
-                        else:
-                            stat_row += [None, None, None]
-                    ws_st.append(stat_row)
-
-            if samples and param_order:
-                ws_sp = wb.create_sheet('Group_Samples')
-                ws_sp.append(['Sample', 'Group'] + [param_labels.get(p, p) for p in param_order])
-                for sr in samples:
-                    sample_row = [sr.get('sample'), sr.get('group')]
-                    for p in param_order:
-                        v = sr.get(p)
-                        if v is None:
-                            sample_row.append(None)
-                        elif isinstance(v, (int, float)):
-                            sample_row.append(round(v, 6))
-                        else:
-                            sample_row.append(v)
-                    ws_sp.append(sample_row)
-
-        # ── 4. Raw curve data sheets ───────────────────────────────────────────
-        curve_data = data.get('curve_data')
-        if curve_data:
-            time_raw = curve_data.get('time_raw_ms', [])
-            time_log = curve_data.get('time_log_ms', [])
-            cd_files = curve_data.get('files', [])
-            curves   = curve_data.get('curves', {})
-
-            def make_curve_sheet(sheet_name, time_arr, key):
-                ws = wb.create_sheet(sheet_name)
-                ws.append(['time_ms'] + cd_files)
-                for i, t in enumerate(time_arr):
-                    row = [t]
-                    for f in cd_files:
-                        arr = curves.get(f, {}).get(key)
-                        row.append(arr[i] if arr and i < len(arr) else None)
-                    ws.append(row)
-
-            make_curve_sheet('OJIP_raw',           time_raw, 'raw')
-            make_curve_sheet('OJIP_to_zero',       time_raw, 'shifted_F0')
-            make_curve_sheet('OJIP_to_max',        time_raw, 'shifted_FM')
-            make_curve_sheet('OJIP_norm',          time_raw, 'double_norm')
-            make_curve_sheet('OJIP_reconstructed', time_log, 'reconstructed')
-            make_curve_sheet('1st_derivatives',    time_log, 'd1')
-            make_curve_sheet('2nd_derivatives',    time_log, 'd2')
-            make_curve_sheet('Residuals',          time_raw, 'residuals')
-
-        # ── 5. Methods sheet ───────────────────────────────────────────────────
-        methods_text = data.get('methods_text', '')
-        if methods_text:
-            ws_meth = wb.create_sheet('Methods')
-            ws_meth.column_dimensions['A'].width = 120
-            for line in methods_text.split('\n'):
-                ws_meth.append([line])
-
-        # Privacy: never publish results under static/ — return the bytes inline.
-        buf = io.BytesIO()
-        wb.save(buf)
-        return jsonify({'status': 'success', 'filename': summary_fname,
+        if isinstance(data, dict) and isinstance(data.get('export'), dict):
+            model, fmt = data['export'], data.get('format') or 'xlsx'
+        else:
+            model, fmt = legacy_to_export(data), 'xlsx'
+        if fmt == 'csv':
+            text, fname = build_ojip_csv(model)
+            return jsonify({'status': 'success', 'filename': fname, 'csv': text})
+        buf, fname = build_ojip_xlsx(model)
+        return jsonify({'status': 'success', 'filename': fname,
                         'xlsx_b64': base64.b64encode(buf.getvalue()).decode('ascii')})
+    except SpecError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     except Exception:
         import traceback; traceback.print_exc()
         return jsonify({'status': 'error', 'message': 'An internal server error occurred.'}), 500
@@ -4771,306 +4621,3 @@ def ojip_parse_plantecg():
         'curves':      all_curves,
         'warnings':    all_warnings,
     })
-
-
-# ─── batch ZIP export ──────────────────────────────────────────────────────
-@OJIP_data_analysis.route('/api/ojip_export_batch', methods=['POST'])
-@csrf.exempt
-def ojip_export_batch():
-    """
-    Build a ZIP archive containing the batch analysis results.
-
-    Receives JSON::
-
-        {
-          "params_header": [str, ...],        // column names
-          "params_rows":   [[val, ...], ...],  // one row per curve
-          "charts":        {canvasId: dataURL, ...},  // base64 PNGs
-          "stem":          str,                // base filename
-          "include_plots": {                   // per-plot-type flags
-            "raw": bool, "shifted_F0": bool, "shifted_FM": bool,
-            "double_norm": bool, "reconstructed": bool,
-            "d2": bool, "d3": bool, "residuals": bool
-          },
-          "curve_data":    {name: {time_raw_ms, time_log_ms, curves, key_values}, ...}
-        }
-
-    Returns a ZIP file as a binary download.
-    """
-    payload = request.get_json(force=True)
-    params_header = payload.get('params_header', [])
-    params_rows   = payload.get('params_rows', [])
-    charts        = payload.get('charts', {})
-    stem          = payload.get('stem', 'ojip_batch')
-    curve_data    = payload.get('curve_data', {})
-
-    # Granular plot flags (with backwards compat for old include_curves/include_diag)
-    inc = payload.get('include_plots', {})
-    if not inc:
-        # Legacy fallback
-        ic = payload.get('include_curves', False)
-        id_ = payload.get('include_diag', False)
-        inc = {
-            'raw': ic, 'shifted_F0': ic, 'shifted_FM': ic, 'double_norm': ic,
-            'reconstructed': id_, 'd2': id_, 'd3': id_, 'residuals': id_,
-        }
-
-    try:
-        zip_buf = io.BytesIO()
-        with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
-
-            # ── 1. Parameters XLSX ────────────────────────────────────────
-            xlsx_buf = io.BytesIO()
-            wb = Workbook()
-            ws = cast(Worksheet, wb.active)  # a new Workbook always has an active sheet
-            ws.title = 'Parameters'
-            if params_header:
-                ws.append(params_header)
-            for row in params_rows:
-                ws.append(row)
-            wb.save(xlsx_buf)
-            xlsx_buf.seek(0)
-            zf.writestr('params_summary.xlsx', xlsx_buf.getvalue())
-
-            # ── 2. Summary chart PNGs (captured from client canvases) ─────
-            # Dynamic chart keys: param-FVFM, mc-panel-WT, mc-compare-chart, etc.
-            for cid, data_url in charts.items():
-                if not data_url or ',' not in data_url:
-                    continue
-                b64 = data_url.split(',', 1)[1]
-                try:
-                    img_bytes = base64.b64decode(b64)
-                except Exception:
-                    continue
-                # Route each chart type to an appropriate subdirectory
-                if cid.startswith('param-'):
-                    fname = f'parameters/{cid[6:]}.png'
-                elif cid.startswith('mc-panel-'):
-                    fname = f'panels/{cid[9:]}.png'
-                elif cid == 'mc-compare-chart':
-                    fname = 'compare.png'
-                elif cid == 'mc-aggregate-chart':
-                    fname = 'aggregate_curves.png'
-                else:
-                    fname = f'{cid}.png'
-                zf.writestr(f'summary_plots/{fname}', img_bytes)
-
-            # ── 3+4. Individual per-curve plots (flat folder per type) ─────
-            if curve_data:
-                _render_per_curve(zf, curve_data, inc)
-
-        zip_buf.seek(0)
-        dl_name = stem.replace(' ', '_') + '_export.zip'
-        return send_file(zip_buf, mimetype='application/zip',
-                         as_attachment=True, download_name=dl_name)
-    except Exception:
-        import traceback; traceback.print_exc()
-        return jsonify({'status': 'error',
-                        'message': 'An internal error occurred during export.'}), 500
-
-
-
-
-# ─── helpers for batch ZIP export ──────────────────────────────────────────
-
-def _render_per_curve(zf, curve_data, inc):
-    """Render per-curve PNGs and write them into *zf* (a ZipFile).
-
-    Folder layout is flat per plot type:
-        raw/<name>.png, shifted_F0/<name>.png, …
-        reconstructed/<name>.png, d2/<name>.png, d3/<name>.png, residuals/<name>.png
-
-    Returns the number of PNGs added.
-    """
-    added = 0
-    curve_types = [
-        ('raw',         'Raw',              'Raw'),
-        ('shifted_F0',  'Shifted F0',       'ShiftF0'),
-        ('shifted_FM',  'Shifted FM',       'ShiftFM'),
-        ('double_norm', 'Double normalised', 'DblNorm'),
-    ]
-
-    for name, cd in curve_data.items():
-        safe = _safe_zip_name(name)
-        time_raw = cd.get('time_raw_ms', [])
-        time_log = cd.get('time_log_ms', [])
-        curves_d = cd.get('curves', {})
-        kv       = cd.get('key_values', {})
-
-        # Curve plots  →  raw/<name>_Raw.png  etc.
-        for norm_key, label, suffix in curve_types:
-            if not inc.get(norm_key):
-                continue
-            y_data = curves_d.get(norm_key)
-            if y_data and time_raw:
-                png = _make_curve_png(time_raw, y_data, name, label, kv)
-                zf.writestr(f'{norm_key}/{safe}_{suffix}.png', png)
-                added += 1
-
-        # Reconstructed  →  reconstructed/<name>.png
-        if inc.get('reconstructed'):
-            recon = curves_d.get('reconstructed')
-            dnorm = curves_d.get('double_norm')
-            if recon and time_log:
-                png = _make_diag_png(time_log, recon, name,
-                                     'Reconstructed', time_raw, dnorm, kv)
-                zf.writestr(f'reconstructed/{safe}_Recon.png', png)
-                added += 1
-
-        # D2  →  d2/<name>.png
-        if inc.get('d2'):
-            d2 = curves_d.get('d2_smooth') or curves_d.get('d2')
-            if d2 and time_log:
-                png = _make_deriv_png(time_log, d2, name,
-                                     'D2 (2nd derivative)', kv)
-                zf.writestr(f'd2/{safe}_D2.png', png)
-                added += 1
-
-        # D3  →  d3/<name>.png
-        if inc.get('d3'):
-            d3 = curves_d.get('d3_smooth') or curves_d.get('d3')
-            if d3 and time_log:
-                png = _make_deriv_png(time_log, d3, name,
-                                     'D3 (3rd derivative)', kv)
-                zf.writestr(f'd3/{safe}_D3.png', png)
-                added += 1
-
-        # Residuals  →  residuals/<name>.png
-        if inc.get('residuals'):
-            resid = curves_d.get('residuals')
-            if resid and time_raw:
-                png = _make_deriv_png(time_raw, resid, name, 'Residuals', kv)
-                zf.writestr(f'residuals/{safe}_Residuals.png', png)
-                added += 1
-
-    return added
-
-
-
-
-def _safe_zip_name(name: str) -> str:
-    """Sanitise a curve name for use as a ZIP path component."""
-    import re
-    s = re.sub(r'[<>:"/\\|?*]', '_', str(name))
-    return s.strip().strip('.') or 'unnamed'
-
-
-def _make_curve_png(time_ms, y_data, title, norm_label, kv=None):
-    """Render one OJIP curve plot as a PNG byte string (log x-axis)."""
-
-    t = np.asarray(time_ms, dtype=float)
-    y = np.asarray(y_data, dtype=float)
-    # Only plot positive times for log scale
-    mask = t > 0
-    t, y = t[mask], y[mask]
-
-    fig, ax = plt.subplots(figsize=(5, 3))
-    ax.semilogx(t, y, 'b-', linewidth=1)
-    ax.set_xlabel('Time (ms)')
-    ax.set_ylabel('Fluorescence')
-    ax.set_title(f'{title} — {norm_label}')
-
-    # Mark FJ, FI, FP, FS — interpolated onto the curve so Y is correct
-    # regardless of normalisation (raw / shifted / double-norm)
-    _add_phase_markers(ax, t, y, kv)
-    if kv:
-        ax.legend(fontsize=8)
-
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png', dpi=72, bbox_inches='tight')
-    plt.close(fig)
-    buf.seek(0)
-    return buf.getvalue()
-
-
-def _make_diag_png(time_log, recon, title, label,
-                   time_raw=None, raw_data=None, kv=None):
-    """Render a reconstructed-vs-raw diagnostic plot with FJ/FI/FP markers."""
-
-    fig, ax = plt.subplots(figsize=(5, 3))
-    tl = np.asarray(time_log, dtype=float)
-    yr = np.asarray(recon, dtype=float)
-
-    # Raw data (measured)
-    if raw_data and time_raw:
-        tr = np.asarray(time_raw, dtype=float)
-        yd = np.asarray(raw_data, dtype=float)
-        mask = tr > 0
-        ax.semilogx(tr[mask], yd[mask], 'b.', markersize=2, alpha=0.5,
-                     label='Measured')
-
-    # Reconstructed (fitted) curve
-    ax.semilogx(tl, yr, 'r-', linewidth=1.2, label='Fitted')
-
-    # FJ/FI/FP/FS markers (interpolated onto the reconstructed curve)
-    _add_phase_markers(ax, tl, yr, kv)
-
-    ax.set_xlabel('Time (ms)')
-    ax.set_ylabel('Fluorescence (double norm.)')
-    ax.set_title(title)
-    ax.legend(fontsize=8, loc='lower right')
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png', dpi=72, bbox_inches='tight')
-    plt.close(fig)
-    buf.seek(0)
-    return buf.getvalue()
-
-
-def _make_deriv_png(time_arr, y_data, title, label, kv=None):
-    """Render a derivative or residual plot with FJ/FI/FP markers."""
-
-    fig, ax = plt.subplots(figsize=(5, 3))
-    t = np.asarray(time_arr, dtype=float)
-    y = np.asarray(y_data, dtype=float)
-    mask = t > 0
-    ax.semilogx(t[mask], y[mask], 'g-', linewidth=1)
-    ax.axhline(0, color='grey', linewidth=0.5, linestyle='--')
-
-    # FJ/FI/FP markers (interpolated onto this derivative curve)
-    _add_phase_markers(ax, t[mask], y[mask], kv)
-
-    ax.set_xlabel('Time (ms)')
-    ax.set_ylabel(label)
-    ax.set_title(title)
-    if kv:
-        ax.legend(fontsize=8)
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png', dpi=72, bbox_inches='tight')
-    plt.close(fig)
-    buf.seek(0)
-    return buf.getvalue()
-
-
-def _add_phase_markers(ax, t_arr, y_arr, kv):
-    """Add FJ / FI / FP / Q / eS markers to an axes, interpolated onto (t_arr, y_arr)."""
-    if not kv:
-        return
-    t_np = np.asarray(t_arr, dtype=float)
-    y_np = np.asarray(y_arr, dtype=float)
-    for phase, marker, colour, label in [
-        ('FJ', '^', '#e6550d', 'J'),
-        ('FI', 'D', '#31a354', 'I'),
-        ('FP', 's', '#756bb1', 'P'),
-    ]:
-        tv = kv.get(f'{phase}_time_deriv_ms')
-        if tv is None:
-            continue
-        # Linear interpolation onto the curve
-        yv = float(np.interp(tv, t_np, y_np))
-        ax.plot(tv, yv, marker=marker, color=colour, markersize=8,
-                label=label, zorder=5, linestyle='none')
-    # Q marker (circle, red) — only when Q was detected
-    fq_t = kv.get('FQ_time_ms')
-    fq_ref = kv.get('FQ_ref')
-    if fq_t is not None and fq_ref:
-        yv = float(np.interp(fq_t, t_np, y_np))
-        ax.plot(fq_t, yv, marker='o', color='#d62728', markersize=8,
-                label='Q', zorder=5, linestyle='none')
-    # Early S marker (star, teal) — always shown when available
-    es_t = kv.get('F_earlyS_time_ms')
-    if es_t is not None:
-        yv = float(np.interp(es_t, t_np, y_np))
-        ax.plot(es_t, yv, marker='*', color='#17becf', markersize=10,
-                label='eS', zorder=5, linestyle='none')
-
-    
