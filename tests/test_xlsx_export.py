@@ -399,3 +399,30 @@ def test_lines_only_series_and_image_width():
     emu = 9525                                              # EMU per pixel
     assert f'cx="{600 * emu}" cy="{300 * emu}"' in drawings  # scaled, aspect ratio kept
     assert f'cx="{300 * emu}" cy="{100 * emu}"' in drawings  # never scaled up
+
+
+# ── text that starts with '=' must stay text (Excel repair bug, 2026-12-23) ──
+# openpyxl writes any string starting with '=' as a formula; Excel then refuses/repairs the
+# file ("Removed records: Formula from /xl/worksheets/sheetN.xml"). Seen in the OJIP Methods
+# sheet ('=====' divider line).
+
+def test_text_starting_with_equals_is_stored_as_text():
+    spec = {'tool': 't', 'info': [['Note', '= see Methods']], 'sheets': [
+        {'name': 'Methods', 'kind': 'text', 'lines': ['Title', '=' * 40, 'body']},
+        {'name': 'Results', 'columns': ['Group', 'Sample', {'key': 'x', 'label': '=x'}, 'note'],
+         'rows': [['A', '=s1', 1.0, '=SUM(A1:A2)'], ['B', 's2', 2.0, None]]},
+        {'name': 'Shaded', 'columns': ['Group', 'Sample', {'key': 'v', 'fmt': '0.0'}],
+         'rows': [['=g', 's', 1.5]], 'block_by': 'Group'},
+    ]}
+    buf, _ = build_workbook(spec)
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zf:
+        sheets = {n: zf.read(n).decode() for n in zf.namelist() if n.startswith('xl/worksheets/sheet')}
+    formulas = {n: x.count('<f>') for n, x in sheets.items() if '<f>' in x}
+    assert not formulas, f'formula cells written: {formulas}'
+    wb = _load(buf)
+    assert wb['Methods']['A2'].value == '=' * 40 and wb['Methods']['A2'].data_type == 's'
+    assert [c.value for c in wb['Results'][1]] == ['Group', 'Sample', '=x', 'note']
+    assert wb['Results']['B2'].value == '=s1' and wb['Results']['D2'].value == '=SUM(A1:A2)'
+    assert wb['Shaded']['A2'].value == '=g'
+    info = {r[0]: r[1] for r in wb['Info'].iter_rows(values_only=True)}
+    assert info['Note'] == '= see Methods'

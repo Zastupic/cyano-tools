@@ -15,6 +15,7 @@ convenient in Excel.
 
 import io
 import os
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -185,3 +186,20 @@ def test_pack_passes_strict_checker(out_dir):
         wb = openpyxl.load_workbook(f)
         problems = check_workbook(wb, level='baseline')
         assert not problems, (f.name, problems[:5])
+
+
+def test_pack_opens_in_real_excel(out_dir):
+    """Runs last: opens every workbook (and each ZIP's params_summary.xlsx) in a separate,
+    invisible Excel instance; a repair log or a refused open = the user would see Excel's
+    repair warning. Skipped where Excel is not installed."""
+    if sys.platform != 'win32':
+        pytest.skip('needs Windows + Excel')
+    script = TESTS / 'excel_open_check.ps1'
+    res = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
+                          '-Folder', str(out_dir)], capture_output=True, timeout=1800)
+    out = res.stdout.decode('utf-8', 'replace') + res.stderr.decode('utf-8', 'replace')
+    if res.returncode == 3 or 'EXCEL NOT AVAILABLE' in out:
+        pytest.skip('Excel is not installed')
+    print(out)
+    assert res.returncode == 0, out
+    assert ' 0 with problems' in out, out

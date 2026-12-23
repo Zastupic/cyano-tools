@@ -79,6 +79,11 @@ def check_workbook(wb, level='baseline', wide_sheets=(), summary_sheets=()):
         where = f'[{ws.title}]'
         if ws.merged_cells.ranges:
             problems.append(f'{where} merged cells: {list(ws.merged_cells.ranges)[:3]}')
+        # exports hold static values only; text starting with '=' written as a formula makes
+        # Excel repair the file. (Needs a workbook loaded without data_only=True.)
+        formulas = [c.coordinate for row in ws.iter_rows() for c in row if c.data_type == 'f']
+        if formulas:
+            problems.append(f'{where} formula cells (exports must hold static values): {formulas[:5]}')
         if kind != 'table':
             continue
 
