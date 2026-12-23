@@ -108,6 +108,7 @@ var WL_CONFIG = {
     rt_ex_chl:       440,
     rt_ex_pbs:       620,
     rt_em_f685:      685,   // PSII pool (CP43+CP47 unresolved at RT)
+    rt_em_f695:      695,   // CP47 shoulder (same point as the server's RT F695)
     rt_em_f730:      730,   // PSI
     rt_em_pbs_free:  657,   // uncoupled PBS
     rt_em_pbs_psii:  685,   // PBS→PSII
@@ -117,15 +118,18 @@ var WL_CONFIG = {
 
 // ---- RT fluorescence param config ----
 var RT_PARAM_KEYS = [
-    'F685', 'F730',
-    'F685_to_F730',
+    'F685', 'F695', 'F730',
+    'F685_to_F730', 'F695_to_F730', 'F695_to_F685',
     'PBS_F657', 'PBS_F685', 'PBS_F705', 'PBS_F730', 'PBS_tot',
     'PBS_free_norm', 'PBS_PSII_norm', 'PBS_PSI_norm',
     'PBS_F685_to_F705', 'PBS_F685_to_F730'
 ];
 var RT_PARAM_LABELS = {
     'F685':             'F685 – PSII pool, CP43+CP47 (a.u.)',
+    'F695':             'F695 – CP47 (a.u.)',
     'F730':             'F730 – PSI (a.u.)',
+    'F695_to_F730':     'F695 / F730  (Ex440)',
+    'F695_to_F685':     'F695 / F685  (Ex440)',
     'F685_to_F730':     'F685 / F730  (PSII pool : PSI, Ex440) †',
     'PBS_F657':         'PBS free (a.u., Ex620/Em657)',
     'PBS_F685':         'PBS→PSII (a.u., Ex620/Em685)',
@@ -991,6 +995,7 @@ function detectSingleEx() {
     isSingleEm = eemData.files.every(function(f) {
         return eemData.maps[f] && eemData.maps[f].em_wl.length === 1;
     });
+    updateMatrixExportOption();
 
     var badge    = document.getElementById('eem-single-ex-info');
     var focusRow = document.getElementById('eem-focus-ex-row');
@@ -2124,40 +2129,676 @@ function renderGroupCharts(groupStats, groupNames, avail) {
 // ============================================================
 // Export
 // ============================================================
-function buildWorkbook() {
-    var wb = XLSX.utils.book_new();
-    var files = eemData.files, avail = getAvailParams();
+// The workbook is described as a JSON spec and built in memory by the shared
+// server builder (website/xlsx_export.py via CyanoExport in js_export_common.js);
+// see .claude/docs/export_format.md. Every value comes from the same function
+// the page uses to show it: spectra from getSpectrumData() (the plots), fixed-WL
+// parameters from eemData.params, Gaussian ratios from
+// computeGaussianParamsFromBatch(), PARAFAC ratios from computeParafacParams().
+// Group statistics are computed by the builder (group_stats, SD n-1).
 
-    // ── Sheet 1: Fixed-wavelength parameters ─────────────────────────────────
-    var rows = [['Sample'].concat(avail.map(function(p) { return getParamLabel(p); }))];
-    files.forEach(function(fname) {
-        rows.push([fname].concat(avail.map(function(p) {
-            var v = (eemData.params[fname] || {})[p];
-            return v !== null && v !== undefined ? v : '';
-        })));
+var EXPORT_TOOL = 'eem';
+
+// Unit / description of the spectra as displayed (normMode)
+var NORM_UNITS = {
+    raw:  'a.u.',
+    peak: 'rel., max = 1',
+    area: 'rel., sum = 1',
+    ref:  'rel., ref. \u03bb = 1'
+};
+var NORM_DESCRIPTIONS = {
+    raw:  'Raw intensities (no normalisation)',
+    peak: 'Max: each spectrum divided by its maximum',
+    area: 'Area: each spectrum divided by the sum of its values',
+    ref:  'Reference \u03bb: each spectrum divided by its value at the reference wavelength ' +
+          '(or the maximum in the reference window); spectra without a usable reference value are shown raw'
+};
+
+// Gaussian-derived ratios (keys from computeGaussianParamsFromBatch). `needs`: peak
+// labels ('CP43') or families ('@PSII') the sample's peak model must contain for the
+// ratio to apply; each inner list is "any of".
+var GAUSS_RATIO_DEFS = [
+    { key: 'PSII_to_PSI_gauss',         label: 'PSII:PSI (Ex 440)',         preset: 'ex440', needs: [['@PSII'], ['@PSI']] },
+    { key: 'CP43_to_CP47_gauss',        label: 'CP43/CP47 (Ex 440)',        preset: 'ex440', needs: [['CP43'], ['CP47']] },
+    { key: 'Chl_PSII_norm_gauss',       label: 'Chl-PSII/tot (Ex 440)',     preset: 'ex440', needs: [['@PSII']] },
+    { key: 'Chl_PSI_norm_gauss',        label: 'Chl-PSI/tot (Ex 440)',      preset: 'ex440', needs: [['@PSI']] },
+    { key: 'PBS_PSII_to_PBS_PSI_gauss', label: 'PBS-PSII:PBS-PSI (Ex 620)', preset: 'ex620', needs: [['@PSII'], ['@PSI']] },
+    { key: 'PBS_free_norm_gauss',       label: 'PBS-free/tot (Ex 620)',     preset: 'ex620', needs: [['@PBS_free']] },
+    { key: 'PBS_PSII_norm_gauss',       label: 'PBS-PSII/tot (Ex 620)',     preset: 'ex620', needs: [['@PSII']] },
+    { key: 'PBS_PSI_norm_gauss',        label: 'PBS-PSI/tot (Ex 620)',      preset: 'ex620', needs: [['@PSI']] },
+    { key: 'PE_PSII_to_PE_PSI_gauss',   label: 'PE-PSII:PE-PSI (Ex 560)',   preset: 'ex560', needs: [['@PSII'], ['@PSI']] },
+    { key: 'PE_free_norm_gauss',        label: 'PE-free/tot (Ex 560)',      preset: 'ex560', needs: [['@PBS_free']] },
+    { key: 'PE_PSII_norm_gauss',        label: 'PE-PSII/tot (Ex 560)',      preset: 'ex560', needs: [['@PSII']] },
+    { key: 'PE_PSI_norm_gauss',         label: 'PE-PSI/tot (Ex 560)',       preset: 'ex560', needs: [['@PSI']] }
+];
+
+// PARAFAC-derived ratios (keys from computeParafacParams). `needs`: pigment
+// assignments the active (non-rejected) components must include.
+var PARAFAC_RATIO_DEFS = [
+    { key: 'PSII_to_PSI_parafac',         label: 'PSII:PSI',         needs: [['CP43', 'CP47'], ['PSI']] },
+    { key: 'CP43_to_CP47_parafac',        label: 'CP43/CP47',        needs: [['CP43'], ['CP47']] },
+    { key: 'Chl_PSII_norm_parafac',       label: 'Chl-PSII/tot',     needs: [['CP43', 'CP47']] },
+    { key: 'Chl_PSI_norm_parafac',        label: 'Chl-PSI/tot',      needs: [['PSI']] },
+    { key: 'PBS_PSII_to_PBS_PSI_parafac', label: 'PBS-PSII:PBS-PSI', needs: [['PBS_PSII'], ['PBS_PSI']] },
+    { key: 'PBS_free_norm_parafac',       label: 'PBS-free/tot',     needs: [['PBS_free']] },
+    { key: 'PBS_PSII_norm_parafac',       label: 'PBS-PSII/tot',     needs: [['PBS_PSII']] },
+    { key: 'PBS_PSI_norm_parafac',        label: 'PBS-PSI/tot',      needs: [['PBS_PSI']] }
+];
+
+var DECONV_PRESETS = ['ex440', 'ex620', 'ex560'];
+var DECONV_PRESET_TITLES = { ex440: 'Ex 440', ex620: 'Ex 620', ex560: 'Ex 560' };
+var GAUSS_FAMILY_COLS = [
+    { fam: 'PSII',     label: 'PSII area sum' },
+    { fam: 'PSI',      label: 'PSI area sum' },
+    { fam: 'PBS_free', label: 'PBS-free area sum' }
+];
+
+// Analysis settings (the ZIP's settings.json and the workbook's Info sheet).
+function _eemSettings() {
+    function num(id) { return parseFloat((document.getElementById(id) || {}).value) || null; }
+    return {
+        analysis_mode:  eemData.analysis_mode || '77K',
+        pigmentation:   getPigmentation(),
+        normalization:  normMode,
+        ref_norm_mode:  refNormMode,
+        ex_wavelengths: eemData.ex_wls,
+        em_wavelengths: eemData.em_wls,
+        norm_ex: num('eem-ex-norm'),
+        norm_em: num('eem-em-norm'),
+        norm_ex_window: [num('eem-ex-norm-min'), num('eem-ex-norm-max')],
+        norm_em_window: [num('eem-em-norm-min'), num('eem-em-norm-max')],
+        color_palette:  spectraColorPalette,
+        rayleigh_enabled: (document.getElementById('eem-rayleigh-enable') || {}).checked || false,
+        rayleigh_width: parseFloat((document.getElementById('eem-rayleigh-width') || {}).value) || 0,
+        files:          eemData.files
+    };
+}
+
+function _deconvActivePresets() {
+    return DECONV_PRESETS.filter(function(pr) {
+        return deconvBatchResults[pr] && Object.keys(deconvBatchResults[pr]).length > 0;
     });
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Params - Fixed WL');
+}
 
-    // ── Sheet 2: Gaussian deconvolution parameters ───────────────────────────
-    appendGaussParamsSheet(wb, files);
+function _parafacActiveIdx() {
+    var out = [];
+    if (!parafacResults) return out;
+    for (var r = 0; r < parafacResults.n_components; r++) if (!parafacRejected[r]) out.push(r);
+    return out;
+}
 
-    // ── Sheet 3: PARAFAC parameters ────────────────────────────────────────
-    appendParafacSheet(wb);
+function _parafacCompLabel(r) {
+    var assign = parafacPigmAssign[r] || '';
+    return 'C' + (r + 1) + ': ' + (parafacAnnotations[r] || ('Component ' + (r + 1))) +
+        (assign ? ' [' + assign + ']' : '');
+}
 
-    // _uniqueWls: a duplicated wavelength would give two identical sheets with
-    // the same name, which makes SheetJS throw and kills the whole export.
-    _uniqueWls(eemData.ex_wls).forEach(function(exWl) {
-        var spec = eemData.emission_spectra[String(exWl)];
-        if (!spec || !spec.wl.length) return;
-        appendSpectraSheet(wb, spec, files, 'Em (nm)', 'Em@Ex' + exWl, 'NormEm@Ex' + exWl);
+// Does this fit's peak model contain the labels / families a ratio needs?
+// Unlabelled fits (manually adjusted) use wavelength ranges for every family.
+function _gaussModelHas(res, needs) {
+    var labels = res.peakLabels || [];
+    if (!labels.length) return true;
+    var have = {};
+    labels.forEach(function(l) {
+        if (!l) return;
+        have[l] = true;
+        if (PEAK_FAMILIES[l]) have['@' + PEAK_FAMILIES[l]] = true;
     });
-    _uniqueWls(eemData.em_wls).forEach(function(emWl) {
-        var spec = eemData.excitation_spectra[String(emWl)];
-        if (!spec || !spec.wl.length) return;
-        appendSpectraSheet(wb, spec, files, 'Ex (nm)', 'Ex@Em' + emWl, 'NormEx@Em' + emWl);
+    return needs.every(function(anyOf) { return anyOf.some(function(t) { return have[t]; }); });
+}
+
+// Per-peak table of one fit (columns matched by label, see _deconvPeakKeys) and
+// the area sums per peak family of this sample's own labels.
+function _gaussPeakRows(res) {
+    var n = res.fitParams.length / 3, areas = [], total = 0;
+    for (var i = 0; i < n; i++) { areas.push(_peakArea(res.fitParams, i)); total += areas[i]; }
+    var famSums = {};
+    var peaks = _deconvPeakKeys(res).map(function(pk) {
+        var fam = PEAK_FAMILIES[pk.label] || '';
+        if (fam) famSums[fam] = (famSums[fam] || 0) + areas[pk.idx];
+        return {
+            key: pk.key, label: pk.label, family: fam,
+            mu: res.fitParams[pk.idx * 3 + 1],
+            fwhm: 2.355 * Math.abs(res.fitParams[pk.idx * 3 + 2]),
+            amp: res.fitParams[pk.idx * 3],
+            area: areas[pk.idx],
+            pct: total > 0 ? areas[pk.idx] / total * 100 : NaN
+        };
     });
-    appendDeconvSheets(wb);
-    return wb;
+    return { peaks: peaks, famSums: famSums, total: total };
+}
+
+// Original upload name of a processed sample (the server lower-cases the stem).
+function _eemSourceFile(fname) {
+    var hit = (selectedFiles || []).filter(function(f) {
+        return f && f.name && f.name.replace(/\.[^.]*$/, '').toLowerCase() === fname;
+    })[0];
+    return hit ? hit.name : fname;
+}
+
+// Samples in export order: by group (first appearance), ungrouped last, then file order.
+function _exportSamples() {
+    var order = [];
+    eemData.files.forEach(function(f) {
+        var g = groups[f];
+        if (g && order.indexOf(g) < 0) order.push(g);
+    });
+    var out = [];
+    order.concat(['']).forEach(function(g) {
+        eemData.files.forEach(function(f) {
+            if ((groups[f] || '') === g) out.push({ fname: f, group: g, file: _eemSourceFile(f) });
+        });
+    });
+    return { samples: out, groupOrder: order };
+}
+
+function _eemDatasetName() {
+    var files = eemData.files || [];
+    if (!files.length) return '';
+    var pre = files[0];
+    files.forEach(function(f) {
+        while (pre && f.indexOf(pre) !== 0) pre = pre.slice(0, -1);
+    });
+    pre = pre.replace(/[\s_\-(]+$/, '');
+    return pre.length >= 3 ? pre : (files.length === 1 ? files[0] : (eemData.analysis_mode || '77K'));
+}
+
+// Fixed-WL parameter set exported for the current mode / pigmentation. Stable:
+// it does not depend on display toggles (e.g. "show unreliable RT parameters").
+function _exportFixedKeys() {
+    return eemData.analysis_mode === 'RT'
+        ? RT_PARAM_KEYS.slice()
+        : (PIGM_PARAMS[eemData.pigmentation] || PIGM_PARAMS.checkbox_chl_only).slice();
+}
+
+// One ratio value for the export: {v: number | NaN ('n.d.') | null (not applicable), why}
+function _exportRatioValue(method, key, fname, ctx) {
+    if (method === 'fixed') {
+        var fv = (eemData.params[fname] || {})[key];
+        if (typeof fv === 'number' && isFinite(fv)) return { v: fv };
+        return { v: NaN, why: 'not determined (wavelength not in data or zero denominator)' };
+    }
+    if (method === 'gauss') {
+        var def = ctx.gaussDefs[key];
+        if (!def || !(deconvBatchResults[def.preset] && Object.keys(deconvBatchResults[def.preset]).length)) return { v: null };
+        var res = deconvBatchResults[def.preset][fname];
+        if (!res || !res.fitParams) return { v: NaN, why: 'no ' + DECONV_PRESET_TITLES[def.preset] + ' fit' };
+        if (!_gaussModelHas(res, def.needs)) return { v: null };
+        var gv = (ctx.gaussParams[fname] || {})[key];
+        if (typeof gv === 'number' && isFinite(gv)) return { v: gv };
+        return { v: NaN, why: 'peak area 0' };
+    }
+    if (method === 'parafac') {
+        var pdef = ctx.parafacDefs[key];
+        if (!pdef || !parafacResults) return { v: null };
+        if (parafacResults.sample_names.indexOf(fname) < 0) return { v: NaN, why: 'sample not in the PARAFAC model' };
+        var have = {};
+        _parafacActiveIdx().forEach(function(r) { if (parafacPigmAssign[r]) have[parafacPigmAssign[r]] = true; });
+        var ok = pdef.needs.every(function(anyOf) { return anyOf.some(function(a) { return have[a]; }); });
+        if (!ok) return { v: null };
+        var pv = (ctx.parafacParams[fname] || {})[key];
+        if (typeof pv === 'number' && isFinite(pv)) return { v: pv };
+        return { v: NaN, why: 'component score 0' };
+    }
+    return { v: null };
+}
+
+function _exportCtx() {
+    var gaussDefs = {}, parafacDefs = {};
+    GAUSS_RATIO_DEFS.forEach(function(d) { gaussDefs[d.key] = d; });
+    PARAFAC_RATIO_DEFS.forEach(function(d) { parafacDefs[d.key] = d; });
+    return {
+        gaussDefs: gaussDefs, parafacDefs: parafacDefs,
+        gaussParams: computeGaussianParamsFromBatch(),
+        parafacParams: parafacResults ? computeParafacParams() : {}
+    };
+}
+
+// Number of cells the optional EEM matrix sheets would add.
+function eemMatrixCellCount() {
+    if (!eemData || isSingleEx || isSingleEm) return 0;
+    return eemData.files.reduce(function(n, f) {
+        var m = eemData.maps[f];
+        return n + (m ? (m.ex_wl.length + 1) * (m.em_wl.length + 1) : 0);
+    }, 0);
+}
+
+// Workbook spec. opts.matrices: include one EEM matrix sheet per sample.
+function buildExportSpec(opts) {
+    opts = opts || {};
+    var ND = NaN;   // → 'n.d.' (CyanoExport.cell)
+    var ctx = _exportCtx();
+    var ord = _exportSamples();
+    var samples = ord.samples;
+    var hasGroups = ord.groupOrder.length > 0;
+    var isRT = eemData.analysis_mode === 'RT';
+    var settings = _eemSettings();
+    var normUnit = NORM_UNITS[normMode] || '';
+    var activePresets = _deconvActivePresets();
+    var pfActive = _parafacActiveIdx();
+    var sheets = [];
+    var idCols = [
+        { key: 'Group', label: 'Group', type: 'text' },
+        { key: 'Sample', label: 'Sample', type: 'text' },
+        { key: 'File', label: 'File', type: 'text' }
+    ];
+    function idRow(s) { return { Group: s.group || null, Sample: s.fname, File: s.file }; }
+
+    // ── Ratios (wide) ────────────────────────────────────────────────────────
+    var fixedKeys = _exportFixedKeys();
+    var gaussDefs = GAUSS_RATIO_DEFS.filter(function(d) { return activePresets.indexOf(d.preset) >= 0; });
+    var pfDefs = parafacResults ? PARAFAC_RATIO_DEFS : [];
+    var ratioCols = idCols.slice();
+    var statParams = [];
+    fixedKeys.forEach(function(k) {
+        ratioCols.push({ key: 'fx_' + k, label: getParamLabel(k), fmt: '0.0000' });
+        statParams.push('fx_' + k);
+    });
+    gaussDefs.forEach(function(d) {
+        ratioCols.push({ key: d.key, label: 'Gauss ' + d.label, fmt: '0.0000' });
+        statParams.push(d.key);
+    });
+    pfDefs.forEach(function(d) {
+        ratioCols.push({ key: d.key, label: 'PARAFAC ' + d.label, fmt: '0.0000' });
+        statParams.push(d.key);
+    });
+    ratioCols.push({ key: 'qc', label: 'QC note', type: 'text' });
+    var ratioRows = samples.map(function(s) {
+        var row = idRow(s), notes = [];
+        function put(method, key, colKey, label) {
+            var r = _exportRatioValue(method, key, s.fname, ctx);
+            row[colKey] = r.v;
+            if (r.v !== null && !isFinite(r.v)) notes.push(label + ': ' + r.why);
+        }
+        fixedKeys.forEach(function(k) { put('fixed', k, 'fx_' + k, getParamLabel(k)); });
+        gaussDefs.forEach(function(d) { put('gauss', d.key, d.key, 'Gauss ' + d.label); });
+        pfDefs.forEach(function(d) { put('parafac', d.key, d.key, 'PARAFAC ' + d.label); });
+        row.qc = notes.join('; ') || null;
+        return row;
+    });
+    sheets.push({
+        name: 'Ratios', columns: ratioCols, rows: ratioRows,
+        description: 'One row per sample: fixed-wavelength parameters' +
+            (gaussDefs.length ? ', Gaussian-deconvolution ratios' : '') +
+            (pfDefs.length ? ', PARAFAC ratios' : '') + ' (as in the app)'
+    });
+
+    // ── Ratios_long: the same ratio by Fixed WL / Gauss / PARAFAC ─────────────
+    var compGroups = isRT ? RT_COMPARISON_GROUPS : COMPARISON_GROUPS;
+    var longRows = [];
+    samples.forEach(function(s) {
+        compGroups.forEach(function(grp) {
+            grp.params.forEach(function(p) {
+                [['Fixed WL', 'fixed', p.fixedKey], ['Gauss', 'gauss', p.gaussKey],
+                 ['PARAFAC', 'parafac', p.parafacKey]].forEach(function(m) {
+                    if (!m[2]) return;
+                    if (m[1] === 'fixed' && fixedKeys.indexOf(m[2]) < 0) return;
+                    var r = _exportRatioValue(m[1], m[2], s.fname, ctx);
+                    if (r.v === null) return;           // method not run / not applicable
+                    var row = idRow(s);
+                    row.Ratio = p.label; row.Method = m[0]; row.Value = r.v;
+                    row.qc = isFinite(r.v) ? null : r.why;
+                    longRows.push(row);
+                });
+            });
+        });
+    });
+    sheets.push({
+        name: 'Ratios_long', block_by: 'Sample',
+        columns: idCols.concat([
+            { key: 'Ratio', label: 'Ratio', type: 'text' },
+            { key: 'Method', label: 'Method', type: 'text' },
+            { key: 'Value', label: 'Value', fmt: '0.0000' },
+            { key: 'qc', label: 'QC note', type: 'text' }
+        ]),
+        rows: longRows,
+        description: 'Long table: Group | Sample | Method | Ratio | Value, comparing Fixed WL, Gauss and PARAFAC (rows only for methods that were run)'
+    });
+
+    // ── Spectra: as displayed, from getSpectrumData() (the plotted values) ──────
+    var refFallback = {};
+    function spectraBlock(kind, spectraObj, wls, axisLabel) {
+        // kind 'Em' = emission spectra at fixed Ex; 'Ex' = excitation spectra at fixed Em
+        var specs = [];
+        _uniqueWls(wls).forEach(function(w) {
+            var spec = spectraObj[String(w)];
+            if (!spec || !spec.wl.length) return;
+            var shown = {}, raw = {};
+            samples.forEach(function(s) {
+                shown[s.fname] = getSpectrumData(spec, s.fname);
+                raw[s.fname] = spec.raw[s.fname] || null;
+                if (normMode === 'ref' && raw[s.fname] && !(spec.norm[s.fname] && spec.norm[s.fname].length))
+                    refFallback[s.fname] = true;
+            });
+            specs.push({ w: w, spec: spec, shown: shown, raw: raw });
+        });
+        if (!specs.length) return [];
+        var axisKey = kind === 'Em' ? 'em' : 'ex';
+        var fixedKind = kind === 'Em' ? 'Ex' : 'Em';
+
+        // Wide, plot-ready: one sheet per spectrum
+        specs.forEach(function(sp) {
+            var cols = [{ key: axisKey, label: axisLabel, unit: 'nm' }];
+            samples.forEach(function(s, i) { cols.push({ key: 's' + i, label: s.fname }); });
+            var rows = sp.spec.wl.map(function(wl, wi) {
+                var r = {}; r[axisKey] = wl;
+                samples.forEach(function(s, i) {
+                    var v = sp.shown[s.fname];
+                    r['s' + i] = v ? v[wi] : ND;
+                });
+                return r;
+            });
+            sheets.push({
+                name: kind + '_' + fixedKind + sp.w, columns: cols, rows: rows,
+                description: (kind === 'Em' ? 'Emission' : 'Excitation') + ' spectra at ' + fixedKind + ' ' +
+                    sp.w + ' nm, one column per sample, as displayed (' + normUnit + ')'
+            });
+        });
+
+        // Long by sample, one column per spectrum (source of the group sheets)
+        var axis = [], seen = {};
+        specs.forEach(function(sp) {
+            sp.spec.wl.forEach(function(wl) { if (!seen[wl]) { seen[wl] = true; axis.push(wl); } });
+        });
+        axis.sort(function(a, b) { return a - b; });
+        var idx = specs.map(function(sp) {
+            var m = {}; sp.spec.wl.forEach(function(wl, i) { m[wl] = i; }); return m;
+        });
+        var cols = idCols.concat([{ key: axisKey, label: axisLabel, unit: 'nm' }]);
+        specs.forEach(function(sp) {
+            cols.push({ key: 'd' + sp.w, label: fixedKind + ' ' + sp.w + ' nm', unit: normUnit });
+        });
+        specs.forEach(function(sp) {
+            cols.push({ key: 'r' + sp.w, label: fixedKind + ' ' + sp.w + ' nm raw', unit: 'a.u.' });
+        });
+        var rows = [];
+        samples.forEach(function(s) {
+            axis.forEach(function(wl) {
+                var r = idRow(s); r[axisKey] = wl;
+                specs.forEach(function(sp, k) {
+                    var i = idx[k][wl];
+                    var shown = sp.shown[s.fname], raw = sp.raw[s.fname];
+                    r['d' + sp.w] = i === undefined ? null : (shown ? shown[i] : ND);
+                    r['r' + sp.w] = i === undefined ? null : (raw ? raw[i] : ND);
+                });
+                rows.push(r);
+            });
+        });
+        var longName = kind + '_spectra_long';
+        sheets.push({
+            name: longName, columns: cols, rows: rows,   // no block shading: it doubles the build time
+            description: (kind === 'Em' ? 'Emission' : 'Excitation') + ' spectra, one row per sample and ' +
+                axisLabel + ' wavelength: as displayed (' + normUnit + ') and raw (a.u.)'
+        });
+        return specs.map(function(sp) { return { w: sp.w, longName: longName, axisKey: axisKey }; });
+    }
+    var emSpecs = spectraBlock('Em', eemData.emission_spectra, eemData.ex_wls, 'Em');
+    var exSpecs = spectraBlock('Ex', eemData.excitation_spectra, eemData.em_wls, 'Ex');
+
+    // ── Group spectra (builder group_stats, plot layout) ──────────────────────
+    if (hasGroups) {
+        emSpecs.concat(exSpecs).forEach(function(g) {
+            var kind = g.axisKey === 'em' ? 'Em' : 'Ex', fixedKind = kind === 'Em' ? 'Ex' : 'Em';
+            sheets.push({
+                name: 'Group_' + kind + '_' + fixedKind + g.w, kind: 'group_stats',
+                source: g.longName, group: 'Group', by: [g.axisKey], params: ['d' + g.w],
+                stats: ['mean', 'sd'], layout: 'plot',
+                description: 'Group mean and SD of the displayed ' + (kind === 'Em' ? 'emission' : 'excitation') +
+                    ' spectra at ' + fixedKind + ' ' + g.w + ' nm (plot-ready: wavelength | means | SDs)'
+            });
+        });
+        sheets.push({
+            name: 'Group_summary', kind: 'group_stats', source: 'Ratios', group: 'Group',
+            params: statParams, stats: ['n', 'mean', 'sd', 'sem'], layout: 'long',
+            description: 'Group statistics of every Ratios parameter (n, mean, SD, SEM)'
+        });
+    }
+
+    // ── Gaussian deconvolution ────────────────────────────────────────────────
+    if (activePresets.length) {
+        var fitRows = [], peakRows = [];
+        activePresets.forEach(function(pr) {
+            var results = deconvBatchResults[pr];
+            var union = _deconvKeyUnion(pr, results, eemData.files);
+            samples.forEach(function(s) {
+                var res = results[s.fname];
+                var base = idRow(s);
+                base.Preset = DECONV_PRESET_TITLES[pr];
+                if (!res || !res.fitParams) {
+                    var miss = Object.assign({}, base, { r2: ND, qc: 'no fit (excitation not in data)' });
+                    fitRows.push(miss);
+                    return;
+                }
+                var pk = _gaussPeakRows(res);
+                var fr = Object.assign({}, base, {
+                    ex: res.exWl,
+                    em_from: res.xArr && res.xArr.length ? res.xArr[0] : null,
+                    em_to: res.xArr && res.xArr.length ? res.xArr[res.xArr.length - 1] : null,
+                    n_peaks: pk.peaks.length,
+                    r2: res.r2,
+                    flagged: res.flagged ? 'yes' : 'no',
+                    adjusted: res.adjusted ? 'yes' : 'no',
+                    total: pk.total,
+                    qc: res.flagged ? 'R\u00b2 < 0.90' : null
+                });
+                GAUSS_FAMILY_COLS.forEach(function(fc) {
+                    fr['fam_' + fc.fam] = fc.fam in pk.famSums ? pk.famSums[fc.fam] : null;
+                });
+                fitRows.push(fr);
+                var byKey = {};
+                pk.peaks.forEach(function(p) { byKey[p.key] = p; });
+                union.forEach(function(u) {
+                    var p = byKey[u.key];
+                    if (!p) return;
+                    peakRows.push(Object.assign({}, base, {
+                        ex: res.exWl, peak: p.key, family: p.family || null, mu: p.mu, fwhm: p.fwhm,
+                        amp: p.amp, area: p.area, pct: p.pct
+                    }));
+                });
+            });
+        });
+        sheets.push({
+            name: 'Gauss_fits', block_by: 'Preset', rows: fitRows,
+            columns: idCols.concat([
+                { key: 'Preset', label: 'Preset', type: 'text' },
+                { key: 'ex', label: 'Ex', unit: 'nm' },
+                { key: 'em_from', label: 'Em from', unit: 'nm' },
+                { key: 'em_to', label: 'Em to', unit: 'nm' },
+                { key: 'n_peaks', label: 'Peaks' },
+                { key: 'r2', label: 'R\u00b2', fmt: '0.0000' },
+                { key: 'flagged', label: 'Flagged (R\u00b2 < 0.90)', type: 'text' },
+                { key: 'adjusted', label: 'Manually adjusted', type: 'text' }
+            ]).concat(GAUSS_FAMILY_COLS.map(function(fc) {
+                return { key: 'fam_' + fc.fam, label: fc.label, unit: 'a.u.' };
+            })).concat([
+                { key: 'total', label: 'Total area', unit: 'a.u.' },
+                { key: 'qc', label: 'QC note', type: 'text' }
+            ]),
+            description: 'Gaussian deconvolution, one row per preset and sample: fit window, R\u00b2 and peak-area sums per family (blank = family not in the peak model)'
+        });
+        sheets.push({
+            name: 'Gauss_peaks_long', block_by: 'Preset', rows: peakRows,
+            columns: idCols.concat([
+                { key: 'Preset', label: 'Preset', type: 'text' },
+                { key: 'ex', label: 'Ex', unit: 'nm' },
+                { key: 'peak', label: 'Peak', type: 'text' },
+                { key: 'family', label: 'Family', type: 'text' },
+                { key: 'mu', label: 'Position', unit: 'nm', fmt: '0.0' },
+                { key: 'fwhm', label: 'FWHM', unit: 'nm', fmt: '0.0' },
+                { key: 'amp', label: 'Amplitude', unit: 'a.u.' },
+                { key: 'area', label: 'Area', unit: 'a.u.' },
+                { key: 'pct', label: 'Area', unit: '%', fmt: '0.0' }
+            ]),
+            description: 'One row per fitted Gaussian peak (preset, sample, peak); area = |A|\u00b7\u03c3\u00b7\u221a(2\u03c0), FWHM = 2.355\u00b7\u03c3'
+        });
+    }
+
+    // ── PARAFAC ───────────────────────────────────────────────────────────────
+    if (parafacResults && pfActive.length) {
+        var pd = parafacResults;
+        var scoreCols = idCols.slice();
+        pfActive.forEach(function(r) { scoreCols.push({ key: 'c' + r, label: _parafacCompLabel(r), unit: 'a.u.' }); });
+        var scoreRows = [];
+        samples.forEach(function(s) {
+            var si = pd.sample_names.indexOf(s.fname);
+            if (si < 0) return;
+            var row = idRow(s);
+            pfActive.forEach(function(r) { row['c' + r] = pd.scores[si][r]; });
+            scoreRows.push(row);
+        });
+        sheets.push({ name: 'PARAFAC_scores', columns: scoreCols, rows: scoreRows,
+                      description: 'PARAFAC component scores per sample (rejected components excluded)' });
+        var loadCols = [{ key: 'mode', label: 'Mode', type: 'text' }, { key: 'wl', label: 'Wavelength', unit: 'nm' }];
+        pfActive.forEach(function(r) { loadCols.push({ key: 'c' + r, label: _parafacCompLabel(r) }); });
+        var loadRows = [];
+        [['Excitation', pd.ex_wl, pd.ex_loadings], ['Emission', pd.em_wl, pd.em_loadings]].forEach(function(m) {
+            m[1].forEach(function(wl, i) {
+                var row = { mode: m[0], wl: wl };
+                pfActive.forEach(function(r) { row['c' + r] = m[2][r][i]; });
+                loadRows.push(row);
+            });
+        });
+        sheets.push({ name: 'PARAFAC_loadings', columns: loadCols, rows: loadRows, block_by: 'mode',
+                      description: 'PARAFAC excitation and emission loadings (each scaled to max = 1)' });
+    }
+
+    // ── Optional EEM matrices (Ex rows × Em columns, as in the 3D map tab) ─────
+    var matrixNote = null;
+    if (opts.matrices && !isSingleEx && !isSingleEm) {
+        samples.forEach(function(s, si) {
+            var m = eemData.maps[s.fname];
+            if (!m) return;
+            var cols = [{ key: 'ex', label: 'Ex \\ Em', unit: 'nm' }];
+            m.em_wl.forEach(function(em, j) { cols.push({ key: 'e' + j, label: String(em) }); });
+            var rows = m.ex_wl.map(function(ex, xi) {
+                var r = [ex];
+                for (var j = 0; j < m.em_wl.length; j++) {
+                    var v = m.intensity[j][xi];
+                    r.push(v === null || v === undefined ? ND : v);
+                }
+                return r;
+            });
+            sheets.push({ name: 'EEM_' + (si + 1) + '_' + s.fname, columns: cols, rows: rows,
+                          description: 'EEM matrix of ' + s.fname + ' (rows: Ex nm, columns: Em nm; a.u.' +
+                              (settings.rayleigh_enabled ? ', Rayleigh band zeroed' : '') + ')' });
+        });
+        matrixNote = 'included (' + samples.length + ' sheets)';
+    }
+
+    // ── Methods ───────────────────────────────────────────────────────────────
+    var methods = [];
+    try { methods = generateMethodsText().split(/\n+/).filter(function(l) { return l.trim(); }); } catch (e) { methods = []; }
+    if (methods.length) sheets.push({ name: 'Methods', kind: 'text', lines: methods,
+                                      description: 'Auto-generated methods paragraph (verify before use)' });
+
+    // ── Native Excel charts: emission spectra (group mean ± SD, else per sample) ─
+    var charts = [];
+    var yTitle = normMode === 'raw' ? 'Fluorescence (a.u.)' : 'Rel. fluorescence (' + normUnit + ')';
+    var chartGroups = ord.groupOrder.slice();
+    if (hasGroups && samples.some(function(s) { return !s.group; })) chartGroups.push('Ungrouped');
+    emSpecs.forEach(function(g) {
+        if (hasGroups) {
+            charts.push({
+                title: 'Emission at Ex ' + g.w + ' nm: group mean \u00b1 SD', type: 'scatter',
+                source: 'Group_Em_Ex' + g.w, x: 'em',
+                y: chartGroups.map(function(_, gi) { return 'plot|' + gi + '|mean'; }),
+                y_err: chartGroups.map(function(_, gi) { return 'plot|' + gi + '|sd'; }),
+                x_title: 'Emission (nm)', y_title: yTitle
+            });
+        } else {
+            charts.push({
+                title: 'Emission at Ex ' + g.w + ' nm', type: 'scatter', source: 'Em_Ex' + g.w, x: 'em',
+                y: samples.slice(0, 50).map(function(_, i) { return 's' + i; }),
+                x_title: 'Emission (nm)', y_title: yTitle
+            });
+        }
+    });
+    if (charts.length) sheets.push({ name: 'Charts', kind: 'charts', charts: charts,
+                                     description: 'Native Excel charts of the emission spectra' +
+                                         (hasGroups ? ' (group mean \u00b1 SD)' : ' (per sample)') });
+
+    // ── Info ──────────────────────────────────────────────────────────────────
+    var spectroSel = document.getElementById('eem-spectrofluorometer');
+    var pigmSel = document.getElementById('global-pigm-select');
+    var pigmText = pigmSel && pigmSel.selectedIndex >= 0 ? pigmSel.options[pigmSel.selectedIndex].text : settings.pigmentation;
+    var info = [
+        ['Analysis mode', settings.analysis_mode === 'RT' ? 'RT (room temperature)' : '77 K'],
+        ['Spectrofluorometer', spectroSel && spectroSel.selectedIndex >= 0 ? spectroSel.options[spectroSel.selectedIndex].text : ''],
+        ['Pigmentation', isRT ? 'not used in RT mode' : pigmText + ' (' + settings.pigmentation + ')'],
+        ['Samples (n)', samples.length],
+        ['Files', settings.files.join(', ')],
+        ['Emission spectra at Ex (nm)', (settings.ex_wavelengths || []).join(', ')],
+        ['Excitation spectra at Em (nm)', (settings.em_wavelengths || []).join(', ')],
+        ['Spectra normalisation (as displayed and exported)', NORM_DESCRIPTIONS[normMode] || normMode],
+        ['Spectra unit', normUnit],
+        ['Reference normalisation mode', settings.ref_norm_mode === 'window' ? 'max in window' : 'fixed wavelength'],
+        ['Reference \u03bb for excitation spectra (nm)', settings.norm_ex],
+        ['Reference \u03bb for emission spectra (nm)', settings.norm_em],
+        ['Reference window, excitation spectra (nm)', settings.norm_ex_window.join(' - ')],
+        ['Reference window, emission spectra (nm)', settings.norm_em_window.join(' - ')]
+    ];
+    if (normMode === 'ref' && Object.keys(refFallback).length)
+        info.push(['Shown raw (no usable reference value)', Object.keys(refFallback).join(', ')]);
+    info.push(['Rayleigh scatter removal', settings.rayleigh_enabled ? 'on' : 'off']);
+    info.push(['Rayleigh band width (nm)', settings.rayleigh_enabled ? settings.rayleigh_width : null]);
+    info.push(['Plot colour palette', settings.color_palette]);
+    var W = WL_CONFIG;
+    var wlPoints = isRT
+        ? ['Ex ' + W.rt_ex_chl + ': F685 Em ' + W.rt_em_f685 + ', F695 Em ' + W.rt_em_f695 + ', F730 Em ' + W.rt_em_f730,
+           'Ex ' + W.rt_ex_pbs + ': PBS free Em ' + W.rt_em_pbs_free + ', PBS-PSII Em ' + W.rt_em_pbs_psii +
+               ', PBS-PSI Em ' + W.rt_em_pbs_psi + ', F730 Em ' + W.rt_em_pbs_f730]
+        : ['Ex ' + W.k77_ex_chl + ': Chl-PSII Em ' + W.k77_em_psii + ', Chl-PSI Em ' + W.k77_em_psi +
+               ', CP43 Em ' + W.k77_em_cp43 + ', CP47 Em ' + W.k77_em_cp47,
+           'Ex ' + W.k77_ex_pc + ' (PC) and Ex ' + W.k77_ex_pe + ' (PE): PBS-free Em ' + W.k77_em_pbs_free +
+               ', PBS-PSII Em ' + W.k77_em_psii + ', PBS-PSI Em ' + W.k77_em_psi + ', PE Em ' + W.k77_em_pe];
+    info.push(['Fixed-wavelength points (nearest point within 5 nm)', wlPoints.join('; ')]);
+    info.push(['Groups', hasGroups ? ord.groupOrder.map(function(g) {
+        return g + ' (n=' + samples.filter(function(s) { return s.group === g; }).length + ')';
+    }).join(', ') : 'none']);
+    if (activePresets.length) {
+        info.push(['Gaussian peak preset', (ORGANISM_PEAK_PRESETS[deconvOrganismType] || {}).label || deconvOrganismType]);
+        info.push(['Gaussian constraint freedom', parseFloat((document.getElementById('deconv-constraint-freedom') || {}).value)]);
+        activePresets.forEach(function(pr) {
+            var peaks = (deconvBatchPeaks[pr] || []).map(function(p) { return p.label + ' ' + p.mu; }).join(', ');
+            var lo = (document.getElementById('deconv-em-min-' + pr) || {}).value;
+            var hi = (document.getElementById('deconv-em-max-' + pr) || {}).value;
+            info.push(['Gaussian ' + DECONV_PRESET_TITLES[pr] + ' peaks (label nm)', peaks]);
+            info.push(['Gaussian ' + DECONV_PRESET_TITLES[pr] + ' Em window (nm)', (lo || '') + ' - ' + (hi || '')]);
+        });
+    }
+    if (parafacResults) {
+        info.push(['PARAFAC components', parafacResults.n_components]);
+        info.push(['PARAFAC explained variance (%)', parafacResults.explained_variance]);
+        info.push(['PARAFAC RMSE', parafacResults.rmse]);
+        for (var r = 0; r < parafacResults.n_components; r++) {
+            info.push(['PARAFAC C' + (r + 1), (parafacAnnotations[r] || ('Component ' + (r + 1))) +
+                '; assignment: ' + (parafacPigmAssign[r] || 'unassigned') +
+                (parafacRejected[r] ? '; rejected (excluded from export and ratios)' : '')]);
+        }
+    }
+    info.push(['EEM matrices', matrixNote || (isSingleEx || isSingleEm ? 'not applicable (1D spectra)' : 'not included (export option)')]);
+    info.push(['Value rounding', 'Cells hold full precision; number formats only round the display']);
+
+    // Sheet order (export_format.md section 3). A group_stats sheet must come after its
+    // source table (the builder resolves sources in order), so the long spectra tables
+    // precede the Group_* sheets.
+    var ORDER = [/^Ratios$/, /^Ratios_long$/, /^Em_Ex/, /^Ex_Em/, /^Em_spectra_long$/, /^Ex_spectra_long$/,
+                 /^Group_Em_/, /^Group_Ex_/, /^Group_summary$/, /^Gauss_fits$/, /^Gauss_peaks_long$/,
+                 /^PARAFAC_scores$/, /^PARAFAC_loadings$/, /^EEM_/, /^Methods$/, /^Charts$/];
+    function rank(sh) {
+        for (var i = 0; i < ORDER.length; i++) if (ORDER[i].test(sh.name)) return i;
+        return ORDER.length;
+    }
+    sheets = sheets.map(function(sh, i) { return { sh: sh, i: i }; })
+        .sort(function(a, b) { return (rank(a.sh) - rank(b.sh)) || (a.i - b.i); })
+        .map(function(x) { return x.sh; });
+
+    return {
+        tool: EXPORT_TOOL,
+        dataset: _eemDatasetName(),
+        info: info,
+        sheets: sheets
+    };
 }
 
 // Wavelength list without repeats (first occurrence kept, order preserved).
@@ -2210,252 +2851,6 @@ function _deconvKeyUnion(preset, results, files) {
         .map(function(k) { return { key: k, label: found[k] }; });
 }
 
-function appendGaussParamsSheet(wb, files) {
-    // Collect which presets have results
-    var activePresets = ['ex440', 'ex620', 'ex560'].filter(function(pr) {
-        return deconvBatchResults[pr] && Object.keys(deconvBatchResults[pr]).length > 0;
-    });
-    if (!activePresets.length) return;
-
-    var presetTitles = { ex440: 'Ex 440', ex620: 'Ex 620', ex560: 'Ex 560' };
-
-    // For each preset, the union of peak keys over all samples (matched by label)
-    var presetPeakKeys = {};
-    activePresets.forEach(function(pr) {
-        presetPeakKeys[pr] = _deconvKeyUnion(pr, deconvBatchResults[pr], files);
-    });
-    function presetHasFamily(pr, fam) {
-        return presetPeakKeys[pr].some(function(pk) { return (PEAK_FAMILIES[pk.label] || '') === fam; });
-    }
-
-    // Determine which families exist across all presets
-    var familyNames = ['PSII', 'PSI', 'PBS_free'];
-    var familyLabels = { PSII: 'PSII (sum)', PSI: 'PSI (sum)', PBS_free: 'PBS-free (sum)' };
-
-    // Build header row
-    var header = ['Sample'];
-    activePresets.forEach(function(pr) {
-        var title = presetTitles[pr];
-        header.push(title + ' R\u00B2');
-        // Individual peak area columns
-        presetPeakKeys[pr].forEach(function(pk) {
-            header.push(title + ' ' + pk.key + ' Area');
-        });
-        // Family sum columns — only if at least one peak maps to it in this preset
-        familyNames.forEach(function(fam) {
-            if (presetHasFamily(pr, fam)) header.push(title + ' ' + familyLabels[fam]);
-        });
-    });
-
-    // Derived ratio columns
-    var GAUSS_RATIO_KEYS = [
-        { key: 'PSII_to_PSI_gauss',        label: 'PSII:PSI (Ex 440)' },
-        { key: 'CP43_to_CP47_gauss',       label: 'CP43/CP47 (Ex 440)' },
-        { key: 'Chl_PSII_norm_gauss',      label: 'Chl-PSII/tot (Ex 440)' },
-        { key: 'Chl_PSI_norm_gauss',       label: 'Chl-PSI/tot (Ex 440)' },
-        { key: 'PBS_PSII_to_PBS_PSI_gauss', label: 'PBS-PSII:PBS-PSI (Ex 620)' },
-        { key: 'PBS_free_norm_gauss',       label: 'PBS-free/tot (Ex 620)' },
-        { key: 'PBS_PSII_norm_gauss',       label: 'PBS-PSII/tot (Ex 620)' },
-        { key: 'PBS_PSI_norm_gauss',        label: 'PBS-PSI/tot (Ex 620)' },
-        { key: 'PE_PSII_to_PE_PSI_gauss',  label: 'PE-PSII:PE-PSI (Ex 560)' },
-        { key: 'PE_free_norm_gauss',        label: 'PE-free/tot (Ex 560)' },
-        { key: 'PE_PSII_norm_gauss',        label: 'PE-PSII/tot (Ex 560)' },
-        { key: 'PE_PSI_norm_gauss',         label: 'PE-PSI/tot (Ex 560)' }
-    ];
-    var gaussParams = computeGaussianParamsFromBatch();
-    var ratiosAvail = GAUSS_RATIO_KEYS.filter(function(rk) {
-        return files.some(function(f) {
-            var v = gaussParams[f] && gaussParams[f][rk.key];
-            return v !== null && v !== undefined;
-        });
-    });
-    ratiosAvail.forEach(function(rk) { header.push(rk.label); });
-
-    var rows = [header];
-
-    // Build data rows
-    files.forEach(function(fname) {
-        var row = [fname];
-        activePresets.forEach(function(pr) {
-            var res = deconvBatchResults[pr] && deconvBatchResults[pr][fname];
-            var keys = presetPeakKeys[pr];
-
-            if (!res || !res.fitParams) {
-                // Empty cells: R² + individual peaks + families
-                row.push('');
-                keys.forEach(function() { row.push(''); });
-                familyNames.forEach(function(fam) {
-                    if (presetHasFamily(pr, fam)) row.push('');
-                });
-                return;
-            }
-
-            row.push(res.r2);
-
-            // Individual peak areas keyed by label; family sums from this
-            // sample's own labels. A peak/family the sample lacks stays blank.
-            var areaByKey = {}, famSums = {};
-            _deconvPeakKeys(res).forEach(function(pk) {
-                var area = _peakArea(res.fitParams, pk.idx);
-                areaByKey[pk.key] = area;
-                var fam = PEAK_FAMILIES[pk.label] || '';
-                if (fam) famSums[fam] = (famSums[fam] || 0) + area;
-            });
-            keys.forEach(function(pk) {
-                row.push(pk.key in areaByKey ? areaByKey[pk.key] : '');
-            });
-
-            // Family sum columns
-            familyNames.forEach(function(fam) {
-                if (presetHasFamily(pr, fam)) row.push(fam in famSums ? famSums[fam] : '');
-            });
-        });
-
-        // Derived ratios
-        ratiosAvail.forEach(function(rk) {
-            var v = gaussParams[fname] && gaussParams[fname][rk.key];
-            row.push(v !== null && v !== undefined ? v : '');
-        });
-
-        rows.push(row);
-    });
-
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Params - Gauss Deconv');
-}
-
-function appendDeconvSheets(wb) {
-    var presets = ['ex440', 'ex620', 'ex560'];
-    var presetLabels = { ex440: 'Ex440', ex620: 'Ex620', ex560: 'Ex560' };
-
-    presets.forEach(function(preset) {
-        var results = deconvBatchResults[preset];
-        if (!results || !Object.keys(results).length) return;
-
-        // Build data rows (use eemData.files order for consistency)
-        var files = eemData ? eemData.files : Object.keys(results);
-
-        // Columns = union of peak keys over all samples, matched by label
-        var keys = _deconvKeyUnion(preset, results, files);
-        var header = ['Sample', 'R\u00B2'];
-        keys.forEach(function(pk) {
-            var pn = pk.key;
-            header.push(pn + ' Assignment', pn + ' Position (nm)',
-                       pn + ' FWHM (nm)', pn + ' Amplitude',
-                       pn + ' Area', pn + ' Area (%)');
-        });
-
-        var rows = [header];
-
-        files.forEach(function(fname) {
-            var res = results[fname];
-            if (!res || !res.fitParams) return;
-            var nPeaks = res.fitParams.length / 3;
-
-            // Compute areas
-            var areas = [];
-            for (var i = 0; i < nPeaks; i++) {
-                areas.push(Math.abs(res.fitParams[i * 3]) *
-                          Math.abs(res.fitParams[i * 3 + 2]) * Math.sqrt(2 * Math.PI));
-            }
-            var totalArea = areas.reduce(function(a, b) { return a + b; }, 0);
-
-            var byKey = {};
-            _deconvPeakKeys(res).forEach(function(pk) { byKey[pk.key] = pk; });
-            var row = [fname, res.r2];
-            keys.forEach(function(col) {
-                var pk = byKey[col.key];
-                if (!pk) { row.push('', '', '', '', '', ''); return; }
-                var i   = pk.idx;
-                var A   = res.fitParams[i * 3];
-                var mu  = res.fitParams[i * 3 + 1];
-                var sig = Math.abs(res.fitParams[i * 3 + 2]);
-                row.push(pk.label, mu, 2.355 * sig, A, areas[i],
-                        totalArea > 0 ? areas[i] / totalArea * 100 : 0);
-            });
-            rows.push(row);
-        });
-
-        var sheetName = ('Deconv ' + presetLabels[preset]).substring(0, 31);
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), sheetName);
-    });
-}
-
-function appendParafacSheet(wb) {
-    if (!parafacResults) return;
-    var data = parafacResults;
-
-    // Identify active (non-rejected) components
-    var activeIdx = [];
-    for (var r = 0; r < data.n_components; r++) {
-        if (!parafacRejected[r]) activeIdx.push(r);
-    }
-
-    // Build header: Sample | component scores | derived ratios
-    var header = ['Sample'];
-    activeIdx.forEach(function(r) {
-        var label = parafacAnnotations[r] || ('Component ' + (r + 1));
-        var assign = parafacPigmAssign[r] || '';
-        header.push('C' + (r + 1) + ': ' + label + (assign ? ' [' + assign + ']' : ''));
-    });
-
-    // Derived ratio columns (same keys as computeParafacParams)
-    var PARAFAC_RATIO_KEYS = [
-        { key: 'PSII_to_PSI_parafac',          label: 'PSII:PSI' },
-        { key: 'CP43_to_CP47_parafac',         label: 'CP43/CP47' },
-        { key: 'Chl_PSII_norm_parafac',        label: 'Chl-PSII/tot' },
-        { key: 'Chl_PSI_norm_parafac',         label: 'Chl-PSI/tot' },
-        { key: 'PBS_PSII_to_PBS_PSI_parafac',  label: 'PBS-PSII:PBS-PSI' },
-        { key: 'PBS_free_norm_parafac',         label: 'PBS-free/tot' },
-        { key: 'PBS_PSII_norm_parafac',         label: 'PBS-PSII/tot' },
-        { key: 'PBS_PSI_norm_parafac',          label: 'PBS-PSI/tot' }
-    ];
-
-    var parafacParams = computeParafacParams();
-
-    // Filter to only ratios that have at least one value
-    var ratiosAvail = PARAFAC_RATIO_KEYS.filter(function(rk) {
-        return data.sample_names.some(function(f) {
-            var v = parafacParams[f] && parafacParams[f][rk.key];
-            return v !== null && v !== undefined;
-        });
-    });
-    ratiosAvail.forEach(function(rk) { header.push(rk.label); });
-
-    // Summary rows at top
-    var rows = [
-        ['PARAFAC Summary'],
-        ['Components', data.n_components,
-         '', 'Explained variance (%)', data.explained_variance,
-         '', 'RMSE', data.rmse],
-        []  // blank separator row
-    ];
-
-    // Component assignment summary
-    var assignRow = ['Component assignments:'];
-    activeIdx.forEach(function(r) {
-        assignRow.push('C' + (r + 1) + ' = ' + (parafacPigmAssign[r] || 'unassigned'));
-    });
-    rows.push(assignRow);
-    rows.push([]);  // blank separator
-
-    // Data table
-    rows.push(header);
-    data.sample_names.forEach(function(name, i) {
-        var row = [name];
-        activeIdx.forEach(function(r) {
-            row.push(data.scores[i][r]);
-        });
-        // Derived ratios
-        ratiosAvail.forEach(function(rk) {
-            var v = parafacParams[name] && parafacParams[name][rk.key];
-            row.push(v !== null && v !== undefined ? v : '');
-        });
-        rows.push(row);
-    });
-
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Params - PARAFAC');
-}
-
 function _buildMethodsHtml(toolTitle, plainText) {
     var dateStr = new Date().toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' });
     var paragraphs = plainText.split(/\n\n+/).map(function(p) {
@@ -2464,15 +2859,53 @@ function _buildMethodsHtml(toolTitle, plainText) {
     return '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<title>Methods Section \u2014 ' + toolTitle + '</title>\n<style>\n  body { font-family: "Times New Roman", Times, serif; font-size: 11pt; line-height: 1.7;\n         max-width: 740px; margin: 48px auto; color: #111; }\n  h1   { font-size: 1.25rem; margin-bottom: 0.15em; }\n  p    { margin: 0.4em 0 0.9em; text-align: justify; }\n  .meta { color: #555; font-size: 0.82rem; font-family: Arial, sans-serif;\n          border-bottom: 2px solid #333; padding-bottom: 0.5em; margin-bottom: 1.4em; }\n  .note { background: #fffbe6; border-left: 4px solid #f0ad4e; padding: 7px 12px;\n          font-size: 0.82rem; font-family: Arial, sans-serif; margin-top: 2.2em; line-height: 1.5; }\n</style>\n</head>\n<body>\n<h1>' + toolTitle + ' \u2014 Methods Section</h1>\n<div class="meta">Generated by CyanoTools\u00a0\u00b7\u00a0' + dateStr + '</div>\n' + paragraphs + '\n<div class="note"><strong>Note:</strong> This section was auto-generated from the active analysis settings at the time of export. Please verify all values and adapt the wording to the conventions of your target journal.</div>\n</body>\n</html>';
 }
 
-function downloadXLSX() {
-    if (!eemData) return;
-    XLSX.writeFile(buildWorkbook(), 'EEM_analysis.xlsx');
+// Optional EEM matrix sheets: the builder takes ~13 s per million cells and caps a
+// workbook at 5 M cells, so matrices are an export option with a size limit.
+var EEM_MATRIX_CELL_LIMIT = 3500000;
+
+function _exportOpts() {
+    var cb = document.getElementById('eem-export-matrices');
+    var opts = { matrices: !!(cb && cb.checked) };
+    if (opts.matrices && eemMatrixCellCount() > EEM_MATRIX_CELL_LIMIT) {
+        alert('The EEM matrices are too large for one workbook (' +
+              Math.round(eemMatrixCellCount() / 1e6 * 10) / 10 + ' M cells); exporting without them.');
+        opts.matrices = false;
+    }
+    return opts;
+}
+
+// Show / describe the "Include EEM matrices" export option for the loaded data.
+function updateMatrixExportOption() {
+    var wrap = document.getElementById('eem-export-matrices-wrap');
+    if (!wrap) return;
+    var cells = eemMatrixCellCount();
+    wrap.style.display = cells ? '' : 'none';
+    var note = document.getElementById('eem-export-matrices-note');
+    if (note && cells) {
+        var secs = Math.max(1, Math.round(cells / 1e6 * 13));
+        note.textContent = '(' + eemData.files.length + ' sheets, ' +
+            (cells >= 1e6 ? (Math.round(cells / 1e5) / 10) + ' M' : Math.round(cells / 1000) + 'k') +
+            ' cells, about ' + secs + ' s' + (cells > EEM_MATRIX_CELL_LIMIT ? '; too large' : '') + ')';
+    }
+}
+
+// "Download .xlsx": the server builds the workbook in memory and returns it.
+function downloadXLSX(btn) {
+    if (!eemData) return Promise.resolve(null);
+    var orig = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm mr-1" role="status"></span> Building\u2026'; }
+    return CyanoExport.download(buildExportSpec(_exportOpts()))
+        .catch(function(err) { alert('Export failed: ' + err.message); return null; })
+        .then(function(name) {
+            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+            return name;
+        });
 }
 
 async function downloadZIP(btn) {
     if (!eemData) return;
     if (typeof JSZip === 'undefined') { alert('JSZip library not loaded.'); return; }
-    if (typeof XLSX === 'undefined') { alert('XLSX (SheetJS) library not loaded. Please reload the page.'); return; }
+    if (typeof CyanoExport === 'undefined') { alert('Export helper not loaded. Please reload the page.'); return; }
 
     var origLabel = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm mr-1" role="status"></span> Building…'; }
@@ -2512,24 +2945,12 @@ async function downloadZIP(btn) {
 
     var zip = new JSZip();
 
-    // ── XLSX ──────────────────────────────────────────────────────────────────
-    zip.file('EEM_analysis.xlsx', XLSX.write(buildWorkbook(), {bookType: 'xlsx', type: 'array'}));
+    // ── XLSX (built in memory by the shared server builder; nothing is stored) ─
+    var built = await CyanoExport.build(buildExportSpec(_exportOpts()));
+    zip.file(built.filename, built.blob);
 
-    // ── Settings JSON ─────────────────────────────────────────────────────────
-    zip.file('settings.json', JSON.stringify({
-        analysis_mode:  eemData.analysis_mode || '77K',
-        pigmentation:   getPigmentation(),
-        normalization:  normMode,
-        ref_norm_mode:  refNormMode,
-        ex_wavelengths: eemData.ex_wls,
-        em_wavelengths: eemData.em_wls,
-        norm_ex: parseFloat((document.getElementById('eem-ex-norm') || {}).value) || null,
-        norm_em: parseFloat((document.getElementById('eem-em-norm') || {}).value) || null,
-        color_palette:  spectraColorPalette,
-        rayleigh_enabled: (document.getElementById('eem-rayleigh-enable') || {}).checked || false,
-        rayleigh_width: parseFloat((document.getElementById('eem-rayleigh-width') || {}).value) || 0,
-        files:          eemData.files
-    }, null, 2));
+    // ── Settings JSON (the same settings as the workbook's Info sheet) ───────
+    zip.file('settings.json', JSON.stringify(_eemSettings(), null, 2));
 
     function pngB64(canvas) {
         if (!canvas.width || !canvas.height) return null;
@@ -2868,25 +3289,6 @@ async function downloadZIP(btn) {
         console.error('ZIP build error:', err);
         alert('Failed to build ZIP file: ' + err.message);
         if (btn) { btn.disabled = false; btn.innerHTML = origLabel; }
-    }
-}
-
-function appendSpectraSheet(wb, spec, files, wlHeader, rawName, normName) {
-    var rawRows = [[wlHeader].concat(files)];
-    spec.wl.forEach(function(wl, wi) {
-        var row = [wl];
-        files.forEach(function(f) { row.push(spec.raw[f] ? spec.raw[f][wi] : ''); });
-        rawRows.push(row);
-    });
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rawRows), rawName.substring(0, 31));
-    if (Object.keys(spec.norm).length) {
-        var normRows = [[wlHeader].concat(files)];
-        spec.wl.forEach(function(wl, wi) {
-            var row = [wl];
-            files.forEach(function(f) { row.push(spec.norm[f] ? spec.norm[f][wi] : ''); });
-            normRows.push(row);
-        });
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(normRows), normName.substring(0, 31));
     }
 }
 
@@ -5308,13 +5710,16 @@ function recomputeParamsFromMaps() {
         var W = WL_CONFIG;
         if (eemData.analysis_mode === 'RT') {
             var f685 = getPoint(W.rt_ex_chl, W.rt_em_f685),
+                f695 = getPoint(W.rt_ex_chl, W.rt_em_f695),
                 f730 = getPoint(W.rt_ex_chl, W.rt_em_f730);
-            params = {F685: f685, F730: f730,
-                      F685_to_F730: null,
+            params = {F685: f685, F695: f695, F730: f730,
+                      F685_to_F730: null, F695_to_F730: null, F695_to_F685: null,
                       PBS_F657: null, PBS_F685: null, PBS_F705: null, PBS_F730: null, PBS_tot: null,
                       PBS_free_norm: null, PBS_PSII_norm: null, PBS_PSI_norm: null,
                       PBS_F685_to_F705: null, PBS_F685_to_F730: null};
             if (f685 != null && f730 != null && f730 > 0) params.F685_to_F730 = f685 / f730;
+            if (f695 != null && f730 != null && f730 > 0) params.F695_to_F730 = f695 / f730;
+            if (f695 != null && f685 != null && f685 > 0) params.F695_to_F685 = f695 / f685;
             var pbsF657 = getPoint(W.rt_ex_pbs, W.rt_em_pbs_free),
                 pbsF685 = getPoint(W.rt_ex_pbs, W.rt_em_pbs_psii),
                 pbsF705 = getPoint(W.rt_ex_pbs, W.rt_em_pbs_psi),
