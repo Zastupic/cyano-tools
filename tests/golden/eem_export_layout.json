@@ -1,0 +1,854 @@
+{
+ "s77k_default": {
+  "Info": {
+   "rows": 39,
+   "keys": [
+    "Key",
+    "Tool",
+    "Analysis mode",
+    "Spectrofluorometer",
+    "Pigmentation",
+    "Samples (n)",
+    "Files",
+    "Emission spectra at Ex (nm)",
+    "Excitation spectra at Em (nm)",
+    "Spectra normalisation (as displayed and exported)",
+    "Spectra unit",
+    "Reference normalisation mode",
+    "Reference λ for excitation spectra (nm)",
+    "Reference λ for emission spectra (nm)",
+    "Reference window, excitation spectra (nm)",
+    "Reference window, emission spectra (nm)",
+    "Rayleigh scatter removal",
+    "Rayleigh band width (nm)",
+    "Plot colour palette",
+    "Fixed-wavelength points (nearest point within 5 nm)",
+    "Groups",
+    "EEM matrices",
+    "Value rounding",
+    "Missing values",
+    "SD",
+    "Sheet: Ratios",
+    "Sheet: Ratios_long",
+    "Sheet: Em_Ex360",
+    "Sheet: Em_Ex440",
+    "Sheet: Em_Ex560",
+    "Sheet: Em_Ex620",
+    "Sheet: Ex_Em662",
+    "Sheet: Ex_Em689",
+    "Sheet: Ex_Em724",
+    "Sheet: Em_spectra_long",
+    "Sheet: Ex_spectra_long",
+    "Sheet: Methods",
+    "Sheet: Charts"
+   ]
+  },
+  "Ratios": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Chl-PSII (a.u.)",
+    "Chl-PSI (a.u.)",
+    "Chl total (a.u.)",
+    "Chl-PSII / Chl-tot",
+    "Chl-PSI / Chl-tot",
+    "PSII : PSI",
+    "CP43 / CP47  (F685/F695, Ex440)",
+    "PBS-free (a.u.)",
+    "PBS-PSII (a.u.)",
+    "PBS-PSI (a.u.)",
+    "PBS total (a.u.)",
+    "PBS-free / PBS-tot",
+    "PBS-PSII / PBS-tot",
+    "PBS-PSI / PBS-tot",
+    "PBS-PSII : PBS-PSI",
+    "QC note"
+   ],
+   "rows": 9
+  },
+  "Ratios_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ratio",
+    "Method",
+    "Value",
+    "QC note"
+   ],
+   "rows": 72
+  },
+  "Em_Ex360": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex440": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex560": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex620": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Ex_Em662": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em689": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em724": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Em_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Em (nm)",
+    "Ex 360 nm (rel., max = 1)",
+    "Ex 440 nm (rel., max = 1)",
+    "Ex 560 nm (rel., max = 1)",
+    "Ex 620 nm (rel., max = 1)",
+    "Ex 360 nm raw (a.u.)",
+    "Ex 440 nm raw (a.u.)",
+    "Ex 560 nm raw (a.u.)",
+    "Ex 620 nm raw (a.u.)"
+   ],
+   "rows": 5409
+  },
+  "Ex_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ex (nm)",
+    "Em 662 nm (rel., max = 1)",
+    "Em 689 nm (rel., max = 1)",
+    "Em 724 nm (rel., max = 1)",
+    "Em 662 nm raw (a.u.)",
+    "Em 689 nm raw (a.u.)",
+    "Em 724 nm raw (a.u.)"
+   ],
+   "rows": 549
+  },
+  "Methods": {
+   "rows": 3,
+   "keys": null
+  },
+  "Charts": {
+   "charts": 4
+  }
+ },
+ "s77k_full": {
+  "Info": {
+   "rows": 63,
+   "keys": [
+    "Key",
+    "Tool",
+    "Analysis mode",
+    "Spectrofluorometer",
+    "Pigmentation",
+    "Samples (n)",
+    "Files",
+    "Emission spectra at Ex (nm)",
+    "Excitation spectra at Em (nm)",
+    "Spectra normalisation (as displayed and exported)",
+    "Spectra unit",
+    "Reference normalisation mode",
+    "Reference λ for excitation spectra (nm)",
+    "Reference λ for emission spectra (nm)",
+    "Reference window, excitation spectra (nm)",
+    "Reference window, emission spectra (nm)",
+    "Rayleigh scatter removal",
+    "Rayleigh band width (nm)",
+    "Plot colour palette",
+    "Fixed-wavelength points (nearest point within 5 nm)",
+    "Groups",
+    "Gaussian peak preset",
+    "Gaussian constraint freedom",
+    "Gaussian Ex 440 peaks (label nm)",
+    "Gaussian Ex 440 Em window (nm)",
+    "Gaussian Ex 620 peaks (label nm)",
+    "Gaussian Ex 620 Em window (nm)",
+    "PARAFAC components",
+    "PARAFAC explained variance (%)",
+    "PARAFAC RMSE",
+    "PARAFAC C1",
+    "PARAFAC C2",
+    "PARAFAC C3",
+    "EEM matrices",
+    "Value rounding",
+    "Missing values",
+    "SD",
+    "Sheet: Ratios",
+    "Sheet: Ratios_long",
+    "Sheet: Em_Ex360",
+    "Sheet: Em_Ex440",
+    "Sheet: Em_Ex560",
+    "Sheet: Em_Ex620",
+    "Sheet: Ex_Em662",
+    "Sheet: Ex_Em689",
+    "Sheet: Ex_Em724",
+    "Sheet: Em_spectra_long",
+    "Sheet: Ex_spectra_long",
+    "Sheet: Group_Em_Ex360",
+    "Sheet: Group_Em_Ex440",
+    "Sheet: Group_Em_Ex560",
+    "Sheet: Group_Em_Ex620",
+    "Sheet: Group_Ex_Em662",
+    "Sheet: Group_Ex_Em689",
+    "Sheet: Group_Ex_Em724",
+    "Sheet: Group_summary",
+    "Sheet: Gauss_fits",
+    "Sheet: Gauss_peaks_long",
+    "Sheet: PARAFAC_scores",
+    "Sheet: PARAFAC_loadings",
+    "Sheet: Methods",
+    "Sheet: Charts"
+   ]
+  },
+  "Ratios": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Chl-PSII (a.u.)",
+    "Chl-PSI (a.u.)",
+    "Chl total (a.u.)",
+    "Chl-PSII / Chl-tot",
+    "Chl-PSI / Chl-tot",
+    "PSII : PSI",
+    "CP43 / CP47  (F685/F695, Ex440)",
+    "PBS-free (a.u.)",
+    "PBS-PSII (a.u.)",
+    "PBS-PSI (a.u.)",
+    "PBS total (a.u.)",
+    "PBS-free / PBS-tot",
+    "PBS-PSII / PBS-tot",
+    "PBS-PSI / PBS-tot",
+    "PBS-PSII : PBS-PSI",
+    "Gauss PSII:PSI (Ex 440)",
+    "Gauss CP43/CP47 (Ex 440)",
+    "Gauss Chl-PSII/tot (Ex 440)",
+    "Gauss Chl-PSI/tot (Ex 440)",
+    "Gauss PBS-PSII:PBS-PSI (Ex 620)",
+    "Gauss PBS-free/tot (Ex 620)",
+    "Gauss PBS-PSII/tot (Ex 620)",
+    "Gauss PBS-PSI/tot (Ex 620)",
+    "PARAFAC PSII:PSI",
+    "PARAFAC CP43/CP47",
+    "PARAFAC Chl-PSII/tot",
+    "PARAFAC Chl-PSI/tot",
+    "PARAFAC PBS-PSII:PBS-PSI",
+    "PARAFAC PBS-free/tot",
+    "PARAFAC PBS-PSII/tot",
+    "PARAFAC PBS-PSI/tot",
+    "QC note"
+   ],
+   "rows": 9
+  },
+  "Ratios_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ratio",
+    "Method",
+    "Value",
+    "QC note"
+   ],
+   "rows": 153
+  },
+  "Em_Ex360": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex440": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex560": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex620": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Ex_Em662": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em689": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em724": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Em_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Em (nm)",
+    "Ex 360 nm (rel., max = 1)",
+    "Ex 440 nm (rel., max = 1)",
+    "Ex 560 nm (rel., max = 1)",
+    "Ex 620 nm (rel., max = 1)",
+    "Ex 360 nm raw (a.u.)",
+    "Ex 440 nm raw (a.u.)",
+    "Ex 560 nm raw (a.u.)",
+    "Ex 620 nm raw (a.u.)"
+   ],
+   "rows": 5409
+  },
+  "Ex_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ex (nm)",
+    "Em 662 nm (rel., max = 1)",
+    "Em 689 nm (rel., max = 1)",
+    "Em 724 nm (rel., max = 1)",
+    "Em 662 nm raw (a.u.)",
+    "Em 689 nm raw (a.u.)",
+    "Em 724 nm raw (a.u.)"
+   ],
+   "rows": 549
+  },
+  "Group_Em_Ex360": {
+   "header": [
+    "Em (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 601
+  },
+  "Group_Em_Ex440": {
+   "header": [
+    "Em (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 601
+  },
+  "Group_Em_Ex560": {
+   "header": [
+    "Em (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 601
+  },
+  "Group_Em_Ex620": {
+   "header": [
+    "Em (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 601
+  },
+  "Group_Ex_Em662": {
+   "header": [
+    "Ex (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 61
+  },
+  "Group_Ex_Em689": {
+   "header": [
+    "Ex (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 61
+  },
+  "Group_Ex_Em724": {
+   "header": [
+    "Ex (nm)",
+    "A mean (rel., max = 1)",
+    "B mean (rel., max = 1)",
+    "C mean (rel., max = 1)",
+    "A SD (rel., max = 1)",
+    "B SD (rel., max = 1)",
+    "C SD (rel., max = 1)"
+   ],
+   "rows": 61
+  },
+  "Group_summary": {
+   "header": [
+    "Group",
+    "Parameter",
+    "n",
+    "Mean",
+    "SD",
+    "SEM"
+   ],
+   "rows": 93
+  },
+  "Gauss_fits": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Preset",
+    "Ex (nm)",
+    "Em from (nm)",
+    "Em to (nm)",
+    "Peaks",
+    "R²",
+    "Flagged (R² < 0.90)",
+    "Manually adjusted",
+    "PSII area sum (a.u.)",
+    "PSI area sum (a.u.)",
+    "PBS-free area sum (a.u.)",
+    "Total area (a.u.)",
+    "QC note"
+   ],
+   "rows": 18
+  },
+  "Gauss_peaks_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Preset",
+    "Ex (nm)",
+    "Peak",
+    "Family",
+    "Position (nm)",
+    "FWHM (nm)",
+    "Amplitude (a.u.)",
+    "Area (a.u.)",
+    "Area (%)"
+   ],
+   "rows": 90
+  },
+  "PARAFAC_scores": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "C1: Unknown (Ex565/Em584) [PBS_free] (a.u.)",
+    "C2: PBS-free (PC) (Ex635/Em660) [PBS_free] (a.u.)",
+    "C3: Unknown (Ex575/Em658) [PBS_free] (a.u.)"
+   ],
+   "rows": 9
+  },
+  "PARAFAC_loadings": {
+   "header": [
+    "Mode",
+    "Wavelength (nm)",
+    "C1: Unknown (Ex565/Em584) [PBS_free]",
+    "C2: PBS-free (PC) (Ex635/Em660) [PBS_free]",
+    "C3: Unknown (Ex575/Em658) [PBS_free]"
+   ],
+   "rows": 662
+  },
+  "Methods": {
+   "rows": 4,
+   "keys": null
+  },
+  "Charts": {
+   "charts": 4
+  }
+ },
+ "sRT": {
+  "Info": {
+   "rows": 38,
+   "keys": [
+    "Key",
+    "Tool",
+    "Analysis mode",
+    "Spectrofluorometer",
+    "Pigmentation",
+    "Samples (n)",
+    "Files",
+    "Emission spectra at Ex (nm)",
+    "Excitation spectra at Em (nm)",
+    "Spectra normalisation (as displayed and exported)",
+    "Spectra unit",
+    "Reference normalisation mode",
+    "Reference λ for excitation spectra (nm)",
+    "Reference λ for emission spectra (nm)",
+    "Reference window, excitation spectra (nm)",
+    "Reference window, emission spectra (nm)",
+    "Rayleigh scatter removal",
+    "Rayleigh band width (nm)",
+    "Plot colour palette",
+    "Fixed-wavelength points (nearest point within 5 nm)",
+    "Groups",
+    "EEM matrices",
+    "Value rounding",
+    "Missing values",
+    "SD",
+    "Sheet: Ratios",
+    "Sheet: Ratios_long",
+    "Sheet: Em_Ex440",
+    "Sheet: Em_Ex620",
+    "Sheet: Ex_Em657",
+    "Sheet: Ex_Em685",
+    "Sheet: Ex_Em705",
+    "Sheet: Ex_Em730",
+    "Sheet: Em_spectra_long",
+    "Sheet: Ex_spectra_long",
+    "Sheet: Methods",
+    "Sheet: Charts"
+   ]
+  },
+  "Ratios": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "F685 – PSII pool, CP43+CP47 (a.u.)",
+    "F695 – CP47 (a.u.)",
+    "F730 – PSI (a.u.)",
+    "F685 / F730  (PSII pool : PSI, Ex440) †",
+    "F695 / F730  (Ex440)",
+    "F695 / F685  (Ex440)",
+    "PBS free (a.u., Ex620/Em657)",
+    "PBS→PSII (a.u., Ex620/Em685)",
+    "PBS→PSI (a.u., Ex620/Em705)",
+    "PBS→F730 (a.u., Ex620/Em730)",
+    "PBS total (a.u., Ex620)",
+    "PBS free / PBS total  (uncoupled fraction)",
+    "PBS-PSII / PBS total  (PSII coupling fraction)",
+    "PBS-PSI / PBS total  (PSI coupling fraction) †",
+    "PBS F685 / F705  (state transitions, Ex620) †",
+    "PBS F685 / F730  (Ex620)",
+    "QC note"
+   ],
+   "rows": 9
+  },
+  "Ratios_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ratio",
+    "Method",
+    "Value",
+    "QC note"
+   ],
+   "rows": 45
+  },
+  "Em_Ex440": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Em_Ex620": {
+   "header": [
+    "Em (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 601
+  },
+  "Ex_Em657": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em685": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em705": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Ex_Em730": {
+   "header": [
+    "Ex (nm)",
+    "77k spectra example file (1)",
+    "77k spectra example file (2)",
+    "77k spectra example file (3)",
+    "77k spectra example file (4)",
+    "77k spectra example file (5)",
+    "77k spectra example file (6)",
+    "77k spectra example file (7)",
+    "77k spectra example file (8)",
+    "77k spectra example file (9)"
+   ],
+   "rows": 61
+  },
+  "Em_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Em (nm)",
+    "Ex 440 nm (rel., max = 1)",
+    "Ex 620 nm (rel., max = 1)",
+    "Ex 440 nm raw (a.u.)",
+    "Ex 620 nm raw (a.u.)"
+   ],
+   "rows": 5409
+  },
+  "Ex_spectra_long": {
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Ex (nm)",
+    "Em 657 nm (rel., max = 1)",
+    "Em 685 nm (rel., max = 1)",
+    "Em 705 nm (rel., max = 1)",
+    "Em 730 nm (rel., max = 1)",
+    "Em 657 nm raw (a.u.)",
+    "Em 685 nm raw (a.u.)",
+    "Em 705 nm raw (a.u.)",
+    "Em 730 nm raw (a.u.)"
+   ],
+   "rows": 549
+  },
+  "Methods": {
+   "rows": 3,
+   "keys": null
+  },
+  "Charts": {
+   "charts": 2
+  }
+ }
+}
