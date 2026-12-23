@@ -1,6 +1,5 @@
 from flask import Blueprint, render_template, request, jsonify, send_file, redirect, url_for
 import os
-import io
 import time
 import base64
 import pandas as pd
@@ -10,9 +9,8 @@ try:
     _SCIPY_OK = True
 except ImportError:
     _SCIPY_OK = False
-from openpyxl import Workbook
-from openpyxl.drawing.image import Image as XLImage
 from . import UPLOAD_FOLDER
+from .xlsx_export import SpecError, XLSX_MIME, build_workbook
 from werkzeug.utils import secure_filename
 
 slow_kin_data_analysis = Blueprint('slow_kin_data_analysis', __name__)
@@ -138,7 +136,7 @@ def _fit_single_exp(t_arr, y_arr):
     delta_abs = _safe(float(y[0] - y[-1])) if n >= 2 else None
     delta_pct = _safe(float((y[0] - y[-1]) / y[0] * 100)) if n >= 2 and y[0] != 0 else None
     base = dict(n_points=n, delta_abs=delta_abs, delta_pct=delta_pct,
-                tau=None, k=None, half_time=None, r_sq=None,
+                A=None, C=None, tau=None, k=None, half_time=None, r_sq=None,
                 fit_t=[], fit_y=[], fit_ok=False,
                 low_confidence=False, insufficient_data=(n < 4))
     if n < 4 or not _SCIPY_OK:
@@ -170,6 +168,7 @@ def _fit_single_exp(t_arr, y_arr):
         y_dense   = _f(t_dense, *popt)
         return dict(
             n_points=n, delta_abs=delta_abs, delta_pct=delta_pct,
+            A=_safe(float(A_fit)), C=_safe(float(C_fit)),
             tau=_safe(tau), k=_safe(float(k_fit)), half_time=_safe(half_time),
             r_sq=_safe(r_sq),
             fit_t=[_safe(float(v)) for v in (t_dense + t0).tolist()],
@@ -204,6 +203,38 @@ def _detect_par_phases(par_vals):
             if i < n:
                 cur = nxt; start = i
     return phases
+
+
+def _mcpam_pulses(phases, n):
+    """Pulse metadata for MC-PAM parameter files: one entry per parameter row.
+
+    Pulses are numbered P01, P02, … (zero-padded so they sort as text); the phase is the
+    PAR phase (D1, AL1, …) from _detect_par_phases, the same phases the state-transition
+    fits use.
+    """
+    width = max(2, len(str(n)))
+    phase_of = [None] * n
+    for ph in phases:
+        for i in range(int(ph['start_idx']), min(int(ph['end_idx']), n - 1) + 1):
+            phase_of[i] = ph['label']
+    return [{'label': f'P{i + 1:0{width}d}', 'phase': phase_of[i]} for i in range(n)]
+
+
+def _aquapen_pulses(fm_labels):
+    """Pulse metadata for AquaPen protocols, from the protocol's Fm labels.
+
+    'Fm' → pulse 'Dark' (dark-adapted F0/Fm), 'Fm_L1' → 'L1' … 'Fm_Lss' → 'Lss' (actinic
+    light, phase AL1), 'Fm_D1' → 'D1' … (dark recovery, phase D1). The phase labels are the
+    ones the state-transition fits use.
+    """
+    out = []
+    for lbl in fm_labels:
+        if lbl == 'Fm':
+            out.append({'label': 'Dark', 'phase': 'Dark-adapted'})
+        else:
+            p = lbl[3:]
+            out.append({'label': p, 'phase': 'AL1' if p.startswith('L') else 'D1'})
+    return out
 
 
 def _calc_st_phases(file_stems, fm_data, t_data_s, phases, include_d1=False):
@@ -251,6 +282,7 @@ def _process_mcpam_raw(files, reduce_data):
     """
     summary = pd.DataFrame()
     file_stems = []
+    file_names = {}
     for i, file in enumerate(files):
         df = pd.read_csv(file.stream, sep=';', engine='python')
         if len(df.columns) < 2 or 'ETR' in df.columns:
@@ -260,6 +292,7 @@ def _process_mcpam_raw(files, reduce_data):
             )
         stem = str.lower(os.path.splitext(file.filename or '')[0])
         file_stems.append(stem)
+        file_names[stem] = os.path.basename(file.filename or '')
         if i == 0:
             summary = df.iloc[:, 0:2].copy()
             summary.rename(columns={summary.columns[1]: stem}, inplace=True)
@@ -285,6 +318,7 @@ def _process_mcpam_raw(files, reduce_data):
         'mode': 'raw_data',
         'protocol': None,
         'files': file_stems,
+        'file_names': file_names,
         'file_stem': file_stems[0] if file_stems else '',
         'time_unit': 's',
         'raw_time': _series_to_list(time_col.astype(float)),
@@ -308,6 +342,7 @@ def _process_mcpam_params(files):
     """
     ft_all = fm_all = qy_all = etr_all = par_all = pd.DataFrame()
     file_stems = []
+    file_names = {}
 
     for i, file in enumerate(files):
         df = pd.read_csv(file.stream, sep=';', engine='python')
@@ -318,6 +353,7 @@ def _process_mcpam_params(files):
             )
         stem = str.lower(os.path.splitext(file.filename or '')[0])
         file_stems.append(stem)
+        file_names[stem] = os.path.basename(file.filename or '')
         if i == 0:
             time_s = df.iloc[:, 0]
             ft_all  = pd.concat([time_s, df['F'].rename(stem)], axis=1)
@@ -398,10 +434,12 @@ def _process_mcpam_params(files):
 
     # ── State transitions ───────────────────────────────────────────────────
     st_result, st_phases_meta, has_st = {}, [], False
+    pulses = _mcpam_pulses([], len(time_s))
     try:
         par_first = par_all.iloc[:, 1].fillna(0).astype(float).tolist() \
                     if par_all.shape[1] > 1 else []
         phases    = _detect_par_phases(par_first)
+        pulses    = _mcpam_pulses(phases, len(time_s))
         fm_dict   = {stem: params[stem]['fm'] for stem in file_stems if stem in params}
         st_phases_meta = [
             dict(label=ph['label'], type=ph['type'], par=ph['par'],
@@ -419,12 +457,15 @@ def _process_mcpam_params(files):
         'mode': 'parameters',
         'protocol': None,
         'files': file_stems,
+        'file_names': file_names,
         'file_stem': file_stems[0] if file_stems else '',
         'time_unit': 's',
         'raw_time': time_s,
         'raw_traces': {stem: params[stem]['ft'] for stem in file_stems if stem in params},
         'has_params': True,
         'param_time': time_s,
+        'pulses': pulses,
+        'npq_time_metrics': [],
         'params': params,
         'has_summary': True,
         'summary': summary_params,
@@ -443,6 +484,7 @@ def _process_aquapen(files, protocol_key, upload_folder):
     proto = AQUAPEN_PROTOCOLS[protocol_key]
     summary_combined = pd.DataFrame()
     file_stems = []
+    file_names = {}
 
     for i, file in enumerate(files):
         fname_full = secure_filename(file.filename or '')
@@ -461,6 +503,7 @@ def _process_aquapen(files, protocol_key, upload_folder):
 
         stem = str.lower(os.path.splitext(file.filename or '')[0])
         file_stems.append(stem)
+        file_names[stem] = os.path.basename(file.filename or '')
 
         if i == 0:
             summary_combined = df.copy()
@@ -578,9 +621,17 @@ def _process_aquapen(files, protocol_key, upload_folder):
     # NPQ using Fm_max = (Fm_max - Fm') / Fm'
     npq_fmmax_data = (fm_max.values - fm_prime_data.values) / fm_prime_data.values
 
+    # PAR per pulse: the file's actinic intensity during the light phase, 0 in the dark.
+    pulses = _aquapen_pulses(proto['fm_labels'])
+
+    def _pulse_par(j):
+        if actinic_row.empty or j >= actinic_row.shape[1]:
+            return None
+        actinic = _safe(float(actinic_row.iloc[0, j]))  # type: ignore[arg-type]
+        return [actinic if p['phase'] == 'AL1' else 0.0 for p in pulses]
+
     params = {}
     for j, stem in enumerate(file_stems):
-        col_name = summary_combined.columns[j + 1] if j + 1 < len(summary_combined.columns) else stem
         params[stem] = {
             'ft':  _series_to_list(pd.to_numeric(ft_lookup.iloc[:, j], errors='coerce')),
             'fm':  _series_to_list(pd.to_numeric(fm_prime_data.iloc[:, j], errors='coerce')),
@@ -594,7 +645,7 @@ def _process_aquapen(files, protocol_key, upload_folder):
                                    float(actinic_row.iloc[0, j])  # type: ignore[arg-type]
                                    if not actinic_row.empty and j < actinic_row.shape[1] else
                                    pd.Series([0.0] * len(qy_data))),
-            'par': None,
+            'par': _pulse_par(j),
         }
 
     # Scalar summaries (used for Export to Statistics)
@@ -679,6 +730,7 @@ def _process_aquapen(files, protocol_key, upload_folder):
         'mode': 'parameters',
         'protocol': protocol_key,
         'files': file_stems,
+        'file_names': file_names,
         'file_stem': file_stems[0] if file_stems else '',
         'time_unit': 's',
         'raw_time': [float(t) / 1e6 for t in raw_time],
@@ -686,6 +738,10 @@ def _process_aquapen(files, protocol_key, upload_folder):
         'has_params': True,
         'param_time': [float(t) / 1e6 for t in _series_to_list(timing_fm.astype(float))],
         'param_time_npq': [float(t) / 1e6 for t in _series_to_list(timing_npq.astype(float))],
+        # Metrics measured on param_time_npq (no value at the dark-adapted pulse); every
+        # other metric has one value per param_time entry (= per pulse).
+        'npq_time_metrics': ['npq', 'qp'],
+        'pulses': pulses,
         'param_labels': {
             'fm':        proto['fm_labels'],
             'ft':        proto['ft_labels'],
@@ -837,178 +893,367 @@ def slow_kin_st_refit():
         return jsonify({'status': 'error', 'message': 'An internal server error occurred.'}), 500
 
 
+# ─── Excel export (shared builder, .claude/docs/export_format.md) ───────────────
+
+ND = 'n.d.'
+PAR_UNIT = 'µmol m⁻² s⁻¹'
+
+# Per-pulse parameters: payload key, label, unit — same order and names as the UI.
+PULSE_PARAMS = [
+    ('ft',        'Ft',          'a.u.'),
+    ('fm',        'Fm′',         'a.u.'),
+    ('fv',        'Fv′',         'a.u.'),
+    ('qy',        'Y(II)',       ''),
+    ('npq',       'NPQ',         ''),
+    ('npq_fmmax', 'NPQ(Fm,max)', ''),
+    ('qn',        'qN',          ''),
+    ('qp',        'qP',          ''),
+    ('etr',       'rETR',        ''),
+]
+# Plot-ready sheet per parameter (plain names, see the export standard).
+PULSE_SHEETS = {'ft': 'Ft', 'fm': 'Fm', 'fv': 'Fv', 'qy': 'YII', 'npq': 'NPQ',
+                'npq_fmmax': 'NPQ_Fmmax', 'qn': 'qN', 'qp': 'qP', 'etr': 'rETR'}
+# Per-sample scalars (UI order of SK_SUMMARY_KEYS / SK_SUMMARY_LABELS).
+SUMMARY_PARAMS = [
+    ('fv_fm',             'Fv/Fm',   ''),
+    ('rfd',               'Rfd',     ''),
+    ('npq_max',           'NPQ max', ''),
+    ('actinic_intensity', 'Actinic', PAR_UNIT),
+]
+# Group mean ± SD per pulse, as native Excel charts.
+GROUP_CHART_PARAMS = [('npq', 'Group_NPQ'), ('qy', 'Group_YII')]
+UNGROUPED = 'Ungrouped'
+MAX_CHART_IMAGES = 60
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+
+
+def _pulse_offsets(data):
+    """Pulse index of element 0 of each parameter array.
+
+    Metrics listed in npq_time_metrics are measured on param_time_npq (AquaPen: no value
+    at the dark-adapted pulse); all others have one value per param_time entry.
+    """
+    t, t_npq = data.get('param_time') or [], data.get('param_time_npq') or []
+    off = 0
+    if t_npq and t:
+        off = int(np.argmin([abs(float(x) - float(t_npq[0])) for x in t]))
+    return {k: (off if k in (data.get('npq_time_metrics') or []) else 0) for k, _, _ in PULSE_PARAMS}
+
+
+def _pulse_value(arr, i, offset):
+    """Value of a parameter at pulse i: blank = not applicable, 'n.d.' = missing."""
+    if arr is None:
+        return None
+    j = i - offset
+    if j < 0:
+        return None                     # the protocol has no value at this pulse
+    if j >= len(arr) or arr[j] is None:
+        return ND
+    return arr[j]
+
+
+def _ordered_samples(data):
+    """(groups in screen order, [(group, sample)] ordered by group then sample)."""
+    files = list(data.get('files') or [])
+    assigned = data.get('groups') or {}
+
+    def grp(f):
+        g = assigned.get(f)
+        return UNGROUPED if g is None or str(g).strip() == '' else str(g)
+
+    order = list(dict.fromkeys(grp(f) for f in assigned if f in files and grp(f) != UNGROUPED))
+    if any(grp(f) == UNGROUPED for f in files):
+        order.append(UNGROUPED)
+    return order, [(g, f) for g in order for f in files if grp(f) == g]
+
+
+def _qc_note_pulse(vals):
+    nd = [lbl for (k, lbl, _), v in zip(PULSE_PARAMS, vals) if v == ND]
+    if not nd:
+        return None
+    if vals[0] == ND and vals[1] == ND:
+        return 'Pulse missing in this file'
+    return 'n.d. (missing in the file or not calculable): ' + ', '.join(nd)
+
+
+def _pulse_rows(data, ordered):
+    """Rows of Parameters_by_pulse, sorted pulse → group → sample.
+
+    Pulses without any value in any file (e.g. MC-PAM end-of-record lines) are omitted.
+    """
+    params = data.get('params') or {}
+    t = data.get('param_time') or []
+    pulses = data.get('pulses') or [{'label': f'P{i + 1}', 'phase': None} for i in range(len(t))]
+    offsets = _pulse_offsets(data)
+    rows, kept = [], []
+    for i, pulse in enumerate(pulses):
+        block = []
+        for g, f in ordered:
+            p = params.get(f) or {}
+            vals = [_pulse_value(p.get(k), i, offsets[k]) for k, _, _ in PULSE_PARAMS]
+            block.append((g, f, vals, _pulse_value(p.get('par'), i, 0)))
+        if not any(_num(v) for _, _, vals, _ in block for v in vals):
+            continue
+        # PAR is the light protocol: a sample whose pulse is missing gets the PAR the
+        # other samples had at that pulse (if they agree).
+        pars = {v for _, _, _, v in block if _num(v)}
+        common = pars.pop() if len(pars) == 1 else None
+        for g, f, vals, par in block:
+            if not _num(par) and common is not None and vals[0] == ND and vals[1] == ND:
+                par = common
+            row = {'Pulse': pulse.get('label'), 'Phase': pulse.get('phase'),
+                   'Time': t[i] if i < len(t) else ND, 'PAR': par,
+                   'Group': g, 'Sample': f, 'QC note': _qc_note_pulse(vals)}
+            row.update({k: v for (k, _, _), v in zip(PULSE_PARAMS, vals)})
+            rows.append(row)
+        kept.append((i, pulse, t[i] if i < len(t) else ND, common))
+    return rows, kept
+
+
+def _st_rows(data, ordered):
+    st = data.get('state_transitions') or {}
+    summary = data.get('summary') or {}
+    names = data.get('file_names') or {}
+    rows = []
+    for g, f in ordered:
+        for ph in st.get(f) or []:
+            ok = bool(ph.get('fit_ok'))
+            note = ('insufficient data (n < 4)' if ph.get('insufficient_data') else
+                    'fit failed' if not ok else
+                    'low confidence (n < 6)' if ph.get('low_confidence') else None)
+            par = ph.get('par')
+            if par is None and ph.get('type') == 'light':
+                par = (summary.get(f) or {}).get('actinic_intensity')
+            tv = [v for v in (ph.get('t_vals') or []) if v is not None]
+
+            def fit(k):
+                v = ph.get(k)
+                return v if ok and v is not None else ND
+
+            rows.append({
+                'Group': g, 'Sample': f, 'File': names.get(f, f),
+                'Phase': ph.get('label'), 'Phase type': ph.get('type'), 'PAR': par,
+                't_start': tv[0] if tv else ND, 't_end': tv[-1] if tv else ND,
+                'n': ph.get('n_points'),
+                'delta_abs': ND if ph.get('delta_abs') is None else ph.get('delta_abs'),
+                'delta_pct': ND if ph.get('delta_pct') is None else ph.get('delta_pct'),
+                'A': fit('A'), 'k': fit('k'), 'C': fit('C'), 'tau': fit('tau'),
+                'half_time': fit('half_time'), 'r_sq': fit('r_sq'), 'QC note': note,
+            })
+    return rows
+
+
+def _chart_images(charts):
+    """Captured chart pictures → builder images (unreadable ones are skipped)."""
+    out = []
+    for c in (charts or [])[:MAX_CHART_IMAGES]:
+        url = str(c.get('data_url') or '') if isinstance(c, dict) else ''
+        b64 = url.split(',', 1)[1] if ',' in url else ''
+        try:
+            head = base64.b64decode(b64[:24] + '=' * (-len(b64[:24]) % 4))
+        except Exception:
+            continue
+        if head.startswith(b'\x89PNG') or head.startswith(b'\xff\xd8\xff'):
+            out.append({'title': c.get('title') or None, 'png_b64': b64})
+    return out
+
+
+def build_slowkin_spec(data):
+    """Workbook spec (website/xlsx_export.py) for the slow-kinetics results payload.
+
+    data = the /api/slow_kin_process JSON, plus optional `groups` {sample: group},
+    `charts` [{title, data_url}], `methods_text`, `filename`, `exported`.
+    """
+    files = list(data.get('files') or [])
+    names = data.get('file_names') or {}
+    summary = data.get('summary') or {}
+    groups_order, ordered = _ordered_samples(data)
+    has_params = bool(data.get('has_params')) and bool(data.get('params'))
+    is_mcpam_params = data.get('fluorometer') == 'MC-PAM' and data.get('mode') == 'parameters'
+    sheets = []
+    info = [
+        ['Instrument', data.get('fluorometer')],
+        ['Protocol', data.get('protocol') or ''],
+        ['Data type', 'raw fluorescence trace' if data.get('mode') == 'raw_data' else 'parameter files'],
+        ['Samples', len(files)],
+        ['Groups', ', '.join(f'{g} (n = {sum(1 for gg, _ in ordered if gg == g)})' for g in groups_order)],
+        ['Time unit', 's'],
+    ]
+
+    # 1. Results: one row per sample
+    if data.get('has_summary') and summary:
+        sheets.append({
+            'name': 'Results', 'description': 'One row per sample: per-sample scalar parameters',
+            'columns': ['Group', 'Sample', 'File'] + [{'key': k, 'label': l, 'unit': u} for k, l, u in SUMMARY_PARAMS],
+            'rows': [dict({'Group': g, 'Sample': f, 'File': names.get(f, f)},
+                          **{k: (ND if (summary.get(f) or {}).get(k) is None else summary[f][k])
+                             for k, _, _ in SUMMARY_PARAMS})
+                     for g, f in ordered],
+        })
+
+    if has_params:
+        rows, kept = _pulse_rows(data, ordered)
+        pcols = [{'key': k, 'label': l, 'unit': u} for k, l, u in PULSE_PARAMS]
+        id_cols = ['Pulse', 'Phase', {'key': 'Time', 'label': 'Time', 'unit': 's'},
+                   {'key': 'PAR', 'label': 'PAR', 'unit': PAR_UNIT}]
+        sheets.append({
+            'name': 'Parameters_by_pulse',
+            'description': 'One row per sample × saturation pulse, sorted pulse → group → sample '
+                           '(filter Pulse to get one pulse for all samples)',
+            'columns': id_cols + [{'key': 'Group', 'id': True}, {'key': 'Sample', 'id': True}]
+                       + pcols + [{'key': 'QC note', 'type': 'text'}],
+            'rows': rows, 'freeze_cols': 6, 'block_by': 'Pulse',
+        })
+        sheets.append({
+            'name': 'Group_by_pulse', 'kind': 'group_stats', 'source': 'Parameters_by_pulse',
+            'description': 'Group n, mean, SD and SEM per pulse (from Parameters_by_pulse)',
+            'group': 'Group', 'by': ['Pulse'], 'carry': ['Phase', 'Time', 'PAR'],
+            'params': [k for k, _, _ in PULSE_PARAMS], 'stats': ['n', 'mean', 'sd', 'sem'],
+            'layout': 'columns', 'block_by': 'Pulse', 'freeze_cols': 5,
+        })
+        # Plot-ready: one sheet per parameter, samples as columns
+        sample_cols = [{'key': f's{k}', 'label': f} for k, (_, f) in enumerate(ordered)]
+        by_pulse = {}
+        for r in rows:
+            by_pulse.setdefault(r['Pulse'], {})[r['Sample']] = r
+        for key, label, unit in PULSE_PARAMS:
+            wide = []
+            for i, pulse, t_i, par in kept:
+                got = by_pulse.get(pulse.get('label'), {})
+                row = {'Pulse': pulse.get('label'), 'Time': t_i, 'PAR': par}
+                row.update({f's{k}': (got.get(f) or {}).get(key) for k, (_, f) in enumerate(ordered)})
+                wide.append(row)
+            sheets.append({
+                'name': PULSE_SHEETS[key],
+                'description': f'{label}{" (" + unit + ")" if unit else ""} per pulse, one column per sample (plot-ready)',
+                'columns': ['Pulse', {'key': 'Time', 'label': 'Time', 'unit': 's'},
+                            {'key': 'PAR', 'label': 'PAR', 'unit': PAR_UNIT}] + sample_cols,
+                'rows': wide, 'freeze_cols': 1,
+            })
+
+    if data.get('has_summary') and summary:
+        sheets.append({
+            'name': 'Group_summary', 'kind': 'group_stats', 'source': 'Results',
+            'description': 'Group n, mean, SD and SEM of the per-sample scalars (from Results)',
+            'group': 'Group', 'params': [k for k, _, _ in SUMMARY_PARAMS],
+            'stats': ['n', 'mean', 'sd', 'sem'], 'layout': 'columns',
+        })
+
+    if has_params:
+        for key, name in GROUP_CHART_PARAMS:
+            label = dict((k, l) for k, l, _ in PULSE_PARAMS)[key]
+            sheets.append({
+                'name': name, 'kind': 'group_stats', 'source': 'Parameters_by_pulse',
+                'description': f'{label} per pulse: group means, then group SDs (plot-ready, used by Charts)',
+                'group': 'Group', 'by': ['Pulse'], 'carry': ['Time'], 'params': [key],
+                'stats': ['mean', 'sd'], 'layout': 'plot', 'freeze_cols': 1,
+            })
+
+    # State transitions (long)
+    st_rows = _st_rows(data, ordered) if data.get('has_state_transitions') else []
+    if st_rows:
+        sheets.append({
+            'name': 'State_transitions',
+            'description': "Mono-exponential fit Fm′(t) = A·exp(−k·(t − t_start)) + C per sample and PAR phase",
+            'columns': ['Group', 'Sample', 'File', 'Phase', 'Phase type',
+                        {'key': 'PAR', 'label': 'PAR', 'unit': PAR_UNIT},
+                        {'key': 't_start', 'label': 't_start', 'unit': 's'},
+                        {'key': 't_end', 'label': 't_end', 'unit': 's'},
+                        {'key': 'n', 'label': 'n points'},
+                        {'key': 'delta_abs', 'label': 'ΔFm′', 'unit': 'a.u.'},
+                        {'key': 'delta_pct', 'label': 'ΔFm′', 'unit': '%'},
+                        {'key': 'A', 'label': 'A', 'unit': 'a.u.'},
+                        {'key': 'k', 'label': 'k', 'unit': '1/s'},
+                        {'key': 'C', 'label': 'C', 'unit': 'a.u.'},
+                        {'key': 'tau', 'label': 'τ', 'unit': 's'},
+                        {'key': 'half_time', 'label': 't½', 'unit': 's'},
+                        {'key': 'r_sq', 'label': 'R²'},
+                        {'key': 'QC note', 'type': 'text'}],
+            'rows': st_rows,
+        })
+        info.append(['State transitions', 'first dark-recovery point '
+                     + ('included' if data.get('st_include_d1') else 'excluded') + ' from dark-phase fits'])
+
+    # Raw traces (dropped in MC-PAM parameter mode, where they are the Ft values)
+    raw_time = data.get('raw_time') or []
+    raw = data.get('raw_traces') or {}
+    if raw_time and raw and not is_mcpam_params:
+        cols = [{'key': 'Time', 'label': 'Time', 'unit': 's'}] + \
+               [{'key': f's{k}', 'label': f} for k, (_, f) in enumerate(ordered)]
+        traces = [raw.get(f) or [] for _, f in ordered]
+        sheets.append({
+            'name': 'Raw_traces', 'description': 'Raw fluorescence trace (a.u.), one column per sample',
+            'columns': cols, 'freeze_cols': 1,
+            'rows': [[tv] + [(tr[j] if j < len(tr) and tr[j] is not None else ND) for tr in traces]
+                     for j, tv in enumerate(raw_time)],
+        })
+
+    methods = str(data.get('methods_text') or '')
+    if methods:
+        sheets.append({'name': 'Methods', 'kind': 'text', 'description': 'Methods text',
+                       'lines': methods.split('\n')})
+
+    if has_params:
+        charts = []
+        for key, name in GROUP_CHART_PARAMS:
+            label = dict((k, l) for k, l, _ in PULSE_PARAMS)[key]
+            charts.append({
+                'title': f'{label} per pulse, group mean ± SD', 'type': 'scatter', 'source': name,
+                'x': 'Time', 'y': [f'plot|{gi}|mean' for gi in range(len(groups_order))],
+                'y_err': [f'plot|{gi}|sd' for gi in range(len(groups_order))],
+                'x_title': 'Time (s)', 'y_title': label})
+        for key in ('npq', 'qy'):
+            label = dict((k, l) for k, l, _ in PULSE_PARAMS)[key]
+            charts.append({
+                'title': f'{label} per pulse, individual samples', 'type': 'scatter',
+                'source': PULSE_SHEETS[key], 'x': 'Time',
+                'y': [f's{k}' for k in range(len(ordered))], 'x_title': 'Time (s)', 'y_title': label})
+        sheets.append({'name': 'Charts', 'kind': 'charts', 'charts': charts,
+                       'description': 'Native Excel charts (they read the cells of the sheets above)'})
+
+    images = _chart_images(data.get('charts'))
+    if images:
+        sheets.append({'name': 'Chart_images', 'kind': 'images', 'images': images,
+                       'description': 'Pictures of the charts shown in the app'})
+
+    if has_params:
+        info += [
+            ['Pulses', 'AquaPen: Dark = dark-adapted F0/Fm pulse, L1 … Lss = actinic light, '
+                       'D1 … = dark recovery. MC-PAM: P01, P02, … in file order; Phase = PAR phase '
+                       '(D = dark, AL = actinic light) as used for the state-transition fits. '
+                       'Pulses without any value in any file (e.g. end-of-record lines) are omitted.'],
+            ['Parameters', 'Fv′ = Fm′ − Ft; Y(II) = (Fm′ − Ft)/Fm′; NPQ = (Fm − Fm′)/Fm′; '
+                           'NPQ(Fm,max) = (Fm,max − Fm′)/Fm′ with Fm,max = highest Fm′ of the sample; '
+                           'qN = (Fm − Fm′)/(Fm − F0); qP = (Fm′ − Ft)/(Fm′ − F0); rETR = Y(II) × PAR. '
+                           'AquaPen NPQ, qP and Y(II) are the instrument values.'],
+            ['PAR', 'PAR per sample and pulse (MC-PAM: from the file; AquaPen: the actinic intensity '
+                    'in the light phase, 0 in the dark). In plot-ready sheets PAR is blank where samples '
+                    'differ; group sheets show the PAR of the first sample of the group.'],
+        ]
+    return {
+        'tool': 'slowkin',
+        'dataset': data.get('file_stem') or 'slow_kin',
+        'filename': data.get('filename'),
+        'exported': data.get('exported'),
+        'info': info,
+        'sheets': sheets,
+    }
+
+
 @slow_kin_data_analysis.route('/api/slow_kin_export', methods=['POST'])
 def slow_kin_export():
-    """
-    Build and return an .xlsx file from the JSON result payload.
-    Receives the full analysis result as JSON body.
-    """
-    upload_folder = UPLOAD_FOLDER
-    if not os.path.isdir(upload_folder):
-        os.mkdir(upload_folder)
-
+    """Build the .xlsx from the analysis payload (+ groups, charts, methods) in memory."""
     try:
         data = request.get_json(force=True)
         if not data:
             return jsonify({'status': 'error', 'message': 'No data received.'}), 400
-
-        fluorometer = data.get('fluorometer', 'unknown')
-        mode        = data.get('mode', '')
-        files       = data.get('files', [])
-        file_stem   = data.get('file_stem', 'slow_kin') or 'slow_kin'
-        raw_time    = data.get('raw_time', [])
-        raw_traces  = data.get('raw_traces', {})
-        has_params  = data.get('has_params', False)
-        param_time  = data.get('param_time', [])
-        param_time_npq = data.get('param_time_npq', param_time)
-        params      = data.get('params', {})
-        has_summary = data.get('has_summary', False)
-        summary     = data.get('summary', {})
-        param_labels = data.get('param_labels', {})
-
-        wb = Workbook()
-        default_sheet = wb.active  # remove after all real sheets are added
-
-        def _write_sheet(wb, title, time_list, series_dict, time_label='Time', labels=None):
-            ws = wb.create_sheet(title=title[:31])
-            header = [time_label] + list(series_dict.keys())
-            ws.append(header)
-            n = max(len(v) for v in series_dict.values()) if series_dict else len(time_list)
-            for row_i in range(n):
-                t_val = time_list[row_i] if row_i < len(time_list) else None
-                row = [t_val]
-                for vals in series_dict.values():
-                    row.append(vals[row_i] if row_i < len(vals) else None)
-                ws.append(row)
-            # Optionally add label column
-            if labels:
-                ws.insert_cols(1)
-                ws.cell(1, 1, 'Label')
-                for ri, lbl in enumerate(labels, start=2):
-                    ws.cell(ri, 1, lbl)
-
-        # Raw fluorescence
-        _write_sheet(wb, 'Raw fluorescence',
-                     raw_time,
-                     {f: raw_traces[f] for f in files if f in raw_traces},
-                     time_label='Time')
-
-        if has_params and params:
-            param_keys = [
-                ('ft', 'Ft', param_time, param_labels.get('ft')),
-                ('fm', "Fm\u2032", param_time, param_labels.get('fm')),
-                ('fv', 'Fv', param_time, param_labels.get('fv')),
-                ('npq', 'NPQ (Fm)', param_time_npq, param_labels.get('npq')),
-                ('npq_fmmax', 'NPQ (Fm_max)', param_time, param_labels.get('npq_fmmax')),
-                ('qn', 'qN', param_time, param_labels.get('qn')),
-                ('qp', 'qP', param_time_npq, param_labels.get('qp')),
-                ('qy', 'Y(II)', param_time, param_labels.get('qy')),
-                ('etr', 'ETR', param_time, param_labels.get('etr')),
-            ]
-            for pkey, sheet_name, t_list, lbls in param_keys:
-                series = {f: params[f][pkey] for f in files
-                          if f in params and pkey in params[f] and params[f][pkey] is not None}
-                if series:
-                    _write_sheet(wb, sheet_name, t_list or [], series,
-                                 time_label='Time', labels=lbls)
-
-        if has_summary and summary:
-            ws = wb.create_sheet(title='Summary')
-            # Collect all scalar keys
-            all_keys = set()
-            for v in summary.values():
-                all_keys.update(v.keys())
-            header = ['Sample'] + sorted(all_keys)
-            ws.append(header)
-            for fname, vals in summary.items():
-                row = [fname] + [vals.get(k) for k in sorted(all_keys)]
-                ws.append(row)
-
-        # State-transition sheet
-        st_data = data.get('state_transitions', {})
-        if st_data:
-            ws_st = wb.create_sheet(title='State Transitions')
-            ws_st.append(['Sample', 'Phase', 'PAR (µmol m⁻² s⁻¹)', 'n points',
-                          'ΔFm′ (a.u.)', 'ΔFm′ (%)', 'τ (s)', 't½ (s)', 'R²', 'Notes'])
-            for fname, ph_list in st_data.items():
-                for ph in (ph_list or []):
-                    note = ('low confidence' if ph.get('low_confidence') else
-                            'insufficient data' if ph.get('insufficient_data') else
-                            'fit failed' if not ph.get('fit_ok') and not ph.get('insufficient_data') else '')
-                    ws_st.append([
-                        fname,
-                        ph.get('label'),
-                        ph.get('par'),
-                        ph.get('n_points'),
-                        ph.get('delta_abs'),
-                        ph.get('delta_pct'),
-                        ph.get('tau'),
-                        ph.get('half_time'),
-                        ph.get('r_sq'),
-                        note,
-                    ])
-
-        # Charts sheet (images captured from Chart.js on the client)
-        charts = data.get('charts', [])
-        if charts:
-            ws_ch = wb.create_sheet(title='Charts')
-            row = 1
-            for c in charts:
-                url = c.get('data_url', '')
-                if not url or ',' not in url:
-                    continue
-                b64 = url.split(',', 1)[1]
-                if not b64:
-                    continue
-                try:
-                    img_bytes = base64.b64decode(b64)
-                except Exception:
-                    continue
-                if len(img_bytes) < 8:
-                    continue
-                img_buf = io.BytesIO(img_bytes)
-                try:
-                    xl_img = XLImage(img_buf)
-                except Exception:
-                    continue
-                img_buf.seek(0)
-                TARGET_W = 700
-                orig_w = xl_img.width or 0
-                orig_h = xl_img.height or 400
-                if orig_w > 0:
-                    scale = TARGET_W / orig_w
-                    xl_img.width  = TARGET_W
-                    xl_img.height = round(orig_h * scale)
-                else:
-                    xl_img.width, xl_img.height = TARGET_W, 400
-                title = c.get('title', '')
-                if title:
-                    ws_ch.cell(row=row, column=1, value=title)
-                    row += 1
-                xl_img.anchor = f'A{row}'
-                ws_ch.add_image(xl_img)
-                row += round(xl_img.height / 20) + 2
-
-        # ── Methods sheet ─────────────────────────────────────────────────────
-        methods_text = data.get('methods_text', '')
-        if methods_text:
-            ws_meth = wb.create_sheet(title='Methods')
-            ws_meth.column_dimensions['A'].width = 120
-            for line in methods_text.split('\n'):
-                ws_meth.append([line])
-
-        if default_sheet in wb.worksheets:
-            wb.remove(default_sheet)
-        buf = io.BytesIO()
-        wb.save(buf)
-        buf.seek(0)
-        return send_file(
-            buf,
-            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            as_attachment=True,
-            download_name=f'{file_stem}_results.xlsx',
-        )
-
+        buf, fname = build_workbook(build_slowkin_spec(data))
+        return send_file(buf, mimetype=XLSX_MIME, as_attachment=True, download_name=fname)
+    except SpecError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     except Exception:
         import traceback; traceback.print_exc()
         return jsonify({'status': 'error', 'message': 'An internal server error occurred.'}), 500
