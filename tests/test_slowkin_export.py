@@ -227,7 +227,10 @@ def _check_group_stats(stat_rows, src_rows, key_cols, params):
             vals = [r[p] for r in members if isinstance(r[p], (int, float)) and math.isfinite(r[p])]
             assert s[f'{base} n'] == len(vals)
             if not vals:
-                assert s[f'{base} mean{unit}'] == ND
+                # all blank = not applicable (e.g. AquaPen NPQ at Dark) → blank; else n.d.
+                expected = None if all(r[p] is None for r in members) else ND
+                assert s[f'{base} mean{unit}'] == expected
+                assert s[f'{base} SD{unit}'] == expected
                 continue
             sd = statistics.stdev(vals) if len(vals) > 1 else 0
             assert s[f'{base} mean{unit}'] == pytest.approx(statistics.mean(vals), rel=1e-9, abs=1e-12)

@@ -34,7 +34,8 @@ applicable"); numeric strings are stored as numbers unless the column has "type"
 
 Group statistics (group_stats) are computed here, in one place: n counts valid numbers
 only, SD is the sample SD (n−1, = Excel STDEV.S; 0 when n < 2), SEM = SD/√n,
-CV % = 100·SD/|mean|.
+CV % = 100·SD/|mean|. A group with no valid value gets blank statistics if all its values
+are blank (not applicable), otherwise 'n.d.'.
 """
 
 import base64
@@ -140,12 +141,16 @@ def group_stats(values):
     """n, mean, SD (n−1), SEM, CV % of the valid numbers in values.
 
     Non-numbers ('n.d.', None, text) and non-finite numbers are excluded from n.
-    With n == 0 every statistic except n is 'n.d.'.
+    With n == 0 the statistics are blank (None) when every value is blank (not applicable,
+    e.g. NPQ at the dark pulse), otherwise 'n.d.' (values should exist but none could be
+    determined).
     """
+    values = list(values)
     xs = [float(v) for v in values if _is_num(v) and math.isfinite(v)]
     n = len(xs)
     if n == 0:
-        return {'n': 0, 'mean': ND, 'sd': ND, 'sem': ND, 'cv': ND}
+        fill = None if all(v is None for v in values) else ND
+        return {'n': 0, 'mean': fill, 'sd': fill, 'sem': fill, 'cv': fill}
     mean = math.fsum(xs) / n
     sd = statistics.stdev(xs) if n > 1 else 0.0
     return {'n': n, 'mean': mean, 'sd': sd, 'sem': sd / math.sqrt(n),

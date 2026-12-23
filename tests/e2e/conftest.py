@@ -62,8 +62,9 @@ def base_url():
         stderr=subprocess.DEVNULL,
     )
 
-    # Wait for server readiness (up to 15 seconds)
-    for _ in range(60):
+    # Wait for server readiness (up to 60 seconds: app start-up is slow on a busy machine,
+    # e.g. when several e2e sessions run in parallel on different E2E_PORTs)
+    for _ in range(240):
         if _port_open(PORT):
             break
         time.sleep(0.25)

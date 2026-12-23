@@ -161,6 +161,9 @@ def test_group_stats_function():
     assert st['cv'] == pytest.approx(100 * statistics.stdev([1, 2, 4]) / statistics.mean([1, 2, 4]))
     assert group_stats([5.0])['sd'] == 0.0
     assert group_stats([ND, None]) == {'n': 0, 'mean': ND, 'sd': ND, 'sem': ND, 'cv': ND}
+    # all blank = not applicable → blank statistics, not n.d.
+    assert group_stats([None, None]) == {'n': 0, 'mean': None, 'sd': None, 'sem': None, 'cv': None}
+    assert group_stats([]) == {'n': 0, 'mean': None, 'sd': None, 'sem': None, 'cv': None}
 
 
 def _expected(rows, pulse, group, param):
@@ -185,8 +188,8 @@ def test_group_stats_sheet_columns_layout():
         for param in ('Ft', 'NPQ'):
             vals = _expected(src, d['Pulse'], d['Group'], param)
             assert d[f'{param} n'] == len(vals)
-            if len(vals) == 0:
-                assert d[[h for h in header if h.startswith(f'{param} mean')][0]] == ND
+            if len(vals) == 0:      # in this dataset only F0 NPQ, which is all blank
+                assert d[[h for h in header if h.startswith(f'{param} mean')][0]] is None
                 continue
             mean_h = [h for h in header if h.startswith(f'{param} mean')][0]
             sd_h = [h for h in header if h.startswith(f'{param} SD')][0]
@@ -195,9 +198,9 @@ def test_group_stats_sheet_columns_layout():
     # Lss / WT: s2 is n.d. → n = 1, SD 0
     lss_wt = dict(zip(header, [r for r in rows if r[0] == 'Lss' and r[4] == 'WT'][0]))
     assert lss_wt['NPQ n'] == 1 and lss_wt['NPQ SD'] == 0
-    # F0: NPQ not applicable for everyone → n 0, n.d.
+    # F0: NPQ not applicable for everyone (all blank) → n 0, blank statistics
     f0_wt = dict(zip(header, [r for r in rows if r[0] == 'F0' and r[4] == 'WT'][0]))
-    assert f0_wt['NPQ n'] == 0 and f0_wt['NPQ mean'] == ND
+    assert f0_wt['NPQ n'] == 0 and f0_wt['NPQ mean'] is None and f0_wt['NPQ SD'] is None
 
 
 def test_group_stats_sheet_long_layout():
@@ -232,8 +235,8 @@ def test_group_stats_sheet_plot_layout():
             vals = _expected(src, d['Pulse'], g, 'NPQ')
             if vals:
                 assert d[f'{g} mean'] == pytest.approx(statistics.mean(vals))
-            else:
-                assert d[f'{g} mean'] == ND
+            else:                   # F0 NPQ: all blank → blank
+                assert d[f'{g} mean'] is None
 
 
 # ── values, names ────────────────────────────────────────────────────────────
