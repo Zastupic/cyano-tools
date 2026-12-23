@@ -41,6 +41,7 @@ are blank (not applicable), otherwise 'n.d.'.
 import base64
 import binascii
 import io
+from copy import copy
 import math
 import re
 import statistics
@@ -360,6 +361,18 @@ def _write_table(ws, cols, rows, freeze_cols=None, block_by=None):
     block_idx = next((j for j, c in enumerate(cols) if c['key'] == block_by), None) if block_by else None
     shade, last_block, first = True, None, True     # first block unshaded, then alternate
     plain = block_idx is None and not any(fmts)
+    # Registering a style per cell is slow (~80 µs); style one template cell per
+    # (number format, fill) pair and copy its style array onto each value's cell.
+    styles = {}
+
+    def styled(v, fmt, fill):
+        key = (fmt, fill is not None)
+        if key not in styles:
+            styles[key] = _styled(ws, None, fill=fill, fmt=fmt)._style
+        c = WriteOnlyCell(ws, value=v)
+        c._style = copy(styles[key])
+        return c
+
     for r in rows:
         if plain:
             ws.append(r)
@@ -370,7 +383,7 @@ def _write_table(ws, cols, rows, freeze_cols=None, block_by=None):
         out = []
         for v, fmt in zip(r, fmts):
             fmt_v = fmt if (fmt and (_is_num(v) or isinstance(v, (datetime, date)))) else None
-            out.append(_styled(ws, v, fill=fill, fmt=fmt_v) if (fill or fmt_v) else v)
+            out.append(styled(v, fmt_v, fill) if (fill or fmt_v) else v)
         ws.append(out)
 
 
