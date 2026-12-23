@@ -2703,13 +2703,13 @@ function buildExportSpec(opts) {
                 source: 'Group_Em_Ex' + g.w, x: 'em',
                 y: chartGroups.map(function(_, gi) { return 'plot|' + gi + '|mean'; }),
                 y_err: chartGroups.map(function(_, gi) { return 'plot|' + gi + '|sd'; }),
-                x_title: 'Emission (nm)', y_title: yTitle
+                lines_only: true, x_title: 'Emission (nm)', y_title: yTitle
             });
         } else {
             charts.push({
                 title: 'Emission at Ex ' + g.w + ' nm', type: 'scatter', source: 'Em_Ex' + g.w, x: 'em',
                 y: samples.slice(0, 50).map(function(_, i) { return 's' + i; }),
-                x_title: 'Emission (nm)', y_title: yTitle
+                lines_only: true, x_title: 'Emission (nm)', y_title: yTitle
             });
         }
     });

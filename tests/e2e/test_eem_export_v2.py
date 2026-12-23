@@ -403,6 +403,11 @@ def test_group_summary_recomputed_and_equal_to_screen(eem):
     _, grows = _rows(wb['Group_summary'])
     stats = {(g['Group'], g['Parameter']): g for g in grows}
     params = [h for h in rheader if h not in ('Group', 'Sample', 'File', 'QC note')]
+
+    def empty_stat(g, p):
+        # no valid value: blank if every value is blank (not applicable), else n.d.
+        return None if all(x[p] is None for x in rrows if x['Group'] == g) else ND
+
     checked = 0
     for g in ('A', 'B', 'C'):
         for p in params:
@@ -410,7 +415,7 @@ def test_group_summary_recomputed_and_equal_to_screen(eem):
             st = stats[(g, p)]
             assert st['n'] == len(vals), (g, p)
             if not vals:
-                assert st['Mean'] == ND
+                assert st['Mean'] == empty_stat(g, p), (g, p)
                 continue
             assert _close(st['Mean'], statistics.mean(vals), rel=1e-12, abs_=1e-15)
             sd = statistics.stdev(vals) if len(vals) > 1 else 0.0
@@ -431,7 +436,7 @@ def test_group_summary_recomputed_and_equal_to_screen(eem):
             st = stats[(g, label)]
             assert st['n'] == int(n_txt), (label, g)
             if mean_txt == '—':
-                assert st['Mean'] == ND
+                assert st['Mean'] == empty_stat(g, label), (label, g)
                 continue
             assert round(st['Mean'], 4) == pytest.approx(float(mean_txt), abs=1e-9), (label, g)
             assert round(st['SD'], 4) == pytest.approx(float(sd_txt), abs=1e-9), (label, g)
