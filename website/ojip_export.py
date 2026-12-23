@@ -39,7 +39,7 @@ import csv
 import io
 import math
 
-from .xlsx_export import ND, SpecError, _norm_columns, build_workbook, group_stats, to_cell
+from .xlsx_export import ND, SpecError, build_workbook, group_stats, normalize_columns, to_cell
 
 TOOL = 'ojip'
 META_COLS = ('Line', 'Day', 'Hour', 'Plant', 'Tray')
@@ -400,7 +400,7 @@ def build_xlsx(ex):
 def build_csv(ex):
     """(text, filename): the Parameters table as CSV (UTF-8 BOM, every text field quoted)."""
     cols, rows = parameter_table(ex)
-    norm = _norm_columns(cols)
+    norm = normalize_columns(cols)
     buf = io.StringIO()
     w = csv.writer(buf, quoting=csv.QUOTE_NONNUMERIC, lineterminator='\r\n')
     w.writerow([c['header'] for c in norm])

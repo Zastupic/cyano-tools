@@ -208,6 +208,13 @@ def _norm_columns(columns):
     return out
 
 
+def normalize_columns(columns):
+    """Public: column specs as the builder sees them, dicts with key, label, unit, header
+    ('label (unit)'), fmt, type and id. For code that writes the same table elsewhere
+    (e.g. the OJIP CSV), so headers never differ from the workbook."""
+    return _norm_columns(columns)
+
+
 def _row_values(row, cols):
     if isinstance(row, dict):
         return [row.get(c['key']) for c in cols]
