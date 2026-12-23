@@ -59,6 +59,36 @@ def _assert_group_stats_match_samples(wb, stats_sheet, samples_sheet):
     assert checked > 0
 
 
+def _assert_group_summary_matches_parameters(wb):
+    """Builder layout (OJIP since the export redesign): one Group_summary row per group
+    with '<param> n / mean / SD' columns; per-sample values in the Parameters sheet."""
+    st = wb['Group_summary']
+    hdr = [c.value for c in st[1]]
+    params = [h[:-len(' SD')] for h in hdr if h and h.endswith(' SD')]
+    sp = wb['Parameters']
+    sp_hdr = [c.value for c in sp[1]]
+    sample_rows = [dict(zip(sp_hdr, r)) for r in sp.iter_rows(min_row=2, values_only=True)]
+
+    rows = [dict(zip(hdr, r)) for r in st.iter_rows(min_row=2, values_only=True)]
+    assert len(rows) >= 2, [r['Group'] for r in rows]
+    checked = 0
+    for cells in rows:
+        g = cells['Group']
+        # no fully empty statistic rows
+        assert any(isinstance(cells[f'{p} mean'], (int, float)) for p in params), f'empty row: {g}'
+        for p in params:
+            vals = [r[p] for r in sample_rows
+                    if r['Group'] == g and isinstance(r.get(p), (int, float))
+                    and math.isfinite(r[p])]
+            assert cells[f'{p} n'] == len(vals)
+            if len(vals) < 2:
+                continue
+            assert cells[f'{p} SD'] == pytest.approx(statistics.stdev(vals), rel=1e-4, abs=1e-6), \
+                f'{p} / {g}: SD is not the sample SD (n-1)'
+            checked += 1
+    assert checked > 0
+
+
 @pytest.mark.lightcurves
 def test_light_curves_group_statistics_rows_and_sample_sd(page):
     page.goto('/light_curves_analysis', wait_until='domcontentloaded', timeout=60000)
@@ -82,7 +112,8 @@ def test_ojip_group_statistics_rows_and_sample_sd(page):
         refreshGroupSummary(); checkGroupsReady();
     }""")
     wb = _download(page, '#xlsx-download-link')
-    _assert_group_stats_match_samples(wb, 'Group_Statistics', 'Group_Samples')
+    # export redesign: Group_Statistics / Group_Samples → Group_summary / Parameters
+    _assert_group_summary_matches_parameters(wb)
 
 
 @pytest.mark.slowkin

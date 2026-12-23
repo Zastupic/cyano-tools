@@ -1,7 +1,7 @@
 """
 Pin the numbers of the OJIP exports (run once, BEFORE the export redesign changed them).
 
-    E2E_PORT=5103 pytest tests/e2e/pin_ojip_export_baseline.py -p no:cacheprovider
+    OJIP_PIN_BASELINE=1 E2E_PORT=5103 pytest tests/e2e/pin_ojip_export_baseline.py -p no:cacheprovider
 
 Writes tests/golden/ojip_export_baseline.json: for every export path (single-file xlsx,
 multi-curve xlsx / CSV / ZIP member, for each multi-curve source) the unique numbers of
@@ -10,6 +10,7 @@ workbooks. Not collected by a normal test run (file name does not start with tes
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,9 @@ def _sheets(numbers):
 
 
 def test_pin_baseline(page):
+    # The pins were taken from the pre-redesign code (commit 41e5546); re-pinning from
+    # newer code would silently accept whatever it exports now.
+    assert os.environ.get('OJIP_PIN_BASELINE') == '1', 'set OJIP_PIN_BASELINE=1 to overwrite the pins'
     out = {}
     F.run_single_example(page)
     _, data = F.single_xlsx(page)

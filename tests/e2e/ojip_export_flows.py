@@ -65,7 +65,11 @@ def run_multicurve(page, fluorometer, fixture, n, timeout=240000):
         """(n) => Array.isArray(paramMatrix) && paramMatrix.length === n
                   && paramMatrix.filter(Boolean).length === n""",
         arg=n, timeout=timeout)
-    page.wait_for_selector('#mc-xlsx-btn', state='visible', timeout=30000)
+    # the overview (time series, groups, export options) is rendered after the batch pass
+    page.wait_for_function(
+        "() => document.getElementById('results-summary').textContent.includes('analysis complete')",
+        timeout=120000)
+    page.wait_for_selector('#mc-xlsx-btn', state='visible', timeout=120000)
 
 
 def single_xlsx(page):
