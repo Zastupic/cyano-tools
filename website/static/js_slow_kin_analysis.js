@@ -381,6 +381,15 @@ function fmt(v, d) {
 }
 function esc(s) { return String(s).replace(/[^a-z0-9]/gi, '_'); }
 
+// Time axis of a per-pulse parameter. The server lists the metrics measured on
+// param_time_npq (AquaPen NPQ and qP: no value at the dark-adapted pulse) in
+// skData.npq_time_metrics; every other metric has one value per param_time entry.
+function _skParamTime(metric) {
+  var npqT = skData && skData.param_time_npq;
+  var list = (skData && skData.npq_time_metrics) || [];
+  return (npqT && list.indexOf(metric) >= 0) ? npqT : (skData && skData.param_time);
+}
+
 function timeAxisLabel(timeUnit) {
   if (timeUnit === 'us') return 'Time (µs)';
   if (timeUnit === 's')  return 'Time (s)';
@@ -934,10 +943,7 @@ function renderFtFmChart(metric) {
 function renderDerivedChart(metric) {
   if (!skData || !skData.has_params) return;
   metric = metric || 'npq';
-  var npqMetrics = ['npq', 'npq_fmmax', 'qp', 'qn'];
-  var t = (npqMetrics.indexOf(metric) >= 0 && skData.param_time_npq)
-          ? skData.param_time_npq
-          : skData.param_time;
+  var t = _skParamTime(metric);
   var files = skData.files;
   var n     = files.length;
 
@@ -1180,10 +1186,7 @@ function calcGroupTraceStats() {
 
 function calcGroupDerivedStats(metric) {
   var grpFilesMap = _grpFiles();
-  var npqMetrics  = ['npq', 'npq_fmmax', 'qp', 'qn'];
-  var t = (npqMetrics.indexOf(metric) >= 0 && skData.param_time_npq)
-          ? skData.param_time_npq
-          : skData.param_time;
+  var t = _skParamTime(metric);
   var st = {};
   Object.keys(grpFilesMap).forEach(function(grp) {
     var files  = grpFilesMap[grp];
@@ -1642,8 +1645,6 @@ function renderGroupStChart(metric) {
 
 // ── export to statistics page ─────────────────────────────────────────────
 
-var _NPQ_METRICS_SET = ['npq', 'npq_fmmax', 'qp', 'qn'];
-
 var _EXPORT_METRIC_DEFS = {
   ftfm: [
     { key: 'ft',  label: 'Ft' },
@@ -1670,8 +1671,7 @@ function _buildExportCheckGroup(containerId, items) {
   var el = document.getElementById(containerId);
   if (!el) return;
   el.innerHTML = items.map(function(item) {
-    var isNpq = _NPQ_METRICS_SET.indexOf(item.key) >= 0 && skData && skData.param_time_npq;
-    var t = isNpq ? skData.param_time_npq : (skData && skData.param_time);
+    var t = _skParamTime(item.key);
     if (!t || !t.length) return '';
     var n = t.length;
     var tpHtml = t.map(function(tv, idx) {
@@ -1863,16 +1863,14 @@ function _confirmExportToStatistics() {
     if (skData.param_labels && skData.param_labels[metric] && skData.param_labels[metric][idx] != null) {
       return String(skData.param_labels[metric][idx]);
     }
-    var isNpq = _NPQ_METRICS_SET.indexOf(metric) >= 0 && skData.param_time_npq;
-    var t = isNpq ? skData.param_time_npq : skData.param_time;
+    var t = _skParamTime(metric);
     return t && t[idx] != null ? String(t[idx]) : String(idx);
   }
 
   var cols = [];
 
   ['ft', 'fm', 'fv', 'npq', 'npq_fmmax', 'qn', 'qp', 'qy', 'etr'].forEach(function(metric) {
-    var isNpq = _NPQ_METRICS_SET.indexOf(metric) >= 0 && skData.param_time_npq;
-    var t = isNpq ? skData.param_time_npq : skData.param_time;
+    var t = _skParamTime(metric);
     if (!t || !t.length) return;
     t.forEach(function(_, idx) {
       var tpCb = document.querySelector('.sk-export-tp-check[data-metric="' + metric + '"][data-idx="' + idx + '"]');
@@ -1951,7 +1949,9 @@ async function downloadXlsx() {
   if (xlsxLink) xlsxLink.style.pointerEvents = 'none';
 
   try {
-    var xlsxName = (skData.file_stem || 'slow_kin') + '_results.xlsx';
+    // File name slowkin_<dataset>_<YYYY-MM-DD_HHMM>.xlsx and export time, in local time
+    var stamp = CyanoExport.prepare({ tool: 'slowkin', dataset: skData.file_stem || 'slow_kin' });
+    var xlsxName = stamp.filename;
 
     // Read which variant is currently active on each segmented chart
     var _activeFtfm    = (document.querySelector('#sk-ftfm-btns .btn-primary')    || {}).dataset;
@@ -2040,7 +2040,11 @@ async function downloadXlsx() {
     var resp = await fetch('/api/slow_kin_export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({}, skData, { charts: charts, methods_text: generateSKMethodsText() })),
+      body: JSON.stringify(Object.assign({}, skData, {
+        charts: charts, methods_text: generateSKMethodsText(),
+        groups: groups, filename: xlsxName,
+        exported: stamp.exported,
+      })),
     });
     if (!resp.ok) {
       var errMsg = 'Export failed';
@@ -2048,13 +2052,7 @@ async function downloadXlsx() {
       if (statusEl) statusEl.textContent = errMsg;
       return;
     }
-    const xlsxBytes = new Uint8Array(await resp.arrayBuffer());
-    const blob = new Blob([xlsxBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const dlA  = document.createElement('a');
-    dlA.href     = URL.createObjectURL(blob);
-    dlA.download = xlsxName;
-    dlA.click();
-    setTimeout(function() { URL.revokeObjectURL(dlA.href); }, 1000);
+    CyanoExport.saveBlob(await resp.blob(), xlsxName);
     if (statusEl) statusEl.textContent = '';
 
   } catch (err) {

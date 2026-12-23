@@ -1,0 +1,587 @@
+{
+ "AquaPen": [
+  {
+   "sheet": "Info",
+   "rows": 34,
+   "header": [
+    "Key",
+    "Value"
+   ]
+  },
+  {
+   "sheet": "Results",
+   "rows": 4,
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Fv/Fm",
+    "Rfd",
+    "NPQ max",
+    "Actinic (µmol m⁻² s⁻¹)"
+   ]
+  },
+  {
+   "sheet": "Parameters_by_pulse",
+   "rows": 28,
+   "header": [
+    "Pulse",
+    "Phase",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "Group",
+    "Sample",
+    "Ft (a.u.)",
+    "Fm′ (a.u.)",
+    "Fv′ (a.u.)",
+    "Y(II)",
+    "NPQ",
+    "NPQ(Fm,max)",
+    "qN",
+    "qP",
+    "rETR",
+    "QC note"
+   ]
+  },
+  {
+   "sheet": "Group_by_pulse",
+   "rows": 19,
+   "header": [
+    "Pulse",
+    "Phase",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "Group",
+    "Ft n",
+    "Ft mean (a.u.)",
+    "Ft SD (a.u.)",
+    "Ft SEM (a.u.)",
+    "Fm′ n",
+    "Fm′ mean (a.u.)",
+    "Fm′ SD (a.u.)",
+    "Fm′ SEM (a.u.)",
+    "Fv′ n",
+    "Fv′ mean (a.u.)",
+    "Fv′ SD (a.u.)",
+    "Fv′ SEM (a.u.)",
+    "Y(II) n",
+    "Y(II) mean",
+    "Y(II) SD",
+    "Y(II) SEM",
+    "NPQ n",
+    "NPQ mean",
+    "NPQ SD",
+    "NPQ SEM",
+    "NPQ(Fm,max) n",
+    "NPQ(Fm,max) mean",
+    "NPQ(Fm,max) SD",
+    "NPQ(Fm,max) SEM",
+    "qN n",
+    "qN mean",
+    "qN SD",
+    "qN SEM",
+    "qP n",
+    "qP mean",
+    "qP SD",
+    "qP SEM",
+    "rETR n",
+    "rETR mean",
+    "rETR SD",
+    "rETR SEM"
+   ]
+  },
+  {
+   "sheet": "Ft",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "Fm",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "Fv",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "YII",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "NPQ",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "NPQ_Fmmax",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "qN",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "qP",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "rETR",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "Group_summary",
+   "rows": 3,
+   "header": [
+    "Group",
+    "Fv/Fm n",
+    "Fv/Fm mean",
+    "Fv/Fm SD",
+    "Fv/Fm SEM",
+    "Rfd n",
+    "Rfd mean",
+    "Rfd SD",
+    "Rfd SEM",
+    "NPQ max n",
+    "NPQ max mean",
+    "NPQ max SD",
+    "NPQ max SEM",
+    "Actinic n",
+    "Actinic mean (µmol m⁻² s⁻¹)",
+    "Actinic SD (µmol m⁻² s⁻¹)",
+    "Actinic SEM (µmol m⁻² s⁻¹)"
+   ]
+  },
+  {
+   "sheet": "Group_NPQ",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "WT mean",
+    "mut mean",
+    "WT SD",
+    "mut SD"
+   ]
+  },
+  {
+   "sheet": "Group_YII",
+   "rows": 10,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "WT mean",
+    "mut mean",
+    "WT SD",
+    "mut SD"
+   ]
+  },
+  {
+   "sheet": "State_transitions",
+   "rows": 7,
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Phase",
+    "Phase type",
+    "PAR (µmol m⁻² s⁻¹)",
+    "t_start (s)",
+    "t_end (s)",
+    "n points",
+    "ΔFm′ (a.u.)",
+    "ΔFm′ (%)",
+    "A (a.u.)",
+    "k (1/s)",
+    "C (a.u.)",
+    "τ (s)",
+    "t½ (s)",
+    "R²",
+    "QC note"
+   ]
+  },
+  {
+   "sheet": "Raw_traces",
+   "rows": 165,
+   "header": [
+    "Time (s)",
+    "aquapen npq 1 example file 1",
+    "aquapen npq 1 example file 2",
+    "aquapen npq 1 example file 3"
+   ]
+  },
+  {
+   "sheet": "Methods",
+   "rows": 2,
+   "header": [
+    "Methods line 1"
+   ]
+  },
+  {
+   "sheet": "Charts",
+   "rows": 1,
+   "header": []
+  }
+ ],
+ "MC-PAM": [
+  {
+   "sheet": "Info",
+   "rows": 33,
+   "header": [
+    "Key",
+    "Value"
+   ]
+  },
+  {
+   "sheet": "Results",
+   "rows": 5,
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Fv/Fm",
+    "Rfd",
+    "NPQ max",
+    "Actinic (µmol m⁻² s⁻¹)"
+   ]
+  },
+  {
+   "sheet": "Parameters_by_pulse",
+   "rows": 257,
+   "header": [
+    "Pulse",
+    "Phase",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "Group",
+    "Sample",
+    "Ft (a.u.)",
+    "Fm′ (a.u.)",
+    "Fv′ (a.u.)",
+    "Y(II)",
+    "NPQ",
+    "NPQ(Fm,max)",
+    "qN",
+    "qP",
+    "rETR",
+    "QC note"
+   ]
+  },
+  {
+   "sheet": "Group_by_pulse",
+   "rows": 129,
+   "header": [
+    "Pulse",
+    "Phase",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "Group",
+    "Ft n",
+    "Ft mean (a.u.)",
+    "Ft SD (a.u.)",
+    "Ft SEM (a.u.)",
+    "Fm′ n",
+    "Fm′ mean (a.u.)",
+    "Fm′ SD (a.u.)",
+    "Fm′ SEM (a.u.)",
+    "Fv′ n",
+    "Fv′ mean (a.u.)",
+    "Fv′ SD (a.u.)",
+    "Fv′ SEM (a.u.)",
+    "Y(II) n",
+    "Y(II) mean",
+    "Y(II) SD",
+    "Y(II) SEM",
+    "NPQ n",
+    "NPQ mean",
+    "NPQ SD",
+    "NPQ SEM",
+    "NPQ(Fm,max) n",
+    "NPQ(Fm,max) mean",
+    "NPQ(Fm,max) SD",
+    "NPQ(Fm,max) SEM",
+    "qN n",
+    "qN mean",
+    "qN SD",
+    "qN SEM",
+    "qP n",
+    "qP mean",
+    "qP SD",
+    "qP SEM",
+    "rETR n",
+    "rETR mean",
+    "rETR SD",
+    "rETR SEM"
+   ]
+  },
+  {
+   "sheet": "Ft",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "Fm",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "Fv",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "YII",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "NPQ",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "NPQ_Fmmax",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "qN",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "qP",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "rETR",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "PAR (µmol m⁻² s⁻¹)",
+    "mc-pam npq example parameters file 1",
+    "mc-pam npq example parameters file 2",
+    "mc-pam npq example parameters file 3",
+    "mc-pam npq example parameters file 4"
+   ]
+  },
+  {
+   "sheet": "Group_summary",
+   "rows": 3,
+   "header": [
+    "Group",
+    "Fv/Fm n",
+    "Fv/Fm mean",
+    "Fv/Fm SD",
+    "Fv/Fm SEM",
+    "Rfd n",
+    "Rfd mean",
+    "Rfd SD",
+    "Rfd SEM",
+    "NPQ max n",
+    "NPQ max mean",
+    "NPQ max SD",
+    "NPQ max SEM",
+    "Actinic n",
+    "Actinic mean (µmol m⁻² s⁻¹)",
+    "Actinic SD (µmol m⁻² s⁻¹)",
+    "Actinic SEM (µmol m⁻² s⁻¹)"
+   ]
+  },
+  {
+   "sheet": "Group_NPQ",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "WT mean",
+    "mut mean",
+    "WT SD",
+    "mut SD"
+   ]
+  },
+  {
+   "sheet": "Group_YII",
+   "rows": 65,
+   "header": [
+    "Pulse",
+    "Time (s)",
+    "WT mean",
+    "mut mean",
+    "WT SD",
+    "mut SD"
+   ]
+  },
+  {
+   "sheet": "State_transitions",
+   "rows": 25,
+   "header": [
+    "Group",
+    "Sample",
+    "File",
+    "Phase",
+    "Phase type",
+    "PAR (µmol m⁻² s⁻¹)",
+    "t_start (s)",
+    "t_end (s)",
+    "n points",
+    "ΔFm′ (a.u.)",
+    "ΔFm′ (%)",
+    "A (a.u.)",
+    "k (1/s)",
+    "C (a.u.)",
+    "τ (s)",
+    "t½ (s)",
+    "R²",
+    "QC note"
+   ]
+  },
+  {
+   "sheet": "Methods",
+   "rows": 2,
+   "header": [
+    "Methods line 1"
+   ]
+  },
+  {
+   "sheet": "Charts",
+   "rows": 1,
+   "header": []
+  }
+ ]
+}
