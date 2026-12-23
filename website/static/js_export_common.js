@@ -88,8 +88,8 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
   }
 
-  /** POST the spec, save the returned .xlsx. Resolves to the file name; rejects with Error. */
-  function download(spec) {
+  /** POST the spec; resolves to {blob, filename} without saving (e.g. to put it in a ZIP). */
+  function build(spec) {
     var body = prepare(spec);
     return fetch(ENDPOINT, {
       method: 'POST',
@@ -101,15 +101,20 @@
           throw new Error(j.message || ('Export failed (HTTP ' + resp.status + ')'));
         });
       }
-      return resp.blob().then(function (blob) {
-        saveBlob(blob, body.filename);
-        return body.filename;
-      });
+      return resp.blob().then(function (blob) { return { blob: blob, filename: body.filename }; });
+    });
+  }
+
+  /** POST the spec, save the returned .xlsx. Resolves to the file name; rejects with Error. */
+  function download(spec) {
+    return build(spec).then(function (r) {
+      saveBlob(r.blob, r.filename);
+      return r.filename;
     });
   }
 
   global.CyanoExport = {
     ND: ND, cell: cell, stamp: stamp, filename: filename,
-    prepare: prepare, download: download, saveBlob: saveBlob
+    prepare: prepare, build: build, download: download, saveBlob: saveBlob
   };
 })(window);

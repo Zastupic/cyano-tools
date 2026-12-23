@@ -74,3 +74,18 @@ def test_helper_reports_server_errors(page):
     msg = page.evaluate("""() => CyanoExport.download({sheets: [{name: 'x', kind: 'pivot'}]})
                                .then(() => 'no error', e => e.message)""")
     assert 'unknown kind' in msg
+
+
+def test_build_returns_blob_without_saving(page):
+    page.goto('/light_curves_analysis', wait_until='domcontentloaded', timeout=60000)
+    page.add_script_tag(url='/static/js_export_common.js')
+    downloads = []
+    page.on('download', lambda d: downloads.append(d))
+    res = page.evaluate("""() => CyanoExport.build({tool: 'zip', dataset: 'x',
+        sheets: [{name: 'Results', columns: ['Group', 'Sample'], rows: [['A', 's1']]}]})
+        .then(r => r.blob.arrayBuffer().then(b => ({size: b.byteLength, name: r.filename,
+                     magic: Array.from(new Uint8Array(b.slice(0, 2)))})))""")
+    assert res['size'] > 1000 and res['magic'] == [0x50, 0x4B]      # 'PK' = xlsx zip
+    assert res['name'].startswith('zip_x_') and res['name'].endswith('.xlsx')
+    page.wait_for_timeout(500)
+    assert downloads == []
