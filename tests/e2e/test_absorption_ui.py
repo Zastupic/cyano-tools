@@ -528,7 +528,9 @@ def test_reference_spectra_are_the_default_and_shown_with_sources(abs_page):
     load_example(page)
     open_tab(page, "tab-fit")
     assert page.locator("#abs-method-btns button[data-method='nnls']").get_attribute("aria-pressed") == "true"
-    assert page.locator("#abs-pigm-btns button[data-pigm='pbs']").get_attribute("aria-pressed") == "true"
+    # pigmentation is a select since 2026-12-24 (was a button row #abs-pigm-btns); options name the pigments
+    assert page.locator("#abs-pigmentation").input_value() == "pbs"
+    assert page.locator("#abs-pigmentation option[value='pbs']").text_content() == "Cyanobacteria (Chl a, Car, PC, APC)"
     assert not page.locator("#abs-freedom").is_visible()           # Gaussian-only control
     assert page.locator("#abs-ref-panel").is_visible()             # shown before the first fit
     rows = page.locator("#abs-ref-table tbody tr")
@@ -555,7 +557,7 @@ def test_pigmentation_green_uses_chl_b_and_the_green_library(abs_page):
     page = abs_page
     load_example(page)
     open_tab(page, "tab-fit")
-    page.locator("#abs-pigm-btns button[data-pigm='green']").click()
+    page.select_option("#abs-pigmentation", "green")
     assert page.locator("#abs-library").input_value() == "green"
     assert page.locator("#abs-library option[value='synechocystis']").is_disabled()
     page.wait_for_function("document.querySelectorAll('#abs-ref-table tbody tr').length === 3", timeout=10000)
@@ -570,7 +572,7 @@ def test_pigmentation_green_uses_chl_b_and_the_green_library(abs_page):
     assert any(o.startswith("Chl b") for o in opts) and not any(o.startswith("Phycocyanin") for o in opts)
     # back to cyanobacteria with phycoerythrin: the PE spectrum joins the model
     open_tab(page, "tab-fit")
-    page.locator("#abs-pigm-btns button[data-pigm='pbs_pe']").click()
+    page.select_option("#abs-pigmentation", "pbs_pe")
     assert page.locator("#abs-library").input_value() == "synechocystis"
     fit_all(page)
     assert page.evaluate("ABS._state.results.whole.pigments_model") == ["Chl", "Car", "PE", "PC", "APC"]

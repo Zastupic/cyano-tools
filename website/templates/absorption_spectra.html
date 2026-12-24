@@ -638,17 +638,16 @@
             </div>
           </div>
           <div class="d-flex align-items-center" style="gap:.4rem">
-            <span class="small font-weight-bold" title="Which pigments the fit may use. As in the 77 K tool: choose the pigmentation of your organism.">Pigments in the organism</span>
-            <select id="abs-pigmentation" style="display:none" aria-hidden="true" tabindex="-1">
-              <option value="pbs" selected>pbs</option><option value="pbs_pe">pbs_pe</option>
-              <option value="chl_car">chl_car</option><option value="green">green</option>
+            <label class="small font-weight-bold mb-0" for="abs-pigmentation" title="Which pigments the fit may use. As in the 77 K tool: choose the pigmentation of your organism.">Pigments in the organism</label>
+            <select id="abs-pigmentation" class="form-control form-control-sm" style="width:auto" aria-describedby="abs-pigm-hint">
+              {%- set ns = namespace(grp=None) %}
+              {%- for key, p in pigmentation.items() %}
+                {%- if p.group != ns.grp %}{% if ns.grp is not none %}</optgroup>{% endif %}<optgroup label="{{ p.group }}">{% set ns.grp = p.group %}{% endif %}
+              <option value="{{ key }}" title="{{ p.examples }}"{% if loop.first %} selected{% endif %}>{{ p.label }}</option>
+              {%- endfor %}
+              {%- if ns.grp is not none %}</optgroup>{% endif %}
             </select>
-            <div class="ojip-seg-ctrl" id="abs-pigm-btns" role="group" aria-label="Pigments in the organism">
-              <button type="button" class="btn btn-primary" data-pigm="pbs" aria-pressed="true" title="Chl a, carotenoids, phycocyanin, allophycocyanin (e.g. Synechocystis, Synechococcus)">Cyanobacteria</button>
-              <button type="button" class="btn btn-outline-primary" data-pigm="pbs_pe" aria-pressed="false" title="Chl a, carotenoids, phycocyanin, allophycocyanin and phycoerythrin (e.g. Nostoc, Synechococcus WH, red algae). The PE spectrum is approximate.">+ Phycoerythrin</button>
-              <button type="button" class="btn btn-outline-primary" data-pigm="chl_car" aria-pressed="false" title="Chl a and carotenoids only: no phycobilisomes (e.g. PBS-less mutants)">Chl a + Car</button>
-              <button type="button" class="btn btn-outline-primary" data-pigm="green" aria-pressed="false" title="Chl a, Chl b and carotenoids: green algae and plants (approximate spectra)">Green algae / plants</button>
-            </div>
+            <span class="small text-muted" id="abs-pigm-hint"></span>
           </div>
           <div class="d-flex align-items-center" style="gap:.4rem">
             <label class="small font-weight-bold mb-0" for="abs-library">Reference spectra

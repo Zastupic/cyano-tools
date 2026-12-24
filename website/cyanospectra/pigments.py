@@ -17,13 +17,22 @@ LABELS = {"Chl": "Chl a", "Chlb": "Chl b", "Car": "Carotenoids", "PE": "Phycoery
 PIGMENTATION = {
     "pbs": ("Chl", "Car", "PC", "APC"),               # cyanobacteria (default)
     "pbs_pe": ("Chl", "Car", "PC", "APC", "PE"),      # cyanobacteria / red algae with phycoerythrin
-    "chl_car": ("Chl", "Car"),                        # no phycobilisomes, no Chl b
     "green": ("Chl", "Chlb", "Car"),                  # green algae, plants
+    "chl_car": ("Chl", "Car"),                        # no phycobilisomes, no Chl b
 }
 DEFAULT_PIGMENTATION = "pbs"
-PIGMENTATION_LABELS = {"pbs": "Chl a, carotenoids, PC, APC", "pbs_pe": "Chl a, carotenoids, PC, APC, PE",
-                       "chl_car": "Chl a, carotenoids (no phycobilisomes)",
-                       "green": "Chl a, Chl b, carotenoids (green algae, plants)"}
+# what the user picks: organism group + the pigments fitted (abbreviations as in the plots)
+PIGMENTATION_LABELS = {"pbs": "Cyanobacteria (Chl a, Car, PC, APC)",
+                       "pbs_pe": "Cyanobacteria with phycoerythrin (Chl a, Car, PC, APC, PE)",
+                       "chl_car": "No phycobilisomes or Chl b, e.g. PBS-less mutants (Chl a, Car)",
+                       "green": "Green algae and plants (Chl a, Chl b, Car)"}
+# lineage heading the choice is listed under (optgroup), and examples (tooltip)
+PIGMENTATION_GROUPS = {"pbs": "Cyanobacteria", "pbs_pe": "Cyanobacteria", "chl_car": "Other",
+                       "green": "Green lineage"}
+PIGMENTATION_EXAMPLES = {"pbs": "e.g. Synechocystis, Synechococcus elongatus, Arthrospira",
+                         "pbs_pe": "e.g. Nostoc, marine Synechococcus; the PE spectrum is approximate",
+                         "chl_car": "e.g. phycobilisome-less cyanobacterial mutants",
+                         "green": "e.g. Chlamydomonas, Chlorella, leaves; approximate spectra"}
 # ratios that make sense for each pigmentation (order = display order)
 PIGMENTATION_RATIOS = {
     "pbs": ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"),

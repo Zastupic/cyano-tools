@@ -919,7 +919,8 @@ def pigmentation_payload() -> dict:
     """Pigmentation choices for the page (single source: cyanospectra.pigments)."""
     P = cs.pigments
     return {k: {"pigments": list(P.PIGMENTATION[k]), "ratios": list(P.PIGMENTATION_RATIOS[k]),
-                "label": P.PIGMENTATION_LABELS[k], "libraries": list(PIGMENTATION_LIBRARIES[k])}
+                "label": P.PIGMENTATION_LABELS[k], "group": P.PIGMENTATION_GROUPS[k],
+                "examples": P.PIGMENTATION_EXAMPLES[k], "libraries": list(PIGMENTATION_LIBRARIES[k])}
             for k in P.PIGMENTATION}
 
 

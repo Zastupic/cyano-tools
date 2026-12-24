@@ -118,10 +118,7 @@ const ABS = (() => {
   function setPigmentation(p) {
     const def = PIGM()[p]; if (!def) return;
     $('abs-pigmentation').value = p;
-    document.querySelectorAll('#abs-pigm-btns .btn').forEach(b => {
-      const on = b.dataset.pigm === p;
-      b.classList.toggle('btn-primary', on); b.classList.toggle('btn-outline-primary', !on); b.setAttribute('aria-pressed', on);
-    });
+    $('abs-pigm-hint').textContent = def.examples || '';
     const lib = $('abs-library');
     Array.from(lib.options).forEach(o => { o.disabled = !def.libraries.includes(o.value); });
     if (!def.libraries.includes(lib.value)) lib.value = def.libraries[0];
@@ -1846,10 +1843,9 @@ const ABS = (() => {
     }));
     ['abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline', 'abs-band-mode'].forEach(id => $(id).addEventListener('change', markStale));
     $('abs-library').addEventListener('change', () => { markStale(); refreshReferencePreview(); });
-    document.querySelectorAll('#abs-pigm-btns .btn').forEach(b => b.addEventListener('click', () => {
-      if (b.dataset.pigm === $('abs-pigmentation').value) return;
-      setPigmentation(b.dataset.pigm); renderBatchBands(); markStale(); refreshReferencePreview();
-    }));
+    $('abs-pigmentation').addEventListener('change', e => {
+      setPigmentation(e.target.value); renderBatchBands(); markStale(); refreshReferencePreview();
+    });
     $('abs-fit-stop').addEventListener('click', stopFit);
     $('abs-ref-norm').addEventListener('change', renderReferencePanel);
     $('abs-apply').addEventListener('click', () => rerun());
