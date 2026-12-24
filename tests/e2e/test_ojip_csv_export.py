@@ -10,6 +10,10 @@ Bugs:
 Contract after the fix: BOM, every row has exactly as many fields as the header, and
 the outcome of each curve is in a final 'status' column ('OK' or 'ERROR: …') while
 parameter columns stay numeric/blank.
+
+Export redesign (Phase 2): the CSV has exactly the columns of the xlsx Parameters sheet
+(Group | Sample | File | # | … | Status), and a failed curve's parameters are 'n.d.'
+(should exist but could not be determined) instead of blank.
 """
 
 import csv
@@ -54,7 +58,7 @@ def test_mc_csv_bom_quoting_and_status_column(ojip_page):
     assert raw.startswith(b'\xef\xbb\xbf'), 'missing UTF-8 BOM'
     rows = list(csv.reader(io.StringIO(raw.decode('utf-8-sig'))))
     header, data = rows[0], rows[1:]
-    assert header[-1] == 'status'
+    assert header[-1] == 'Status'
     assert all(len(r) == len(header) for r in data), [len(r) for r in data]
     assert 'φP₀' in ' '.join(header) or 'Fv/Fm' in ' '.join(header)
 
@@ -63,7 +67,9 @@ def test_mc_csv_bom_quoting_and_status_column(ojip_page):
     assert by_name['leaf "A", tray 1'][-1] == 'OK'
     bad = by_name['bad, curve']
     assert bad[-1] == 'ERROR: fit failed, retry'
-    assert all(v == '' for v in bad[3:-1]), 'parameter columns of a failed curve must be blank'
+    first_param = header.index('Fv/Fm (φP₀)')
+    assert all(v == 'n.d.' for v in bad[first_param:-1]), \
+        'parameter columns of a failed curve must be n.d. (never the error text)'
     for r in data:
         if r[-1] == 'OK':
-            float(r[3])   # first parameter column is numeric
+            float(r[first_param])   # first parameter column is numeric

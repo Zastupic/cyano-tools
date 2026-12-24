@@ -1,6 +1,6 @@
 // MIMS full script — robust ASC/ASCI + CSV parsing with correct unit mapping,
 // plotting (Plotly), normalization, linear regression, table and XLSX export.
-// (Make sure Plotly, PapaParse and XLSX are loaded on the page.)
+// (Make sure Plotly, PapaParse and js_export_common.js (CyanoExport) are loaded on the page.)
 
 // ======================
 // 0) Globals
@@ -481,14 +481,8 @@ function plotNormalizedData() {
     return; // don't plot
   }
 
-  // Find row closest to selected time point
-  let refRowIndex = 0;
-  let bestDiff = Infinity;
-  data.forEach((row, i) => {
-    const diff = Math.abs((row[xField] || 0) - tpValue);
-    if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
-  });
-  const refInitialValue = data[refRowIndex][refField];
+  // Row closest to the selected time point (shared with regressions and the Data export)
+  const refInitialValue = mimsNormReference().refInitialValue;
   if (typeof refInitialValue !== 'number' || refInitialValue === 0) {
     if (errorDiv) errorDiv.textContent =
       `Reference signal "${refField}" has no valid value at time ${tpValue.toFixed(2)} min.`;
@@ -505,10 +499,7 @@ function plotNormalizedData() {
   // --- Build normalized traces ---
   const traces = yFields.map(field => {
     const yValues = data.map(row => {
-      const val = row[field]; const refVal = row[refField];
-      return (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-        ? val / (refVal / refInitialValue)
-        : null;
+      return mimsNormalize(row[field], row[refField], refInitialValue);
     });
     const unit = mimsFieldUnits[field] || null; const refUnit = mimsFieldUnits[refField] || null;
     const left = unit ? `${field} [${unit}]` : field;
@@ -645,13 +636,7 @@ function applyLinearRegression(x0, x1) {
   const rawRegressionTraces = [];
   const normRegressionTraces = [];
 
-  const tpValue = parseFloat(document.getElementById('norm-timepoint').value);
-  let refRowIndex = 0, bestDiff = Infinity;
-  data.forEach((row, i) => {
-    const diff = Math.abs((row[xField] || 0) - tpValue);
-    if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
-  });
-  const refInitialValue = data[refRowIndex][refField];
+  const refInitialValue = mimsNormReference().refInitialValue;
 
   yFields.forEach(field => {
     // gather valid pairs
@@ -692,8 +677,7 @@ function applyLinearRegression(x0, x1) {
     // normalized
     let slopeNorm = NaN, r2Norm = NaN;
     const normPairs = filtered.map(r => {
-      const val = r[field], ref = r[refField];
-      return { x: r[xField], y: (typeof val === 'number' && typeof ref === 'number' && ref !== 0) ? val / (ref / refInitialValue) : null };
+      return { x: r[xField], y: mimsNormalize(r[field], r[refField], refInitialValue) };
     }).filter(p => typeof p.x === 'number' && typeof p.y === 'number');
 
     if (normPairs.length >= 2) {
@@ -903,11 +887,11 @@ function refreshRegressionTable() {
       const unit = r.unit ? ` [${r.unit}]` : '';
       let calCell = '';
       if (hasCal) {
-        const cal = mimsCalibrations[r.signal];
-        if (cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope)) {
-          const baseSlope = (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
-          if (typeof baseSlope === 'number' && !isNaN(baseSlope)) {
-            const rate = baseSlope * cal.slope;
+        const cal = mimsActiveCal(r.signal);
+        const cr = mimsCalibratedRate(r);
+        if (cal) {
+          if (!isNaN(cr.value)) {
+            const rate = cr.value;
             const rateUnit = cal.unit || 'r.u.';
             const calNote = cal.type === 'points'
               ? `<small class="text-muted d-block">${cal.nPoints} pts, cal R²=${typeof cal.calR2 === 'number' ? cal.calR2.toFixed(3) : '?'}</small>`
@@ -1011,12 +995,49 @@ function setRegressionSort(key) {
 }
 
 // ======================
-// 9) XLSX export (with chart images via ExcelJS)
+// 9) Excel exports — shared builder (website/xlsx_export.py via CyanoExport, built in
+//    memory on the server, nothing stored). Layout: .claude/docs/export_format.md, "MIMS".
 // ======================
 
-// 'Data' sheet rows shared by the _data.xlsx and _analyzed.xlsx exports.
-// Times are written as full-precision numbers (not toFixed strings).
-function buildMimsDataRows(selectedModel) {
+const MIMS_SIGN_CONVENTION =
+  'Slopes and rates are signed: > 0 = the gas signal rises in the medium (net release, e.g. O2 evolution), ' +
+  '< 0 = it falls (net uptake). Net = slope measured in light; Resp. = slope measured in dark; ' +
+  'Gross = Net - Resp. (light - dark) = Net + |Resp.| for a negative dark slope.';
+const MIMS_PAIRING_RULE =
+  'Each light regression is paired with the dark regression of the same signal whose midpoint is nearest in time. ' +
+  'Net, resp. and gross per sample factor all use the LIGHT regression\'s sample factor ' +
+  '(a dark-only row uses the dark regression\'s sample).';
+const MIMS_SIGN_SHORT = 'Net = light slope; Resp. = dark slope; Gross = Net - Resp.; > 0 = release into the medium';
+
+// Slope used for every derived rate: normalized-signal slope, raw slope when the normalized fit failed.
+function mimsBaseSlope(r) {
+  return (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
+}
+
+// Active calibration of a signal (or null).
+function mimsActiveCal(signal) {
+  const cal = mimsCalibrations[signal];
+  return (cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope)) ? cal : null;
+}
+
+// Calibrated rate of one regression row: { value (NaN if no slope), unit } or null (signal not calibrated).
+function mimsCalibratedRate(r) {
+  const cal = mimsActiveCal(r.signal);
+  if (!cal) return null;
+  const s = mimsBaseSlope(r);
+  return { value: (typeof s === 'number' && !isNaN(s)) ? s * cal.slope : NaN, unit: `${cal.unit || 'r.u.'}/min` };
+}
+
+// Unit of a per-sample-factor rate of a signal (null without a sample factor).
+function mimsPerFactorUnit(signal) {
+  if (!mimsNormFactor) return null;
+  const cal = mimsActiveCal(signal);
+  return cal ? `${cal.unit || 'r.u.'} / ${mimsNormFactor.unit} / min` : `r.u. / ${mimsNormFactor.unit} / min`;
+}
+
+// Normalisation reference: the row nearest to the requested time point. Single source for
+// the normalized plot, the regressions and the exported Data sheet.
+function mimsNormReference() {
   const refField = document.getElementById('normalize-by-select').value;
   const tpValue = parseFloat(document.getElementById('norm-timepoint').value);
   let refRowIndex = 0, bestDiff = Infinity;
@@ -1024,577 +1045,554 @@ function buildMimsDataRows(selectedModel) {
     const diff = Math.abs((row[mimsXField] || 0) - tpValue);
     if (diff < bestDiff) { bestDiff = diff; refRowIndex = i; }
   });
-  const refInitialValue = mimsRawData[refRowIndex][refField];
+  const refRow = mimsRawData[refRowIndex] || {};
+  return { refField, tpValue, refRowIndex, refTime: refRow[mimsXField], refInitialValue: refRow[refField] };
+}
 
-  return mimsRawData.map(row => {
-    const out = {};
-    if (selectedModel === 'HPR40') out['Time (ms)'] = row['ms'];
-    else out['Time (s)'] = row['Time'];
-    out['Time (min)'] = typeof row['min'] === 'number' ? row['min'] : null;
-    mimsYFields.forEach(field => {
-      const unit = mimsFieldUnits[field] || '';
-      out[unit ? `${field} [${unit}]` : field] = row[field];
+// Drift-corrected (normalized) value of one sample; null when not computable.
+function mimsNormalize(val, refVal, refInitialValue) {
+  return (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
+    ? val / (refVal / refInitialValue) : null;
+}
+
+// Light/dark photosynthesis rows: the single computation behind the on-screen
+// Photosynthesis Rates table and the 'Photosynthesis' export sheet.
+// Row: { signal, light, paired, net, resp, gross, netCal, respCal, grossCal, unit, rc }
+function mimsPhotoRows() {
+  if (!photoMode || regressionResults.length === 0) return [];
+  const uniqueSignals = [...new Set(regressionResults.map(r => r.signal))];
+  const lights = regressionResults.filter(r => regressionConditions[r.selectionId] === 'light');
+  const darks  = regressionResults.filter(r => regressionConditions[r.selectionId] === 'dark');
+  const mid = r => (r.start_time + r.end_time) / 2;
+  const rows = [];
+  uniqueSignals.forEach(signal => {
+    const sigLights = lights.filter(r => r.signal === signal);
+    const sigDarks  = darks.filter(r => r.signal === signal);
+    const cal = mimsActiveCal(signal);
+    const toReal = v => (cal && v != null) ? v * cal.slope : null;
+    const unit = cal ? (cal.unit || 'r.u.') : null;
+    sigLights.forEach(light => {
+      // nearest dark by midpoint time
+      const paired = sigDarks.length > 0
+        ? sigDarks.reduce((best, d) => Math.abs(mid(d) - mid(light)) < Math.abs(mid(best) - mid(light)) ? d : best)
+        : null;
+      const net   = mimsBaseSlope(light);
+      const resp  = paired ? mimsBaseSlope(paired) : null;
+      const gross = paired ? net - resp : null;
+      rows.push({ signal, light, paired, net, resp, gross,
+        netCal: toReal(net), respCal: toReal(resp), grossCal: toReal(gross), unit,
+        rc: photoRecalcRates(signal, light, net, resp, gross) });
     });
-    mimsYFields.forEach(field => {
-      const val = row[field]; const refVal = row[refField];
-      if (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-        out[`${field}/${refField}_normalized`] = val / (refVal / refInitialValue);
+    // Dark-only entries (no light for this signal): respiration alone
+    if (sigLights.length === 0) {
+      sigDarks.forEach(dark => {
+        const resp = mimsBaseSlope(dark);
+        rows.push({ signal, light: null, paired: dark, net: null, resp, gross: null,
+          netCal: null, respCal: toReal(resp), grossCal: null, unit,
+          rc: photoRecalcRates(signal, dark, null, resp, null) });
+      });
+    }
+  });
+  return rows;
+}
+
+// 'Data' sheet (time series) shared by both exports: { columns, rows }.
+// Times and signals are full-precision numbers.
+function buildMimsDataRows(selectedModel) {
+  const ref = mimsNormReference();
+  const isHPR = selectedModel === 'HPR40';
+  const columns = [
+    isHPR ? { key: 't_ms', label: 'Time', unit: 'ms' } : { key: 't_s', label: 'Time', unit: 's' },
+    { key: 't_min', label: 'Time', unit: 'min' },
+  ];
+  // No number formats here: unformatted cells take the builder's fast path (long time series)
+  mimsYFields.forEach((f, i) => columns.push({ key: `raw${i}`, label: f, unit: mimsFieldUnits[f] || '' }));
+  mimsYFields.forEach((f, i) => columns.push({ key: `norm${i}`, label: `${f} normalized to ${ref.refField}`,
+                                              unit: mimsFieldUnits[f] || '' }));
+  const rows = mimsRawData.map(row => {
+    const out = [isHPR ? row['ms'] : row['Time'], typeof row['min'] === 'number' ? row['min'] : null];
+    mimsYFields.forEach(f => out.push(row[f]));
+    mimsYFields.forEach(f => {
+      const v = row[f];
+      const n = mimsNormalize(v, row[ref.refField], ref.refInitialValue);
+      // blank = no raw value (not applicable); n.d. = raw value present but reference unusable
+      out.push(n !== null ? n : (typeof v === 'number' ? NaN : null));
     });
     return out;
   });
+  return { columns, rows };
+}
+
+function mimsExportContext() {
+  const sel = document.querySelector('select[name="MIMS_model"]');
+  const model = (sel || {}).value || 'HPR40';
+  const opt = sel ? sel.options[sel.selectedIndex] : null;
+  const file = selectedFile ? selectedFile.name : '';
+  const base = file ? file.replace(/\.[^/.]+$/, '') : 'MIMS';
+  return {
+    model,
+    modelLabel: opt ? opt.textContent.replace(/\s+/g, ' ').trim() : model,
+    file,
+    dataset: base.replace(/\./g, '_'),
+  };
+}
+
+function mimsSignalLabel(f) {
+  const u = mimsFieldUnits[f];
+  return u ? `${f} (${u})` : `${f} (unit unknown)`;
+}
+
+function mimsInfoPairs(ctx) {
+  const ref = mimsNormReference();
+  const refUnit = mimsFieldUnits[ref.refField];
+  return [
+    ['File', ctx.file],
+    ['Instrument / software', ctx.modelLabel],
+    ['Signals (unit)', mimsYFields.map(mimsSignalLabel).join('; ')],
+    ['Time columns', ctx.model === 'HPR40'
+      ? 'Time (ms) as in the file; Time (min) = ms / 60000'
+      : 'Time (s) = relative time from the file; Time (min) = s / 60'],
+    ['Data rows', mimsRawData.length],
+    ['Normalisation reference signal', ref.refField],
+    ['Normalisation time requested (min)', ref.tpValue],
+    ['Normalisation time used (min)', ref.refTime],
+    [`Reference initial value${refUnit ? ` (${refUnit})` : ''}`, ref.refInitialValue],
+    ['Normalisation formula', 'normalized = signal / (reference / reference initial value): drift correction, same unit as the signal'],
+  ];
+}
+
+function mimsSampleFactorInfo() {
+  if (!mimsNormFactor) return [['Sample factor', 'none']];
+  const out = [['Sample factor unit', mimsNormFactor.unit]];
+  if (mimsNormFactor.mode === 'single') {
+    out.push(['Sample factor mode', 'single value']);
+    out.push(['Sample factor value', mimsNormFactor.value]);
+  } else {
+    out.push(['Sample factor mode', 'multiple samples (time intervals)']);
+    out.push(['Samples', mimsNormFactor.samples.map(s =>
+      `${s.name}: ${s.start} - ${s.end === Infinity ? 'end' : s.end} min = ${s.value} ${mimsNormFactor.unit}`).join('; ')]);
+    out.push(['Sample assignment', 'a regression belongs to the first sample interval containing its midpoint (start <= midpoint < end)']);
+  }
+  out.push(['Per-factor rate', 'rate per sample factor = (calibrated rate, or the slope if not calibrated) / sample factor value']);
+  return out;
+}
+
+// ── Chart images (Plotly PNG), one stitched image per section ─────────────
+async function mimsCaptureChartImages() {
+  renderSlopeCharts();
+  renderPhotoRatePlots();
+  renderCalibratedPlots();
+  renderRecalcTab();
+  // Wait for two animation frames so requestAnimationFrame inside each render completes
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const CHART_W = 900, CHART_H = 420, COLS = 2;
+  // Stitch base64 PNGs into one grid image (each chart drawn at exactly CHART_W × CHART_H).
+  const stitchImages = async (base64Array) => {
+    if (!base64Array.length) return null;
+    const cols = Math.min(COLS, base64Array.length);
+    const rowCount = Math.ceil(base64Array.length / cols);
+    const canvas = document.createElement('canvas');
+    canvas.width  = CHART_W * cols;
+    canvas.height = CHART_H * rowCount;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < base64Array.length; i++) {
+      const img = new Image();
+      await new Promise(resolve => { img.onload = resolve; img.src = 'data:image/png;base64,' + base64Array[i]; });
+      ctx.drawImage(img, (i % cols) * CHART_W, Math.floor(i / cols) * CHART_H, CHART_W, CHART_H);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  };
+  const images = [];
+  const push = async (title, pngs) => {
+    const combined = await stitchImages(pngs);
+    if (combined) images.push({ title, png_b64: combined });
+  };
+
+  // Raw + normalized plots (zoom reset to show all data and regression lines)
+  await Plotly.relayout('raw-plot-div',        { 'xaxis.autorange': true, 'yaxis.autorange': true });
+  await Plotly.relayout('normalized-plot-div', { 'xaxis.autorange': true, 'yaxis.autorange': true });
+  await new Promise(r => requestAnimationFrame(r));
+  try {
+    const rawPng  = await Plotly.toImage(document.getElementById('raw-plot-div'),        { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
+    const normPng = await Plotly.toImage(document.getElementById('normalized-plot-div'), { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
+    await push('Data plots', [rawPng.split(',')[1], normPng.split(',')[1]]);
+  } catch (e) { /* skip if plot capture fails */ }
+
+  // Per-signal zoomed plots (raw, then normalized), drawn off-screen
+  const ref = mimsNormReference();
+  const refOk = typeof ref.refInitialValue === 'number' && ref.refInitialValue !== 0 && !isNaN(ref.refInitialValue);
+  const zoomed = async (normalized) => {
+    const pngs = [];
+    for (const field of mimsYFields) {
+      const unit = mimsFieldUnits[field] || null;
+      const yOf = row => normalized ? mimsNormalize(row[field], row[ref.refField], ref.refInitialValue) : row[field];
+      const slopeOf = r => normalized ? r.slopeNorm : r.slopeRaw;
+      const traces = [{
+        x: mimsRawData.map(row => row[mimsXField]), y: mimsRawData.map(yOf),
+        mode: 'lines', name: field, line: { width: 2, color: mimsFieldColors[field] || undefined }
+      }];
+      // Regression lines (intercept from the window's data mean)
+      const regs = regressionResults.filter(r => r.signal === field && typeof slopeOf(r) === 'number' && !isNaN(slopeOf(r)));
+      for (const reg of regs) {
+        const pts = mimsRawData
+          .filter(row => { const t = row[mimsXField]; return typeof t === 'number' && t >= reg.start_time && t <= reg.end_time; })
+          .map(row => { const y = yOf(row); return typeof y === 'number' ? { x: row[mimsXField], y } : null; })
+          .filter(Boolean);
+        if (pts.length < 2) continue;
+        const xMean = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+        const yMean = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+        const b = yMean - slopeOf(reg) * xMean;
+        traces.push({ x: [reg.start_time, reg.end_time], y: [slopeOf(reg) * reg.start_time + b, slopeOf(reg) * reg.end_time + b],
+          mode: 'lines', name: `Sel ${reg.selectionId} fit`, line: { dash: 'dot', width: 2, color: mimsFieldColors[field] || 'black' },
+          showlegend: false });
+      }
+      let xr = null;
+      if (currentZoomRange) xr = [currentZoomRange.x0, currentZoomRange.x1];
+      else if (regs.length > 0) {
+        const minT = Math.min(...regs.map(r => r.start_time));
+        const maxT = Math.max(...regs.map(r => r.end_time));
+        const pad  = Math.max(0.05 * (maxT - minT), 0.1);
+        xr = [minT - pad, maxT + pad];
+      }
+      let yr = null;
+      if (xr) {
+        let lo = Infinity, hi = -Infinity;
+        for (const t of traces) for (let i = 0; i < t.x.length; i++) {
+          const xv = t.x[i], yv = t.y[i];
+          if (typeof yv !== 'number' || !isFinite(yv) || xv < xr[0] || xv > xr[1]) continue;
+          if (yv < lo) lo = yv;
+          if (yv > hi) hi = yv;
+        }
+        if (isFinite(lo) && isFinite(hi) && hi >= lo) {
+          const pad = Math.max((hi - lo) * 0.12, Math.abs(hi) * 0.02, 1e-30);
+          yr = [lo - pad, hi + pad];
+        }
+      }
+      const yTitle = normalized ? (unit ? `Drift-corrected signal (${unit})` : 'Drift-corrected signal (unit unknown)')
+                                : (unit ? `Signal (${unit})` : 'Signal (unit unknown)');
+      const div = document.createElement('div');
+      div.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:900px;height:420px;';
+      document.body.appendChild(div);
+      try {
+        await Plotly.newPlot(div, traces, {
+          title: { text: field, font: { size: 12 } },
+          xaxis: { title: 'Time (min)', ...(xr ? { range: xr } : { autorange: true }) },
+          yaxis: { title: yTitle, tickformat: '.1e', ...(yr ? { range: yr } : { autorange: true }) },
+          showlegend: true, margin: { t: 45, r: 20, b: 50, l: 90 }
+        }, { responsive: false, staticPlot: true });
+        await new Promise(r => requestAnimationFrame(r));
+        const png = await Plotly.toImage(div, { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
+        pngs.push(png.split(',')[1]);
+      } catch (e) { /* skip this signal */ }
+      Plotly.purge(div);
+      document.body.removeChild(div);
+    }
+    return pngs;
+  };
+  if (mimsYFields.length && mimsRawData.length) {
+    await push('Zoomed raw plots', await zoomed(false));
+    if (refOk) await push('Zoomed normalized plots', await zoomed(true));
+  }
+
+  const sections = [
+    { id: 'slope-charts-section',      title: 'Slope plots' },
+    { id: 'photo-rates-plots-section', title: 'Photosynthesis rate plots' },
+    { id: 'calibrated-plots-section',  title: 'Calibrated plots' },
+    { id: 'recalc-section',            title: 'Per-sample-factor plots' }
+  ];
+  for (const { id, title } of sections) {
+    const sec = document.getElementById(id);
+    if (!sec) continue;
+    const pngs = [];
+    for (const plotDiv of sec.querySelectorAll('.js-plotly-plot')) {
+      try {
+        const png = await Plotly.toImage(plotDiv, { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
+        pngs.push(png.split(',')[1]);
+      } catch (e) { /* skip if toImage fails */ }
+    }
+    await push(title, pngs);
+  }
+  return images;
+}
+
+// ── Analyzed workbook spec ────────────────────────────────────────────────
+function buildMimsAnalyzedSpec(ctx, images) {
+  const isHPR = ctx.model === 'HPR40';
+  const isMulti = !!(mimsNormFactor && mimsNormFactor.mode === 'multi');
+  const num = v => (typeof v === 'number') ? v : NaN;        // NaN → 'n.d.' (should exist)
+  const sampleOf = r => { const s = getSampleForRegression(r); return s && s.name ? s.name : null; };
+  const sampleMissing = r => !!mimsNormFactor && !getSampleForRegression(r);
+  const NO_SAMPLE = 'regression midpoint outside every sample interval: per-factor rates n.d.';
+
+  // One entry per interval (selection), chronological
+  const firstOfSel = new Map();
+  regressionResults.forEach(r => { if (!firstOfSel.has(r.selectionId)) firstOfSel.set(r.selectionId, r); });
+  const intervals = [...firstOfSel.values()].sort((a, b) => a.start_time - b.start_time || a.selectionId - b.selectionId);
+  const condOf = id => regressionConditions[id] || null;
+  const midOf = r => (r.start_time + r.end_time) / 2;
+  const ID = [{ key: 'Group', type: 'text' }, { key: 'Sample', type: 'text' }, { key: 'File', type: 'text' }];
+  const T = fmt => ({ fmt: fmt || '0.00' });
+
+  const intervalCols = [...ID,
+    { key: 'sel', label: 'Interval #' },
+    { key: 'cond', label: 'Condition', type: 'text' },
+    { key: 'start_min', label: 'Start', unit: 'min', ...T() },
+    { key: 'end_min', label: 'End', unit: 'min', ...T() },
+    { key: 'mid_min', label: 'Midpoint', unit: 'min', ...T() },
+    { key: 'start_s', label: 'Start', unit: 's', ...T('0.0') },
+    { key: 'end_s', label: 'End', unit: 's', ...T('0.0') }];
+  if (isHPR) intervalCols.push({ key: 'start_ms', label: 'Start', unit: 'ms' }, { key: 'end_ms', label: 'End', unit: 'ms' });
+  intervalCols.push({ key: 'qc', label: 'QC note', type: 'text' });
+  const intervalRows = intervals.map(r => ({
+    Group: null, Sample: sampleOf(r), File: ctx.file, sel: r.selectionId, cond: condOf(r.selectionId),
+    start_min: r.start_time, end_min: r.end_time, mid_min: midOf(r),
+    start_s: r.start_time * 60, end_s: r.end_time * 60, start_ms: r.start_time_ms, end_ms: r.end_time_ms,
+    qc: sampleMissing(r) ? NO_SAMPLE : null,
+  }));
+
+  // Rates_long: signals with at least one real fit
+  const fin = v => typeof v === 'number' && isFinite(v);
+  const fitSignals = mimsYFields.filter(f => regressionResults.some(r => r.signal === f && (fin(r.slopeRaw) || fin(r.slopeNorm))));
+  const bySelSig = new Map(regressionResults.map(r => [`${r.selectionId}|${r.signal}`, r]));
+  const rateCols = [...ID,
+    { key: 'sel', label: 'Interval #' }, { key: 'cond', label: 'Condition', type: 'text' },
+    { key: 'start_min', label: 'Start', unit: 'min', ...T() }, { key: 'end_min', label: 'End', unit: 'min', ...T() },
+    { key: 'mid_min', label: 'Midpoint', unit: 'min', ...T() },
+    { key: 'signal', label: 'Signal' },
+    { key: 'qty', label: 'Quantity', type: 'text' },
+    { key: 'value', label: 'Value', fmt: '0.000E+00' },
+    { key: 'unit', label: 'Unit', type: 'text' },
+    { key: 'r2', label: 'R²', fmt: '0.0000' },
+    { key: 'basis', label: 'Slope basis', type: 'text' },
+    { key: 'qc', label: 'QC note', type: 'text' }];
+  const rateRows = [];
+  intervals.forEach(iv => fitSignals.forEach(sig => {
+    const r = bySelSig.get(`${iv.selectionId}|${sig}`);
+    if (!r) return;
+    const u = mimsFieldUnits[sig] ? `${mimsFieldUnits[sig]}/min` : 'a.u./min';
+    const common = { Group: null, Sample: sampleOf(r), File: ctx.file, sel: r.selectionId, cond: condOf(r.selectionId),
+      start_min: r.start_time, end_min: r.end_time, mid_min: midOf(r), signal: sig };
+    const normOk = fin(r.slopeNorm);
+    const base = mimsBaseSlope(r);
+    const baseOk = fin(base);
+    const basis = normOk ? 'normalized' : (baseOk ? 'raw' : null);
+    const baseR2 = normOk ? r.r2Norm : r.r2Raw;
+    const failNote = 'fit failed (fewer than 2 valid points or zero time spread)';
+    rateRows.push({ ...common, qty: 'Slope raw', value: num(r.slopeRaw), unit: u, r2: num(r.r2Raw),
+      basis: 'raw', qc: fin(r.slopeRaw) ? null : failNote });
+    rateRows.push({ ...common, qty: 'Slope normalized', value: num(r.slopeNorm), unit: u, r2: num(r.r2Norm),
+      basis: 'normalized', qc: normOk ? null : 'normalized fit failed' });
+    const cr = mimsCalibratedRate(r);
+    if (cr) rateRows.push({ ...common, qty: 'Calibrated rate', value: cr.value, unit: cr.unit,
+      r2: baseOk ? num(baseR2) : NaN, basis, qc: baseOk ? (normOk ? null : 'normalized fit failed: raw slope used') : failNote });
+    if (mimsNormFactor) {
+      const rc = recalcRate(r);
+      rateRows.push({ ...common, qty: 'Rate per sample factor', value: rc ? rc.value : NaN, unit: mimsPerFactorUnit(sig),
+        r2: baseOk ? num(baseR2) : NaN, basis,
+        qc: !baseOk ? failNote : (sampleMissing(r) ? NO_SAMPLE : (normOk ? null : 'normalized fit failed: raw slope used')) });
+    }
+  }));
+
+  const sheets = [
+    { name: 'Data', description: 'Time series: raw signals and signals normalized to the reference (drift-corrected); one row per scan',
+      ...buildMimsDataRows(ctx.model), freeze_cols: 2 },
+    { name: 'Intervals', description: 'One row per regression interval (selection): times in min, s' + (isHPR ? ', ms' : '') +
+      '; Condition = light/dark tag (photosynthesis mode)', columns: intervalCols, rows: intervalRows },
+    { name: 'Rates_long', description: 'One row per interval x signal x quantity (Value + Unit): raw and normalized slopes with R², ' +
+      'calibrated rates and rates per sample factor. Only signals with at least one successful fit.',
+      columns: rateCols, rows: rateRows, block_by: 'sel' },
+  ];
+
+  // Photosynthesis (light/dark pairs) — same rows as the on-screen table
+  const photoRows = mimsPhotoRows();
+  if (photoRows.length) {
+    const pf = mimsNormFactor ? mimsNormFactor.unit : null;
+    const pcols = [...ID, { key: 'signal', label: 'Signal' },
+      { key: 'l_id', label: 'Light #' }, { key: 'l_start', label: 'Light start', unit: 'min', ...T() },
+      { key: 'l_end', label: 'Light end', unit: 'min', ...T() }, { key: 'l_mid', label: 'Light midpoint', unit: 'min', ...T() },
+      { key: 'd_id', label: 'Dark #' }, { key: 'd_start', label: 'Dark start', unit: 'min', ...T() },
+      { key: 'd_end', label: 'Dark end', unit: 'min', ...T() },
+      { key: 'net', label: 'Net slope', fmt: '0.000E+00' }, { key: 'resp', label: 'Resp. slope', fmt: '0.000E+00' },
+      { key: 'gross', label: 'Gross slope', fmt: '0.000E+00' }, { key: 'slope_unit', label: 'Slope unit', type: 'text' },
+      { key: 'net_cal', label: 'Net (cal.)', fmt: '0.000E+00' }, { key: 'resp_cal', label: 'Resp. (cal.)', fmt: '0.000E+00' },
+      { key: 'gross_cal', label: 'Gross (cal.)', fmt: '0.000E+00' }, { key: 'cal_unit', label: 'Cal. unit', type: 'text' },
+      { key: 'net_pf', label: 'Net per sample factor', fmt: '0.000E+00' },
+      { key: 'resp_pf', label: 'Resp. per sample factor', fmt: '0.000E+00' },
+      { key: 'gross_pf', label: 'Gross per sample factor', fmt: '0.000E+00' },
+      { key: 'pf_unit', label: 'Per-factor unit', type: 'text' },
+      { key: 'sign', label: 'Sign convention', type: 'text' },
+      { key: 'qc', label: 'QC note', type: 'text' }];
+    // value present → number; should exist but missing → NaN (n.d.); not applicable → null
+    const v = (applicable, x) => !applicable ? null : (fin(x) ? x : NaN);
+    const prows = photoRows.map(p => {
+      const hasL = !!p.light, hasD = !!p.paired;
+      const refReg = p.light || p.paired;
+      const sigU = mimsFieldUnits[p.signal] ? `${mimsFieldUnits[p.signal]}/min` : 'a.u./min';
+      const pfOk = !!mimsNormFactor;
+      const notes = [];
+      if (hasL && !hasD) notes.push('no dark regression for this signal: resp. and gross not applicable');
+      if (!hasL) notes.push('dark-only row (no light regression for this signal)');
+      if (pfOk && !p.rc) notes.push(NO_SAMPLE);
+      return {
+        Group: null, Sample: p.rc && p.rc.sampleName ? p.rc.sampleName : null, File: ctx.file, signal: p.signal,
+        l_id: hasL ? p.light.selectionId : null, l_start: hasL ? p.light.start_time : null,
+        l_end: hasL ? p.light.end_time : null, l_mid: hasL ? midOf(p.light) : null,
+        d_id: hasD ? p.paired.selectionId : null, d_start: hasD ? p.paired.start_time : null, d_end: hasD ? p.paired.end_time : null,
+        net: v(hasL, p.net), resp: v(hasD, p.resp), gross: v(hasL && hasD, p.gross), slope_unit: sigU,
+        net_cal: v(hasL && p.unit, p.netCal), resp_cal: v(hasD && p.unit, p.respCal), gross_cal: v(hasL && hasD && p.unit, p.grossCal),
+        cal_unit: p.unit ? `${p.unit}/min` : null,
+        net_pf: v(hasL && pfOk, p.rc && p.rc.net), resp_pf: v(hasD && pfOk, p.rc && p.rc.resp),
+        gross_pf: v(hasL && hasD && pfOk, p.rc && p.rc.gross),
+        pf_unit: pfOk ? mimsPerFactorUnit(p.signal) : null,
+        sign: MIMS_SIGN_SHORT, qc: notes.length ? notes.join('; ') : null,
+      };
+    });
+    sheets.push({ name: 'Photosynthesis', description: 'One row per signal x light regression with its paired dark regression: ' +
+      'net, respiration and gross as slopes, calibrated (cal.) and per sample factor' + (pf ? ` (${pf})` : '') +
+      '. ' + MIMS_PAIRING_RULE, columns: pcols, rows: prows });
+  }
+
+  // Calibration + points
+  const calSignals = Object.keys(mimsCalibrations).filter(s => mimsActiveCal(s));
+  if (calSignals.length) {
+    sheets.push({ name: 'Calibration', description: 'One row per calibrated signal: concentration = a x signal + b; calibrated rate = slope x a',
+      columns: [{ key: 'File', type: 'text' }, { key: 'signal', label: 'Signal' },
+        { key: 'sig_unit', label: 'Signal unit', type: 'text' }, { key: 'type', label: 'Calibration type', type: 'text' },
+        { key: 'unit', label: 'Target unit', type: 'text' }, { key: 'a', label: 'Slope a (target unit per signal unit)' },
+        { key: 'b', label: 'Intercept b (target unit)' }, { key: 'n', label: 'N points' }, { key: 'r2', label: 'Calibration R²', fmt: '0.0000' }],
+      rows: calSignals.map(s => { const c = mimsCalibrations[s]; const pts = c.type === 'points';
+        return { File: ctx.file, signal: s, sig_unit: mimsFieldUnits[s] || null,
+          type: c.type === 'manual' ? 'manual (slope/intercept)' : 'multi-point linear fit', unit: c.unit || null,
+          a: num(c.slope), b: typeof c.intercept === 'number' ? c.intercept : NaN,
+          n: pts ? c.nPoints : null, r2: pts ? num(c.calR2) : null }; }) });
+    const pointRows = [];
+    calSignals.forEach(s => { const c = mimsCalibrations[s];
+      if (c.type === 'points' && Array.isArray(c.points))
+        c.points.forEach(([x, y], i) => pointRows.push({ File: ctx.file, signal: s, i: i + 1, x, y, unit: c.unit || null })); });
+    if (pointRows.length) sheets.push({ name: 'Calibration_points', description: 'Calibration pairs used in the multi-point fits (long table)',
+      columns: [{ key: 'File', type: 'text' }, { key: 'signal', label: 'Signal' }, { key: 'i', label: 'Point #' },
+        { key: 'x', label: 'Signal value' }, { key: 'y', label: 'Concentration' }, { key: 'unit', label: 'Concentration unit', type: 'text' }],
+      rows: pointRows });
+  }
+
+  // Plot-ready sheets + native Excel charts
+  const charts = [];
+  if (intervals.length && fitSignals.length) {
+    const cols = [{ key: 'sel', label: 'Interval #' }, { key: 'cond', label: 'Condition', type: 'text' },
+                  { key: 'mid', label: 'Midpoint', unit: 'min', ...T() }];
+    const unitOf = sig => { const c = mimsActiveCal(sig); return c ? `${c.unit || 'r.u.'}/min`
+      : (mimsFieldUnits[sig] ? `${mimsFieldUnits[sig]}/min` : 'a.u./min'); };
+    fitSignals.forEach((sig, i) => cols.push({ key: `s${i}`, label: sig, unit: unitOf(sig), fmt: '0.000E+00' }));
+    const rows = intervals.map(iv => {
+      const row = { sel: iv.selectionId, cond: condOf(iv.selectionId), mid: midOf(iv) };
+      fitSignals.forEach((sig, i) => {
+        const r = bySelSig.get(`${iv.selectionId}|${sig}`);
+        const cr = r ? mimsCalibratedRate(r) : null;
+        row[`s${i}`] = r ? (cr ? cr.value : num(mimsBaseSlope(r))) : NaN;
+      });
+      return row;
+    });
+    sheets.push({ name: 'Rates_plot', description: 'Plot-ready: one row per interval, one column per signal: calibrated rate if the signal ' +
+      'is calibrated, else the slope (normalized basis); source of the rate charts', columns: cols, rows, freeze_cols: 3 });
+    fitSignals.forEach((sig, i) => charts.push({ title: `${sig}: rate per interval`, type: 'scatter', source: 'Rates_plot',
+      x: 'mid', y: [`s${i}`], x_title: 'Interval midpoint (min)', y_title: unitOf(sig), markers_only: true }));
+  }
+  if (photoRows.length) {
+    const lightRows = photoRows.filter(p => p.light);
+    const lightIds = [...new Set(lightRows.map(p => p.light.selectionId))];
+    const sigs = [...new Set(lightRows.map(p => p.signal))].filter(s => fitSignals.includes(s));
+    if (lightIds.length && sigs.length) {
+      const cols = [{ key: 'l_id', label: 'Light #' }, { key: 'l_mid', label: 'Light midpoint', unit: 'min', ...T() }];
+      const unitOf = sig => { const c = mimsActiveCal(sig); return c ? `${c.unit || 'r.u.'}/min`
+        : (mimsFieldUnits[sig] ? `${mimsFieldUnits[sig]}/min` : 'a.u./min'); };
+      sigs.forEach((sig, i) => ['net', 'resp', 'gross'].forEach(q =>
+        cols.push({ key: `${q}${i}`, label: `${sig} ${q === 'resp' ? 'resp.' : q}`, unit: unitOf(sig), fmt: '0.000E+00' })));
+      const rows = lightIds.map(id => {
+        const any = lightRows.find(p => p.light.selectionId === id);
+        const row = { l_id: id, l_mid: midOf(any.light) };
+        sigs.forEach((sig, i) => {
+          const p = lightRows.find(q => q.signal === sig && q.light.selectionId === id);
+          // same values as the on-screen photosynthesis plots: calibrated if the signal is calibrated
+          const val = (raw, c) => { const x = p.unit ? c : raw; return fin(x) ? x : NaN; };
+          row[`net${i}`]   = p ? val(p.net, p.netCal) : NaN;
+          row[`resp${i}`]  = p && p.paired ? val(p.resp, p.respCal) : null;
+          row[`gross${i}`] = p && p.paired ? val(p.gross, p.grossCal) : null;
+        });
+        return row;
+      });
+      sheets.push({ name: 'Photo_plot', description: 'Plot-ready: one row per light regression; net, resp. and gross per signal ' +
+        '(calibrated if the signal is calibrated, else slopes); source of the photosynthesis charts', columns: cols, rows, freeze_cols: 2 });
+      sigs.forEach((sig, i) => charts.unshift({ title: `${sig}: net, respiration, gross`, type: 'scatter', source: 'Photo_plot',
+        x: 'l_mid', y: [`net${i}`, `resp${i}`, `gross${i}`], x_title: 'Light midpoint (min)', y_title: unitOf(sig), markers_only: true }));
+    }
+  }
+  if (charts.length) sheets.push({ name: 'Charts', kind: 'charts', description: 'Native Excel charts of the rates (read the plot-ready sheets; ' +
+    'n.d. cells plot as 0)', charts: charts.slice(0, 60) });
+  if (images && images.length) sheets.push({ name: 'Plots', kind: 'images', description: 'Chart images as shown in the app (PNG)', images });
+
+  const info = mimsInfoPairs(ctx).concat([
+    ['Regression', 'ordinary least-squares line over each interval (time in min): slope per min, R² of that fit'],
+    ['Slope basis for rates', 'calibrated and per-factor rates use the normalized-signal slope; the raw slope when the normalized fit failed'],
+    ['Intervals', intervals.length],
+    ['Photosynthesis mode', photoMode ? 'on' : 'off'],
+    ['Sign convention', MIMS_SIGN_CONVENTION],
+    ['Pairing rule', MIMS_PAIRING_RULE],
+    ['Calibration', calSignals.length ? calSignals.map(s => `${s}: ${mimsCalibrations[s].type}, a = ${mimsCalibrations[s].slope}, ` +
+      `unit ${mimsCalibrations[s].unit || 'r.u.'}`).join('; ') : 'none'],
+  ]).concat(mimsSampleFactorInfo()).concat([
+    ['ID columns', 'Group is blank (MIMS has no user groups); Sample = sample name in multiple-sample mode, blank otherwise; File = data file'],
+  ]);
+  return { tool: 'mims', dataset: ctx.dataset, filename: CyanoExport.filename('mims', `${ctx.dataset}_analyzed`), info, sheets };
+}
+
+function buildMimsDataSpec(ctx) {
+  return {
+    tool: 'mims', dataset: ctx.dataset, filename: CyanoExport.filename('mims', `${ctx.dataset}_data`),
+    info: mimsInfoPairs(ctx),
+    sheets: [{ name: 'Data', description: 'Time series: raw signals and signals normalized to the reference (drift-corrected); one row per scan',
+               ...buildMimsDataRows(ctx.model), freeze_cols: 2 }],
+  };
 }
 
 document.getElementById('download-xlsx').addEventListener('click', async function() {
   if (!mimsRawData.length) { alert('No data available for export.'); return; }
-
   const btn = this;
+  const label = btn.innerHTML;
   btn.disabled = true;
   btn.textContent = 'Exporting…';
-
   try {
-    const selectedModel = (document.querySelector('select[name="MIMS_model"]') || {}).value || 'HPR40';
-    const refField = document.getElementById('normalize-by-select').value;
-    const baseName = selectedFile ? selectedFile.name.replace(/\.[^/.]+$/, '') : 'MIMS_Analysis';
-
-    const dataRows = buildMimsDataRows(selectedModel);
-
-    const regressionRows = regressionResults.map(r => {
-      const row = { 'Selection #': r.selectionId };
-      // start_time / end_time are in minutes (xField 'min' for every parser)
-      if (selectedModel.includes('HPR40')) { row['Start Time (ms)'] = r.start_time_ms; row['End Time (ms)'] = r.end_time_ms; }
-      else { row['Start Time (s)'] = r.start_time * 60; row['End Time (s)'] = r.end_time * 60; }
-      row['Start Time (min)'] = typeof r.start_time === 'number' ? parseFloat(r.start_time.toFixed(2)) : '';
-      row['End Time (min)']   = typeof r.end_time   === 'number' ? parseFloat(r.end_time.toFixed(2))   : '';
-      row['Signal'] = r.signal;
-      if (photoMode) row['Condition'] = regressionConditions[r.selectionId] || '';
-      row['Slope Raw (per min)']        = typeof r.slopeRaw  === 'number' && !isNaN(r.slopeRaw)  ? r.slopeRaw  : null;
-      row['Slope Normalized (per min)'] = typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm) ? r.slopeNorm : null;
-      row['R2 Raw']        = typeof r.r2Raw  === 'number' && !isNaN(r.r2Raw)  ? r.r2Raw  : null;
-      row['R2 Normalized'] = typeof r.r2Norm === 'number' && !isNaN(r.r2Norm) ? r.r2Norm : null;
-      const cal = mimsCalibrations[r.signal];
-      // Per-factor rate: same recalcRate() as the on-screen table (single or multi-sample)
-      const rc = mimsNormFactor ? recalcRate(r) : null;
-      if (cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope)) {
-        const baseSlope = typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm) ? r.slopeNorm : r.slopeRaw;
-        if (typeof baseSlope === 'number' && !isNaN(baseSlope)) {
-          row[`Calibrated Rate (${cal.unit || 'r.u.'}/min)`] = baseSlope * cal.slope;
-          if (cal.type === 'points') row['Calibration R2'] = typeof cal.calR2 === 'number' ? cal.calR2 : null;
-          if (mimsNormFactor) row[`Calibrated Rate / ${mimsNormFactor.unit} / min`] = rc ? rc.value : null;
-        }
-      } else if (mimsNormFactor) {
-        const baseSlope = typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm) ? r.slopeNorm : r.slopeRaw;
-        if (typeof baseSlope === 'number' && !isNaN(baseSlope))
-          row[`Rate / ${mimsNormFactor.unit} / min`] = rc ? rc.value : null;
-      }
-      return row;
-    });
-
-    const calEntries = Object.entries(mimsCalibrations).filter(([, c]) => c && c.type !== 'none');
-    const calRows = [];
-    calEntries.forEach(([signal, cal]) => {
-      const base = {
-        'Signal': signal,
-        'Calibration Type': cal.type === 'manual' ? 'Manual (slope/intercept)' : 'Multi-point linear fit',
-        'Target Unit': cal.unit || '',
-        'Slope (unit / signal/min)': typeof cal.slope === 'number' ? cal.slope : null,
-        'Intercept': typeof cal.intercept === 'number' ? cal.intercept : null,
-      };
-      if (cal.type === 'points') { base['N Points'] = cal.nPoints || null; base['Calibration R2'] = typeof cal.calR2 === 'number' ? cal.calR2 : null; }
-      calRows.push(base);
-      if (cal.type === 'points' && Array.isArray(cal.points) && cal.points.length > 0) {
-        calRows.push({ 'Signal': '', 'Calibration Type': '--- Points used ---', 'Target Unit': 'Signal value', 'Slope (unit / signal/min)': cal.unit || 'Concentration' });
-        cal.points.forEach(([x, y]) => calRows.push({ 'Signal': '', 'Calibration Type': '', 'Target Unit': '', 'Slope (unit / signal/min)': x, 'Intercept': y }));
-      }
-    });
-
-    // --- Ensure all chart sections are rendered before capture ---
-    renderSlopeCharts();
-    renderPhotoRatePlots();
-    renderCalibratedPlots();
-    renderRecalcTab();
-    // Wait for two animation frames so requestAnimationFrame inside each render completes
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
-    // --- Collect chart images: one combined image per section ---
-    const CHART_W = 900, CHART_H = 420, COLS = 2;
-
-    // Stitch an array of base64 PNGs into one grid image.
-    // Uses explicit drawImage(img, x, y, w, h) so each chart occupies exactly
-    // CHART_W × CHART_H regardless of the PNG's native pixel dimensions.
-    const stitchImages = async (base64Array) => {
-      if (!base64Array.length) return null;
-      const cols = Math.min(COLS, base64Array.length);
-      const rowCount = Math.ceil(base64Array.length / cols);
-      const canvas = document.createElement('canvas');
-      canvas.width  = CHART_W * cols;
-      canvas.height = CHART_H * rowCount;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      for (let i = 0; i < base64Array.length; i++) {
-        const img = new Image();
-        await new Promise(resolve => { img.onload = resolve; img.src = 'data:image/png;base64,' + base64Array[i]; });
-        const cx = (i % cols) * CHART_W;
-        const cy = Math.floor(i / cols) * CHART_H;
-        ctx.drawImage(img, cx, cy, CHART_W, CHART_H);  // explicit target size prevents overflow
-      }
-      return canvas.toDataURL('image/png').split(',')[1];
-    };
-
-    // --- Capture raw + normalized plots (reset zoom to show all data and regression lines) ---
-    await Plotly.relayout('raw-plot-div',        { 'xaxis.autorange': true, 'yaxis.autorange': true });
-    await Plotly.relayout('normalized-plot-div', { 'xaxis.autorange': true, 'yaxis.autorange': true });
-    await new Promise(r => requestAnimationFrame(r));
-
-    const chartImages = []; // [{sheetName, base64, totalW, totalH}] — Data plots first
-    try {
-      const rawPng  = await Plotly.toImage(document.getElementById('raw-plot-div'),        { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
-      const normPng = await Plotly.toImage(document.getElementById('normalized-plot-div'), { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
-      const dataPlot = await stitchImages([rawPng.split(',')[1], normPng.split(',')[1]]);
-      if (dataPlot) chartImages.push({ sheetName: 'Data plots', base64: dataPlot, totalW: CHART_W * 2, totalH: CHART_H });
-    } catch(e) { /* skip if plot capture fails */ }
-
-    // --- Capture per-signal zoomed raw plots ---
-    if (mimsYFields.length > 0 && mimsRawData && mimsRawData.length > 0) {
-      const zoomedRawPngs = [];
-
-      for (const field of mimsYFields) {
-        const unit = mimsFieldUnits[field] || null;
-        const yAxisTitleRZ = unit ? `Signal (${unit})` : 'Signal (unit unknown)';
-
-        // Raw trace for this signal only
-        const sigRawTraces = [{
-          x: mimsRawData.map(row => row[mimsXField]),
-          y: mimsRawData.map(row => row[field]),
-          mode: 'lines',
-          name: field,
-          line: { width: 2, color: mimsFieldColors[field] || undefined }
-        }];
-
-        // Raw regression line traces (recompute intercept from data mean)
-        const sigRawRegs = regressionResults.filter(
-          r => r.signal === field && typeof r.slopeRaw === 'number' && !isNaN(r.slopeRaw)
-        );
-        for (const reg of sigRawRegs) {
-          const rawPts = mimsRawData
-            .filter(row => { const t = row[mimsXField]; return typeof t === 'number' && t >= reg.start_time && t <= reg.end_time; })
-            .map(row => (typeof row[field] === 'number' ? { x: row[mimsXField], y: row[field] } : null))
-            .filter(Boolean);
-          if (rawPts.length < 2) continue;
-          const xMeanR = rawPts.reduce((s, p) => s + p.x, 0) / rawPts.length;
-          const yMeanR = rawPts.reduce((s, p) => s + p.y, 0) / rawPts.length;
-          const interceptR = yMeanR - reg.slopeRaw * xMeanR;
-          sigRawTraces.push({
-            x: [reg.start_time, reg.end_time],
-            y: [reg.slopeRaw * reg.start_time + interceptR, reg.slopeRaw * reg.end_time + interceptR],
-            mode: 'lines',
-            name: `Sel ${reg.selectionId} fit`,
-            line: { dash: 'dot', width: 2, color: mimsFieldColors[field] || 'black' },
-            showlegend: false
-          });
-        }
-
-        // Determine x zoom range (same logic as normalized)
-        let xAxisRangeRZ = null;
-        if (currentZoomRange) {
-          xAxisRangeRZ = [currentZoomRange.x0, currentZoomRange.x1];
-        } else if (sigRawRegs.length > 0) {
-          const minT = Math.min(...sigRawRegs.map(r => r.start_time));
-          const maxT = Math.max(...sigRawRegs.map(r => r.end_time));
-          const pad  = Math.max(0.05 * (maxT - minT), 0.1);
-          xAxisRangeRZ = [minT - pad, maxT + pad];
-        }
-
-        // Compute y range for visible x data
-        let yAxisRangeRZ = null;
-        if (xAxisRangeRZ) {
-          let yMin3 = Infinity, yMax3 = -Infinity;
-          for (const trace of sigRawTraces) {
-            if (!trace.x || !trace.y) continue;
-            for (let i = 0; i < trace.x.length; i++) {
-              const xv = trace.x[i], yv = trace.y[i];
-              if (typeof yv !== 'number' || !isFinite(yv)) continue;
-              if (xv < xAxisRangeRZ[0] || xv > xAxisRangeRZ[1]) continue;
-              if (yv < yMin3) yMin3 = yv;
-              if (yv > yMax3) yMax3 = yv;
-            }
-          }
-          if (isFinite(yMin3) && isFinite(yMax3) && yMax3 >= yMin3) {
-            const ypadR = Math.max((yMax3 - yMin3) * 0.12, Math.abs(yMax3) * 0.02, 1e-30);
-            yAxisRangeRZ = [yMin3 - ypadR, yMax3 + ypadR];
-          }
-        }
-
-        // Off-screen temp div → plot → capture → destroy
-        const tempDivR = document.createElement('div');
-        tempDivR.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:900px;height:420px;';
-        document.body.appendChild(tempDivR);
-        try {
-          await Plotly.newPlot(tempDivR, sigRawTraces, {
-            title: { text: field, font: { size: 12 } },
-            xaxis: { title: 'Time (min)', ...(xAxisRangeRZ ? { range: xAxisRangeRZ } : { autorange: true }) },
-            yaxis: { title: yAxisTitleRZ, tickformat: '.1e', ...(yAxisRangeRZ ? { range: yAxisRangeRZ } : { autorange: true }) },
-            showlegend: true,
-            margin: { t: 45, r: 20, b: 50, l: 90 }
-          }, { responsive: false, staticPlot: true });
-          await new Promise(r => requestAnimationFrame(r));
-          const png = await Plotly.toImage(tempDivR, { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
-          zoomedRawPngs.push(png.split(',')[1]);
-        } catch(e) { /* skip this signal */ }
-        Plotly.purge(tempDivR);
-        document.body.removeChild(tempDivR);
-      }
-
-      if (zoomedRawPngs.length > 0) {
-        const zoomedRawCombined = await stitchImages(zoomedRawPngs);
-        if (zoomedRawCombined) {
-          const colsR = Math.min(COLS, zoomedRawPngs.length);
-          const rowsR = Math.ceil(zoomedRawPngs.length / colsR);
-          chartImages.push({ sheetName: 'Zoomed raw plots', base64: zoomedRawCombined, totalW: CHART_W * colsR, totalH: CHART_H * rowsR });
-        }
-      }
-    }
-
-    // --- Capture per-signal zoomed plots ---
-    if (mimsYFields.length > 0 && mimsRawData && mimsRawData.length > 0) {
-      const refField2 = document.getElementById('normalize-by-select').value;
-      const tpValue2  = parseFloat(document.getElementById('norm-timepoint').value);
-      let refRowIdx2 = 0, bestDiff2 = Infinity;
-      mimsRawData.forEach((row, i) => {
-        const d = Math.abs((row[mimsXField] || 0) - tpValue2);
-        if (d < bestDiff2) { bestDiff2 = d; refRowIdx2 = i; }
-      });
-      const refInitVal2 = mimsRawData[refRowIdx2] ? mimsRawData[refRowIdx2][refField2] : NaN;
-
-      if (typeof refInitVal2 === 'number' && refInitVal2 !== 0 && !isNaN(refInitVal2)) {
-        const zoomedPngs = [];
-
-        for (const field of mimsYFields) {
-          const unit = mimsFieldUnits[field] || null;
-          const yAxisTitleZ = unit ? `Drift-corrected signal (${unit})` : 'Drift-corrected signal (unit unknown)';
-
-          // Normalized trace for this signal only
-          const sigTraces = [{
-            x: mimsRawData.map(row => row[mimsXField]),
-            y: mimsRawData.map(row => {
-              const val = row[field], refVal = row[refField2];
-              return (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-                ? val / (refVal / refInitVal2) : null;
-            }),
-            mode: 'lines',
-            name: field,
-            line: { width: 2, color: mimsFieldColors[field] || undefined }
-          }];
-
-          // Regression line traces for this signal (recompute intercept from data mean)
-          const sigRegs = regressionResults.filter(
-            r => r.signal === field && typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)
-          );
-          for (const reg of sigRegs) {
-            const normPts = mimsRawData
-              .filter(row => { const t = row[mimsXField]; return typeof t === 'number' && t >= reg.start_time && t <= reg.end_time; })
-              .map(row => {
-                const val = row[field], refVal = row[refField2];
-                return (typeof val === 'number' && typeof refVal === 'number' && refVal !== 0)
-                  ? { x: row[mimsXField], y: val / (refVal / refInitVal2) } : null;
-              }).filter(Boolean);
-            if (normPts.length < 2) continue;
-            const xMean = normPts.reduce((s, p) => s + p.x, 0) / normPts.length;
-            const yMean = normPts.reduce((s, p) => s + p.y, 0) / normPts.length;
-            const intercept = yMean - reg.slopeNorm * xMean;
-            sigTraces.push({
-              x: [reg.start_time, reg.end_time],
-              y: [reg.slopeNorm * reg.start_time + intercept, reg.slopeNorm * reg.end_time + intercept],
-              mode: 'lines',
-              name: `Sel ${reg.selectionId} fit`,
-              line: { dash: 'dot', width: 2, color: mimsFieldColors[field] || 'black' },
-              showlegend: false
-            });
-          }
-
-          // Determine x zoom range
-          let xAxisRangeZ = null;
-          if (currentZoomRange) {
-            xAxisRangeZ = [currentZoomRange.x0, currentZoomRange.x1];
-          } else if (sigRegs.length > 0) {
-            const minT = Math.min(...sigRegs.map(r => r.start_time));
-            const maxT = Math.max(...sigRegs.map(r => r.end_time));
-            const pad  = Math.max(0.05 * (maxT - minT), 0.1);
-            xAxisRangeZ = [minT - pad, maxT + pad];
-          }
-
-          // Compute y range for visible x data (avoids whitespace from off-screen points)
-          let yAxisRangeZ = null;
-          if (xAxisRangeZ) {
-            let yMin2 = Infinity, yMax2 = -Infinity;
-            for (const trace of sigTraces) {
-              if (!trace.x || !trace.y) continue;
-              for (let i = 0; i < trace.x.length; i++) {
-                const xv = trace.x[i], yv = trace.y[i];
-                if (typeof yv !== 'number' || !isFinite(yv)) continue;
-                if (xv < xAxisRangeZ[0] || xv > xAxisRangeZ[1]) continue;
-                if (yv < yMin2) yMin2 = yv;
-                if (yv > yMax2) yMax2 = yv;
-              }
-            }
-            if (isFinite(yMin2) && isFinite(yMax2) && yMax2 >= yMin2) {
-              const ypad = Math.max((yMax2 - yMin2) * 0.12, Math.abs(yMax2) * 0.02, 1e-30);
-              yAxisRangeZ = [yMin2 - ypad, yMax2 + ypad];
-            }
-          }
-
-          // Off-screen temp div → plot → capture → destroy
-          const tempDiv = document.createElement('div');
-          tempDiv.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:900px;height:420px;';
-          document.body.appendChild(tempDiv);
-          try {
-            await Plotly.newPlot(tempDiv, sigTraces, {
-              title: { text: field, font: { size: 12 } },
-              xaxis: { title: 'Time (min)', ...(xAxisRangeZ ? { range: xAxisRangeZ } : { autorange: true }) },
-              yaxis: { title: yAxisTitleZ, tickformat: '.1e', ...(yAxisRangeZ ? { range: yAxisRangeZ } : { autorange: true }) },
-              showlegend: true,
-              margin: { t: 45, r: 20, b: 50, l: 90 }
-            }, { responsive: false, staticPlot: true });
-            await new Promise(r => requestAnimationFrame(r));
-            const png = await Plotly.toImage(tempDiv, { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
-            zoomedPngs.push(png.split(',')[1]);
-          } catch(e) { /* skip this signal */ }
-          Plotly.purge(tempDiv);
-          document.body.removeChild(tempDiv);
-        }
-
-        if (zoomedPngs.length > 0) {
-          const zoomedCombined = await stitchImages(zoomedPngs);
-          if (zoomedCombined) {
-            const cols2 = Math.min(COLS, zoomedPngs.length);
-            const rows2 = Math.ceil(zoomedPngs.length / cols2);
-            chartImages.push({ sheetName: 'Zoomed plots', base64: zoomedCombined, totalW: CHART_W * cols2, totalH: CHART_H * rows2 });
-          }
-        }
-      }
-    }
-
-    const chartSections = [
-      { id: 'slope-charts-section',      sheetName: 'Slope plots' },
-      { id: 'photo-rates-plots-section', sheetName: 'Photo rate plots' },
-      { id: 'calibrated-plots-section',  sheetName: 'Calibrated plots' },
-      { id: 'recalc-section',            sheetName: 'Recalculated plots' }
-    ];
-    for (const { id, sheetName } of chartSections) {
-      const sec = document.getElementById(id);
-      if (!sec) continue;
-      const plots = sec.querySelectorAll('.js-plotly-plot');
-      if (!plots.length) continue;
-      const pngList = [];
-      for (const plotDiv of plots) {
-        try {
-          // scale:1 → PNG is exactly CHART_W×CHART_H px; no mismatch when drawing on canvas
-          const png = await Plotly.toImage(plotDiv, { format: 'png', width: CHART_W, height: CHART_H, scale: 1 });
-          pngList.push(png.split(',')[1]);
-        } catch(e) { /* skip if toImage fails */ }
-      }
-      if (!pngList.length) continue;
-      const combined = await stitchImages(pngList);
-      if (combined) {
-        const cols = Math.min(COLS, pngList.length);
-        const rowCount = Math.ceil(pngList.length / cols);
-        chartImages.push({ sheetName, base64: combined, totalW: CHART_W * cols, totalH: CHART_H * rowCount });
-      }
-    }
-
-    // --- Build ExcelJS workbook ---
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'MIMS App';
-    workbook.created = new Date();
-
-    const sanitizeCell = v => {
-      if (v === null || v === undefined) return null;
-      if (typeof v === 'number' && (!isFinite(v) || isNaN(v))) return null;
-      return v;
-    };
-
-    const addDataSheet = (name, rows) => {
-      if (!rows.length) return;
-      const ws = workbook.addWorksheet(name);
-      // Collect all unique headers from ALL rows (not just row[0]) to catch
-      // calibrated columns that may only appear in some rows
-      const headerSet = new Set();
-      rows.forEach(r => Object.keys(r).forEach(k => headerSet.add(k)));
-      const headers = [...headerSet];
-      ws.addRow(headers).font = { bold: true };
-      rows.forEach(r => ws.addRow(headers.map(h => sanitizeCell(r[h]))));
-      ws.columns.forEach((col, i) => {
-        const maxLen = Math.min(40, Math.max(headers[i].length, ...rows.map(r => String(r[headers[i]] ?? '').length)));
-        col.width = maxLen + 2;
-      });
-    };
-
-    addDataSheet('Data', dataRows);
-    addDataSheet('Regression Table', regressionRows);
-    if (calRows.length) addDataSheet('Calibration', calRows);
-
-    // Photosynthesis rates sheet (if any light regressions exist)
-    const photoLights = regressionResults.filter(r => regressionConditions[r.selectionId] === 'light');
-    if (photoLights.length > 0) {
-      const photoDarks = regressionResults.filter(r => regressionConditions[r.selectionId] === 'dark');
-      const photoRows = [];
-      const uniqueSigsPhoto = [...new Set(photoLights.map(r => r.signal))];
-      uniqueSigsPhoto.forEach(signal => {
-        const sigLights = photoLights.filter(r => r.signal === signal);
-        const sigDarks  = photoDarks.filter(r => r.signal === signal);
-        const cal = mimsCalibrations[signal];
-        const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-        const baseSlope = r => (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
-
-        sigLights.forEach(light => {
-          const lMid = (light.start_time + light.end_time) / 2;
-          const paired = sigDarks.length > 0 ? sigDarks.reduce((best, d) =>
-            Math.abs((d.start_time + d.end_time) / 2 - lMid) < Math.abs((best.start_time + best.end_time) / 2 - lMid) ? d : best) : null;
-          const ls = baseSlope(light);
-          const ds = paired ? baseSlope(paired) : null;
-          const net   = ls;
-          const resp  = ds != null ? ds : null;
-          const gross = ds != null ? ls - ds : null;
-          const row = {
-            'Signal': signal,
-            'Light #': light.selectionId,
-            'Light start (min)': parseFloat(light.start_time.toFixed(2)),
-            'Light end (min)':   parseFloat(light.end_time.toFixed(2)),
-            'Dark #': paired ? paired.selectionId : '',
-            'Net slope, measured in light (r.u./min)':   typeof net   === 'number' ? net   : null,
-            'Resp. slope, measured in dark (r.u./min)': typeof resp  === 'number' ? resp  : null,
-            'Gross slope, light-dark (r.u./min)': typeof gross === 'number' ? gross : null,
-          };
-          if (hasCal) {
-            const u = cal.unit || 'r.u.';
-            row[`Net (${u}/min)`]   = typeof net   === 'number' ? net   * cal.slope : null;
-            row[`Resp. (${u}/min)`] = typeof resp  === 'number' ? resp  * cal.slope : null;
-            row[`Gross (${u}/min)`] = typeof gross === 'number' ? gross * cal.slope : null;
-          }
-          if (mimsNormFactor) {
-            const nfu = mimsNormFactor.unit;
-            // Same helper as the on-screen Photosynthesis Rates table
-            const rc = photoRecalcRates(signal, light, net, resp, gross);
-            row[`Net / ${nfu} / min`]   = rc ? rc.net   : null;
-            row[`Resp. / ${nfu} / min`] = rc ? rc.resp  : null;
-            row[`Gross / ${nfu} / min`] = rc ? rc.gross : null;
-            if (mimsNormFactor.mode === 'multi') row['Sample'] = rc ? (rc.sampleName || '') : '';
-          }
-          photoRows.push(row);
-        });
-      });
-      if (photoRows.length > 0) addDataSheet('Photosynthesis Rates', photoRows);
-    }
-
-    // Recalculated rates sheet (if normalization factor is active)
-    if (mimsNormFactor) {
-      const isMultiNorm = mimsNormFactor.mode === 'multi';
-
-      // Per-regression recalculated slopes
-      const recalcSlopeRows = regressionResults.map(r => {
-        const rc   = recalcRate(r);
-        const cond = regressionConditions[r.selectionId] || '';
-        const row  = {
-          'Signal':      r.signal,
-          'Selection #': r.selectionId,
-          'Start (min)': parseFloat(r.start_time.toFixed(2)),
-          'End (min)':   parseFloat(r.end_time.toFixed(2)),
-          'Condition':   cond,
-        };
-        if (isMultiNorm) row['Sample'] = rc ? (rc.sampleName || '') : '';
-        row['Recalc. rate'] = sanitizeCell(rc ? rc.value : null);
-        row['Unit']         = rc ? rc.unit : '';
-        return row;
-      });
-      addDataSheet('Recalculated Slopes', recalcSlopeRows);
-
-      // Recalculated photosynthesis rates (calibrated signals only, if photoMode)
-      if (photoMode) {
-        const rcLights = regressionResults.filter(r => regressionConditions[r.selectionId] === 'light');
-        const rcDarks  = regressionResults.filter(r => regressionConditions[r.selectionId] === 'dark');
-        const rcPhotoRows = [];
-        [...new Set(rcLights.map(r => r.signal))].forEach(signal => {
-          const cal = mimsCalibrations[signal];
-          const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-          if (!hasCal) return; // recalculated photo rates only meaningful for calibrated signals
-          rcLights.filter(r => r.signal === signal).forEach(light => {
-            const lMid   = (light.start_time + light.end_time) / 2;
-            const paired = rcDarks.filter(r => r.signal === signal).length > 0
-              ? rcDarks.filter(r => r.signal === signal).reduce((best, d) =>
-                  Math.abs((d.start_time + d.end_time) / 2 - lMid) <
-                  Math.abs((best.start_time + best.end_time) / 2 - lMid) ? d : best)
-              : null;
-            // Same helper (and same rule: the LIGHT regression's sample factor for
-            // net, resp and gross) as the on-screen table and 'Photosynthesis Rates'.
-            const baseSlope = r => (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
-            const ls      = baseSlope(light);
-            const ds      = paired ? baseSlope(paired) : null;
-            const rcLight = photoRecalcRates(signal, light, ls, ds, ds != null ? ls - ds : null);
-            const net     = rcLight ? rcLight.net   : null;
-            const resp    = rcLight ? rcLight.resp  : null;
-            const gross   = rcLight ? rcLight.gross : null;
-            const unit    = rcLight ? rcLight.unit  : '';
-            const row = {
-              'Signal':            signal,
-              'Light #':           light.selectionId,
-              'Light start (min)': parseFloat(light.start_time.toFixed(2)),
-              'Light end (min)':   parseFloat(light.end_time.toFixed(2)),
-              'Dark #':            paired ? paired.selectionId : '',
-            };
-            if (isMultiNorm) row['Sample'] = rcLight ? (rcLight.sampleName || '') : '';
-            row['Net rate (measured in light)']   = sanitizeCell(net);
-            row['Resp. rate (measured in dark)'] = sanitizeCell(resp);
-            row['Gross rate (light-dark)'] = sanitizeCell(gross);
-            row['Unit']       = unit;
-            rcPhotoRows.push(row);
-          });
-        });
-        if (rcPhotoRows.length > 0) addDataSheet('Recalculated Photo Rates', rcPhotoRows);
-      }
-    }
-
-    // Add chart image sheets (one combined image per section)
-    // Use tl+br two-cell anchor (more reliable than ext in ExcelJS)
-    // Excel default column width ≈ 72px, default row height ≈ 20px
-    const COL_PX = 72, ROW_PX = 20;
-    for (const { sheetName, base64, totalW, totalH } of chartImages) {
-      const ws = workbook.addWorksheet(sheetName);
-      const imageId = workbook.addImage({ base64, extension: 'png' });
-      const brCol = Math.ceil(totalW / COL_PX) + 1;
-      const brRow = Math.ceil(totalH / ROW_PX) + 1;
-      ws.addImage(imageId, { tl: { col: 0, row: 0 }, br: { col: brCol, row: brRow } });
-    }
-
-    // Write and download
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `${baseName}_analyzed.xlsx`; a.click();
-    URL.revokeObjectURL(url);
-
+    const ctx = mimsExportContext();
+    const images = await mimsCaptureChartImages();
+    await CyanoExport.download(buildMimsAnalyzedSpec(ctx, images));
   } catch (err) {
     console.error('XLSX export error:', err);
     alert('Export failed: ' + err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Download summary .XLSX file';
+    btn.innerHTML = label;
   }
 });
 
 // ======================
-// 9b) Early data-only XLSX export (no regression sheet)
+// 9b) Early data-only XLSX export (no regression sheets)
 // ======================
-document.getElementById('download-early-xlsx').addEventListener('click', function() {
+document.getElementById('download-early-xlsx').addEventListener('click', async function() {
   if (!mimsRawData.length) { alert('No data available for export.'); return; }
-  const wb = XLSX.utils.book_new();
-  wb.Props = { Title: 'MIMS Data Export', Author: 'MIMS App', CreatedDate: new Date() };
-  const selectedModel = (document.querySelector('select[name="MIMS_model"]') || {}).value || 'HPR40';
-  const dataSheet = buildMimsDataRows(selectedModel);
-
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dataSheet), 'Data');
-  const baseName = selectedFile ? selectedFile.name.replace(/\.[^/.]+$/, '') : 'MIMS_Data';
-  XLSX.writeFile(wb, `${baseName}_data.xlsx`);
+  const btn = this;
+  const label = btn.innerHTML;
+  btn.disabled = true;
+  try {
+    await CyanoExport.download(buildMimsDataSpec(mimsExportContext()));
+  } catch (err) {
+    console.error('XLSX export error:', err);
+    alert('Export failed: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = label;
+  }
 });
 // ======================
 // 10) Photosynthesis rate calculation
@@ -1667,68 +1665,8 @@ function renderPhotoRates() {
     return;
   }
 
-  const uniqueSignals = [...new Set(regressionResults.map(r => r.signal))];
-  const lights = regressionResults.filter(r => regressionConditions[r.selectionId] === 'light');
-  const darks  = regressionResults.filter(r => regressionConditions[r.selectionId] === 'dark');
-
-  if (lights.length === 0 && darks.length === 0) {
-    section.innerHTML = '';
-    return;
-  }
-
-  // For each signal, pair each light with the nearest dark by midpoint time
-  const rows = [];
-  uniqueSignals.forEach(signal => {
-    const sigLights = lights.filter(r => r.signal === signal);
-    const sigDarks  = darks.filter(r => r.signal === signal);
-
-    sigLights.forEach(light => {
-      const lMid = (light.start_time + light.end_time) / 2;
-      // Find nearest dark
-      let paired = null;
-      if (sigDarks.length > 0) {
-        paired = sigDarks.reduce((best, d) => {
-          const dMid = (d.start_time + d.end_time) / 2;
-          const bestMid = (best.start_time + best.end_time) / 2;
-          return Math.abs(dMid - lMid) < Math.abs(bestMid - lMid) ? d : best;
-        });
-      }
-
-      const base = (s) => (typeof s.slopeNorm === 'number' && !isNaN(s.slopeNorm)) ? s.slopeNorm : s.slopeRaw;
-      const lightSlope = base(light);
-      const darkSlope  = paired ? base(paired) : null;
-
-      // Net = light slope; Resp = dark slope; Gross = light − dark
-      const net   = lightSlope;
-      const resp  = darkSlope != null ? darkSlope : null;
-      const gross = darkSlope != null ? lightSlope - darkSlope : null;
-
-      // Calibrated equivalents
-      const cal = mimsCalibrations[signal];
-      const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-      const toReal = v => (hasCal && v != null) ? v * cal.slope : null;
-
-      rows.push({ signal, light, paired,
-        net, resp, gross,
-        netCal: toReal(net), respCal: toReal(resp), grossCal: toReal(gross),
-        unit: hasCal ? (cal.unit || 'r.u.') : null });
-    });
-
-    // Dark-only entries (no matching light) — show respiration alone
-    if (sigLights.length === 0) {
-      sigDarks.forEach(dark => {
-        const darkSlope = (typeof dark.slopeNorm === 'number' && !isNaN(dark.slopeNorm)) ? dark.slopeNorm : dark.slopeRaw;
-        const resp = darkSlope;
-        const cal = mimsCalibrations[signal];
-        const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-        const toReal = v => (hasCal && v != null) ? v * cal.slope : null;
-        rows.push({ signal, light: null, paired: dark,
-          net: null, resp, gross: null,
-          netCal: null, respCal: toReal(resp), grossCal: null,
-          unit: hasCal ? (cal.unit || 'r.u.') : null });
-      });
-    }
-  });
+  // Same rows as the 'Photosynthesis' export sheet (single computation: mimsPhotoRows)
+  const rows = mimsPhotoRows();
 
   if (rows.length === 0) {
     section.innerHTML = '';
@@ -1739,9 +1677,6 @@ function renderPhotoRates() {
   const hasNorm   = mimsNormFactor != null;
   const nfUnit    = hasNorm ? mimsNormFactor.unit : '';
   const fmtSlope  = v => (v != null && typeof v === 'number' && !isNaN(v)) ? v.toExponential(3) : '—';
-
-  const photoRecalc = (r, netVal, respVal, grossVal) =>
-    photoRecalcRates(r.signal, r.light || r.paired, netVal, respVal, grossVal);
 
   let html = `
   <p class="text-muted small mb-2">
@@ -1773,7 +1708,7 @@ function renderPhotoRates() {
     const lId   = r.light  ? `#${r.light.selectionId}`   : '—';
     const dId   = r.paired ? `#${r.paired.selectionId}`  : '—';
     const calUnit = r.unit || '—';
-    const rc = photoRecalc(r, r.net, r.resp, r.gross);
+    const rc = r.rc;
     html += `
       <tr>
         <td><strong>${r.signal}</strong></td>
@@ -2570,13 +2505,11 @@ function getSampleForRegression(r) {
 function recalcRate(r) {
   const sample = getSampleForRegression(r);
   if (!sample) return null;
-  const cal = mimsCalibrations[r.signal];
-  const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
-  const s = (typeof r.slopeNorm === 'number' && !isNaN(r.slopeNorm)) ? r.slopeNorm : r.slopeRaw;
+  const cal = mimsActiveCal(r.signal);
+  const s = mimsBaseSlope(r);
   if (typeof s !== 'number' || isNaN(s)) return null;
-  const base = hasCal ? s * cal.slope : s;
-  const rateUnit = hasCal ? `${cal.unit || 'r.u.'} / ${sample.unit} / min` : `r.u. / ${sample.unit} / min`;
-  return { value: base / sample.value, unit: rateUnit, sampleName: sample.name };
+  const base = cal ? s * cal.slope : s;
+  return { value: base / sample.value, unit: mimsPerFactorUnit(r.signal), sampleName: sample.name };
 }
 
 // Recalculated (per-factor) photosynthesis rates for one light/dark row.
@@ -2588,13 +2521,11 @@ function photoRecalcRates(signal, refReg, netVal, respVal, grossVal) {
   if (!mimsNormFactor || !refReg) return null;
   const sample = getSampleForRegression(refReg);
   if (!sample) return null;
-  const cal = mimsCalibrations[signal];
-  const hasCal = cal && cal.type !== 'none' && typeof cal.slope === 'number' && !isNaN(cal.slope);
+  const cal = mimsActiveCal(signal);
   const toRC = v => (v != null && typeof v === 'number' && !isNaN(v))
-    ? ((hasCal ? v * cal.slope : v) / sample.value)
+    ? ((cal ? v * cal.slope : v) / sample.value)
     : null;
-  const rcUnit = hasCal ? `${cal.unit || 'r.u.'} / ${sample.unit} / min` : `r.u. / ${sample.unit} / min`;
-  return { net: toRC(netVal), resp: toRC(respVal), gross: toRC(grossVal), unit: rcUnit, sampleName: sample.name };
+  return { net: toRC(netVal), resp: toRC(respVal), gross: toRC(grossVal), unit: mimsPerFactorUnit(signal), sampleName: sample.name };
 }
 
 // ======================

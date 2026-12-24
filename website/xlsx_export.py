@@ -41,6 +41,7 @@ are blank (not applicable), otherwise 'n.d.'.
 import base64
 import binascii
 import io
+from copy import copy
 import math
 import re
 import statistics
@@ -207,6 +208,13 @@ def _norm_columns(columns):
     return out
 
 
+def normalize_columns(columns):
+    """Public: column specs as the builder sees them, dicts with key, label, unit, header
+    ('label (unit)'), fmt, type and id. For code that writes the same table elsewhere
+    (e.g. the OJIP CSV), so headers never differ from the workbook."""
+    return _norm_columns(columns)
+
+
 def _row_values(row, cols):
     if isinstance(row, dict):
         return [row.get(c['key']) for c in cols]
@@ -315,8 +323,24 @@ def _group_stats_sheet(sh, tables):
 
 # ── sheet writers (write-only workbook: low memory for large exports) ──────────
 
+def _is_eq_text(v):
+    return type(v) is str and v[:1] == '='
+
+
+def _text_cell(ws, v):
+    """Text starting with '=' as a text cell: openpyxl would write it as a formula, which Excel
+    rejects ("Removed records: Formula from /xl/worksheets/sheetN.xml"). Other values unchanged."""
+    if not _is_eq_text(v):
+        return v
+    c = WriteOnlyCell(ws, value=v)
+    c.data_type = 's'
+    return c
+
+
 def _styled(ws, value, font=None, fill=None, fmt=None, align=None):
     c = WriteOnlyCell(ws, value=value)
+    if _is_eq_text(value):
+        c.data_type = 's'
     if font is not None:
         c.font = font
     if fill is not None:
@@ -359,7 +383,22 @@ def _write_table(ws, cols, rows, freeze_cols=None, block_by=None):
             for c in cols]
     block_idx = next((j for j, c in enumerate(cols) if c['key'] == block_by), None) if block_by else None
     shade, last_block, first = True, None, True     # first block unshaded, then alternate
-    plain = block_idx is None and not any(fmts)
+    plain = (block_idx is None and not any(fmts)
+             and not any(_is_eq_text(v) for r in rows for v in r))
+    # Registering a style per cell is slow (~80 µs); style one template cell per
+    # (number format, fill) pair and copy its style array onto each value's cell.
+    styles = {}
+
+    def styled(v, fmt, fill):
+        key = (fmt, fill is not None)
+        if key not in styles:
+            styles[key] = _styled(ws, None, fill=fill, fmt=fmt)._style
+        c = WriteOnlyCell(ws, value=v)
+        c._style = copy(styles[key])
+        if _is_eq_text(v):
+            c.data_type = 's'
+        return c
+
     for r in rows:
         if plain:
             ws.append(r)
@@ -370,14 +409,14 @@ def _write_table(ws, cols, rows, freeze_cols=None, block_by=None):
         out = []
         for v, fmt in zip(r, fmts):
             fmt_v = fmt if (fmt and (_is_num(v) or isinstance(v, (datetime, date)))) else None
-            out.append(_styled(ws, v, fill=fill, fmt=fmt_v) if (fill or fmt_v) else v)
+            out.append(styled(v, fmt_v, fill) if (fill or fmt_v) else _text_cell(ws, v))
         ws.append(out)
 
 
 def _write_text(ws, lines):
     ws.column_dimensions['A'].width = 120
     for line in lines or []:
-        ws.append([to_cell(str(line), 'text')])
+        ws.append([_text_cell(ws, to_cell(str(line), 'text'))])
 
 
 def _decode_image(b64):
@@ -433,7 +472,7 @@ def _write_info(ws, spec, sheet_list, now):
         rows.append([f'Sheet: {name}', desc or ''])
     wrap = Alignment(wrap_text=True, vertical='top')
     for k, v in rows:
-        ws.append([k, _styled(ws, v if v != '' else None, align=wrap)])
+        ws.append([_text_cell(ws, k), _styled(ws, v if v != '' else None, align=wrap)])
 
 
 # ── native Excel charts ─────────────────────────────────────────────────────

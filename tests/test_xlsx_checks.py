@@ -49,6 +49,7 @@ def test_good_workbook_passes_strict():
     (lambda wb: wb['Parameters_by_pulse'].cell(2, 5, 'ERROR: fit'), 'text in numeric column'),
     (lambda wb: wb['Parameters_by_pulse'].insert_rows(3), 'blank rows inside table'),
     (lambda wb: wb['Parameters_by_pulse'].merge_cells('A2:A3'), 'merged cells'),
+    (lambda wb: wb['Parameters_by_pulse'].cell(2, 1, '====='), 'formula cells'),
     (lambda wb: wb['Parameters_by_pulse'].cell(1, 2, 'Pulse'), 'duplicate headers'),
     (lambda wb: setattr(wb['Parameters_by_pulse'], 'freeze_panes', None), 'not frozen'),
     (lambda wb: wb['Parameters_by_pulse'].delete_cols(3), "missing ID columns ['Group']"),

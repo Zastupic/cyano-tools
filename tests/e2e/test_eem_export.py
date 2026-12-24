@@ -1,6 +1,6 @@
 """
-E2E tests for the EEM / 77 K spectra .xlsx export (buildWorkbook in
-js_ex_em_spectra_analysis.js).
+E2E tests for the EEM / 77 K spectra .xlsx export (buildExportSpec in
+js_ex_em_spectra_analysis.js → shared server builder, export redesign Phase 2).
 
 Bug 1 — 'Params - Gauss Deconv' and the per-preset 'Deconv Ex…' sheets took
 peak column headers from the FIRST fitted sample but wrote every sample's
@@ -9,12 +9,18 @@ adjusted fit, or a custom peak list) therefore had values under the wrong
 peak's header. Columns must be matched by peak label.
 
 Bug 2 — a duplicate excitation/emission wavelength (e.g. Ex 440 entered twice)
-produced two sheets named 'Em@Ex440'; SheetJS throws on duplicate sheet names
+produced two sheets named 'Em@Ex440'; SheetJS threw on duplicate sheet names
 and the whole export failed.
+
+Phase 2 (2026-12-23) moved the export to the shared builder: the spectra sheets are
+now 'Em_Ex440' / 'Ex_Em689', and the per-sample Gauss columns became the long tables
+'Gauss_peaks_long' (one row per sample × peak, matched by label) and 'Gauss_fits'
+(R², family sums). The tests below check the same two properties on that layout.
 """
 
 import io
 import math
+import re
 
 import openpyxl
 import pytest
@@ -54,22 +60,24 @@ def _load_example(page, ex=None, em=None):
 def _download_xlsx(page):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    with page.expect_download(timeout=30000) as dl:
+    with page.expect_download(timeout=300000) as dl:
         page.evaluate("downloadXLSX()")
     with open(dl.value.path(), "rb") as fh:
         data = fh.read()
     assert not errors, errors
-    assert dl.value.suggested_filename == "EEM_analysis.xlsx"
+    assert re.fullmatch(r"eem_.+_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx", dl.value.suggested_filename), \
+        dl.value.suggested_filename
     return openpyxl.load_workbook(io.BytesIO(data), data_only=True)
 
 
-def _sheet_aoa(page, name):
-    return page.evaluate(
-        """(name) => {
-            const wb = buildWorkbook();
-            if (!wb.Sheets[name]) return null;
-            return XLSX.utils.sheet_to_json(wb.Sheets[name], {header: 1, defval: ''});
-        }""", name)
+def _sheet_rows(page, name):
+    """Rows (dicts by header) of one sheet of the real download, or None."""
+    wb = _download_xlsx(page)
+    if name not in wb.sheetnames:
+        return None
+    it = wb[name].iter_rows(values_only=True)
+    header = list(next(it))
+    return [dict(zip(header, r)) for r in it]
 
 
 # ── Bug 2: duplicate wavelengths ───────────────────────────────────────────
@@ -84,7 +92,7 @@ def test_duplicate_wavelength_inputs_are_deduplicated_and_export_succeeds(page):
     wb = _download_xlsx(page)
     names = wb.sheetnames
     assert len(names) == len(set(names)), names
-    assert "Em@Ex440" in names and "Ex@Em689" in names
+    assert "Em_Ex440" in names and "Ex_Em689" in names
 
 
 def test_reextract_with_duplicate_wavelengths_export_succeeds(page):
@@ -98,7 +106,7 @@ def test_reextract_with_duplicate_wavelengths_export_succeeds(page):
     wb = _download_xlsx(page)
     names = wb.sheetnames
     assert len(names) == len(set(names)), names
-    assert names.count("Em@Ex440") == 1
+    assert names.count("Em_Ex440") == 1
 
 
 def test_build_workbook_guards_against_duplicate_sheet_names(page):
@@ -108,10 +116,13 @@ def test_build_workbook_guards_against_duplicate_sheet_names(page):
         """() => {
             eemData.ex_wls = eemData.ex_wls.concat(eemData.ex_wls);
             eemData.em_wls = eemData.em_wls.concat(eemData.em_wls);
-            return buildWorkbook().SheetNames;
+            return buildExportSpec().sheets.map(s => s.name);
         }""")
     assert len(names) == len(set(names)), names
-    assert "Em@Ex440" in names
+    assert "Em_Ex440" in names
+    wb = _download_xlsx(page)
+    assert len(wb.sheetnames) == len(set(wb.sheetnames)), wb.sheetnames
+    assert wb.sheetnames.count("Em_Ex440") == 1
 
 
 # ── Bug 1: Gaussian deconvolution columns matched by label ─────────────────
@@ -152,78 +163,60 @@ def _inject_fits(page):
     return files
 
 
-def _row_by_sample(aoa, fname, start=1):
-    for r in aoa[start:]:
-        if r and r[0] == fname:
-            return r
-    raise AssertionError(f"no row for {fname}")
+def _peak_key(page, lbl, mu, seen):
+    if lbl is None:
+        lbl = page.evaluate("(mu) => deconvPeakLabel(mu)", mu)
+    seen[lbl] = seen.get(lbl, 0) + 1
+    return lbl if seen[lbl] == 1 else f"{lbl} #{seen[lbl]}"
 
 
 def test_gauss_params_sheet_maps_peak_areas_by_label(page):
     _load_example(page)
     files = _inject_fits(page)
-    aoa = _sheet_aoa(page, "Params - Gauss Deconv")
-    assert aoa is not None
-    header = aoa[0]
-    assert len(header) == len(set(header)), header
+    rows = _sheet_rows(page, "Gauss_peaks_long")
+    assert rows is not None
+    fits = {r["Sample"]: r for r in _sheet_rows(page, "Gauss_fits") if r["Preset"] == "Ex 440"}
 
     for fname, fit in zip(files, FITS):
-        row = dict(zip(header, _row_by_sample(aoa, fname)))
-        seen = {}
-        own_cols = set()
+        own = [r for r in rows if r["Sample"] == fname and r["Preset"] == "Ex 440"]
+        by_peak = {r["Peak"]: r for r in own}
+        assert len(by_peak) == len(own), [r["Peak"] for r in own]   # one row per peak key
+        seen, own_keys = {}, set()
         for lbl, mu, a, s in fit:
-            if lbl is None:
-                lbl = page.evaluate("(mu) => deconvPeakLabel(mu)", mu)
-            seen[lbl] = seen.get(lbl, 0) + 1
-            key = lbl if seen[lbl] == 1 else f"{lbl} #{seen[lbl]}"
-            col = f"Ex 440 {key} Area"
-            own_cols.add(col)
-            assert col in header, (col, header)
-            assert row[col] == pytest.approx(_area(a, s), rel=1e-9), (fname, col)
-        # Peaks this sample does not have must be blank, not someone else's value
-        for col in header:
-            if col.endswith(" Area") and col not in own_cols:
-                assert row[col] == "", (fname, col, row[col])
+            key = _peak_key(page, lbl, mu, seen)
+            own_keys.add(key)
+            assert key in by_peak, (fname, key, list(by_peak))
+            assert by_peak[key]["Area (a.u.)"] == pytest.approx(_area(a, s), rel=1e-9), (fname, key)
+        # Peaks this sample does not have get no row (never someone else's value)
+        assert set(by_peak) == own_keys, (fname, set(by_peak) ^ own_keys)
 
     # Family sums are computed from the sample's own labels
-    row1 = dict(zip(header, _row_by_sample(aoa, files[1])))
-    assert row1["Ex 440 PSII (sum)"] == pytest.approx(
+    assert fits[files[1]]["PSII area sum (a.u.)"] == pytest.approx(
         _area(30.0, 4.5) + _area(20.0, 5.5), rel=1e-9)
-    assert row1["Ex 440 PSI (sum)"] == pytest.approx(_area(40.0, 8.0), rel=1e-9)
-    row2 = dict(zip(header, _row_by_sample(aoa, files[2])))
-    assert row2["Ex 440 PSI (sum)"] == pytest.approx(
+    assert fits[files[1]]["PSI area sum (a.u.)"] == pytest.approx(_area(40.0, 8.0), rel=1e-9)
+    assert fits[files[2]]["PSI area sum (a.u.)"] == pytest.approx(
         _area(400.0, 9.0) + _area(800.0, 7.0), rel=1e-9)
 
-    # Preset peaks keep their canonical order at the front of the header
-    area_cols = [h for h in header if h.endswith(" Area")]
-    assert area_cols[:4] == ["Ex 440 PBS tail Area", "Ex 440 CP43 Area",
-                             "Ex 440 CP47 Area", "Ex 440 PSI Area"]
+    # Preset peaks keep their canonical order
+    first = [r["Peak"] for r in rows if r["Sample"] == files[0] and r["Preset"] == "Ex 440"]
+    assert first == ["PBS tail", "CP43", "CP47", "PSI"]
 
 
 def test_deconv_preset_sheet_maps_peaks_by_label(page):
     _load_example(page)
     files = _inject_fits(page)
-    aoa = _sheet_aoa(page, "Deconv Ex440")
-    assert aoa is not None
-    header = aoa[0]
-    assert len(header) == len(set(header)), header
+    rows = _sheet_rows(page, "Gauss_peaks_long")
+    assert rows is not None
 
     for fname, fit in zip(files, FITS):
-        row = dict(zip(header, _row_by_sample(aoa, fname)))
-        seen = {}
-        own = set()
+        by_peak = {r["Peak"]: r for r in rows if r["Sample"] == fname and r["Preset"] == "Ex 440"}
+        seen, own = {}, set()
         for lbl, mu, a, s in fit:
-            if lbl is None:
-                lbl = page.evaluate("(mu) => deconvPeakLabel(mu)", mu)
-            seen[lbl] = seen.get(lbl, 0) + 1
-            key = lbl if seen[lbl] == 1 else f"{lbl} #{seen[lbl]}"
+            key = _peak_key(page, lbl, mu, seen)
             own.add(key)
-            assert row[f"{key} Position (nm)"] == pytest.approx(mu), (fname, key)
-            assert row[f"{key} Amplitude"] == pytest.approx(a), (fname, key)
-            assert row[f"{key} FWHM (nm)"] == pytest.approx(2.355 * s), (fname, key)
-            assert row[f"{key} Area"] == pytest.approx(_area(a, s), rel=1e-9)
-        for col in header:
-            if col.endswith(" Position (nm)"):
-                key = col[: -len(" Position (nm)")]
-                if key not in own:
-                    assert row[col] == "", (fname, col, row[col])
+            row = by_peak[key]
+            assert row["Position (nm)"] == pytest.approx(mu), (fname, key)
+            assert row["Amplitude (a.u.)"] == pytest.approx(a), (fname, key)
+            assert row["FWHM (nm)"] == pytest.approx(2.355 * s), (fname, key)
+            assert row["Area (a.u.)"] == pytest.approx(_area(a, s), rel=1e-9)
+        assert set(by_peak) == own, (fname, set(by_peak) ^ own)

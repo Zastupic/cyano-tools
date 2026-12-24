@@ -1,0 +1,869 @@
+{
+ "MASsoft_single": {
+  "data": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value",
+     "Normalisation formula",
+     "Missing values",
+     "SD",
+     "Sheet: Data"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (ms)",
+     "Time (min)",
+     "Nitrogen",
+     "Oxygen",
+     "Argon",
+     "Carbon dioxide",
+     "Nitrogen normalized to Argon",
+     "Oxygen normalized to Argon",
+     "Argon normalized to Argon",
+     "Carbon dioxide normalized to Argon"
+    ],
+    "rows": 4391
+   }
+  ],
+  "analyzed": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value",
+     "Normalisation formula",
+     "Regression",
+     "Slope basis for rates",
+     "Intervals",
+     "Photosynthesis mode",
+     "Sign convention",
+     "Pairing rule",
+     "Calibration",
+     "Sample factor unit",
+     "Sample factor mode",
+     "Sample factor value",
+     "Per-factor rate",
+     "ID columns",
+     "Missing values",
+     "SD",
+     "Sheet: Data",
+     "Sheet: Intervals",
+     "Sheet: Rates_long",
+     "Sheet: Photosynthesis",
+     "Sheet: Calibration",
+     "Sheet: Calibration_points",
+     "Sheet: Rates_plot",
+     "Sheet: Photo_plot",
+     "Sheet: Charts",
+     "Sheet: Plots"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (ms)",
+     "Time (min)",
+     "Nitrogen",
+     "Oxygen",
+     "Argon",
+     "Carbon dioxide",
+     "Nitrogen normalized to Argon",
+     "Oxygen normalized to Argon",
+     "Argon normalized to Argon",
+     "Carbon dioxide normalized to Argon"
+    ],
+    "rows": 4391
+   },
+   {
+    "sheet": "Intervals",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Start (s)",
+     "End (s)",
+     "Start (ms)",
+     "End (ms)",
+     "QC note"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Rates_long",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Signal",
+     "Quantity",
+     "Value",
+     "Unit",
+     "R²",
+     "Slope basis",
+     "QC note"
+    ],
+    "rows": 84
+   },
+   {
+    "sheet": "Photosynthesis",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Signal",
+     "Light #",
+     "Light start (min)",
+     "Light end (min)",
+     "Light midpoint (min)",
+     "Dark #",
+     "Dark start (min)",
+     "Dark end (min)",
+     "Net slope",
+     "Resp. slope",
+     "Gross slope",
+     "Slope unit",
+     "Net (cal.)",
+     "Resp. (cal.)",
+     "Gross (cal.)",
+     "Cal. unit",
+     "Net per sample factor",
+     "Resp. per sample factor",
+     "Gross per sample factor",
+     "Per-factor unit",
+     "Sign convention",
+     "QC note"
+    ],
+    "rows": 12
+   },
+   {
+    "sheet": "Calibration",
+    "headers": [
+     "File",
+     "Signal",
+     "Signal unit",
+     "Calibration type",
+     "Target unit",
+     "Slope a (target unit per signal unit)",
+     "Intercept b (target unit)",
+     "N points",
+     "Calibration R²"
+    ],
+    "rows": 2
+   },
+   {
+    "sheet": "Calibration_points",
+    "headers": [
+     "File",
+     "Signal",
+     "Point #",
+     "Signal value",
+     "Concentration",
+     "Concentration unit"
+    ],
+    "rows": 3
+   },
+   {
+    "sheet": "Rates_plot",
+    "headers": [
+     "Interval #",
+     "Condition",
+     "Midpoint (min)",
+     "Nitrogen (umol/L/min)",
+     "Oxygen (nmol/L/min)",
+     "Argon (a.u./min)",
+     "Carbon dioxide (a.u./min)"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Photo_plot",
+    "headers": [
+     "Light #",
+     "Light midpoint (min)",
+     "Nitrogen net (umol/L/min)",
+     "Nitrogen resp. (umol/L/min)",
+     "Nitrogen gross (umol/L/min)",
+     "Oxygen net (nmol/L/min)",
+     "Oxygen resp. (nmol/L/min)",
+     "Oxygen gross (nmol/L/min)",
+     "Argon net (a.u./min)",
+     "Argon resp. (a.u./min)",
+     "Argon gross (a.u./min)",
+     "Carbon dioxide net (a.u./min)",
+     "Carbon dioxide resp. (a.u./min)",
+     "Carbon dioxide gross (a.u./min)"
+    ],
+    "rows": 3
+   },
+   {
+    "sheet": "Charts",
+    "charts": 8
+   },
+   {
+    "sheet": "Plots",
+    "images": 7
+   }
+  ]
+ },
+ "Quadera_multi": {
+  "data": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Missing values",
+     "SD",
+     "Sheet: Data"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "32 (A)",
+     "40 (A)",
+     "44 (A)",
+     "14 (A)",
+     "26 (A)",
+     "32 normalized to 32 (A)",
+     "40 normalized to 32 (A)",
+     "44 normalized to 32 (A)",
+     "14 normalized to 32 (A)",
+     "26 normalized to 32 (A)"
+    ],
+    "rows": 5884
+   }
+  ],
+  "analyzed": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Regression",
+     "Slope basis for rates",
+     "Intervals",
+     "Photosynthesis mode",
+     "Sign convention",
+     "Pairing rule",
+     "Calibration",
+     "Sample factor unit",
+     "Sample factor mode",
+     "Samples",
+     "Sample assignment",
+     "Per-factor rate",
+     "ID columns",
+     "Missing values",
+     "SD",
+     "Sheet: Data",
+     "Sheet: Intervals",
+     "Sheet: Rates_long",
+     "Sheet: Photosynthesis",
+     "Sheet: Calibration",
+     "Sheet: Calibration_points",
+     "Sheet: Rates_plot",
+     "Sheet: Photo_plot",
+     "Sheet: Charts",
+     "Sheet: Plots"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "32 (A)",
+     "40 (A)",
+     "44 (A)",
+     "14 (A)",
+     "26 (A)",
+     "32 normalized to 32 (A)",
+     "40 normalized to 32 (A)",
+     "44 normalized to 32 (A)",
+     "14 normalized to 32 (A)",
+     "26 normalized to 32 (A)"
+    ],
+    "rows": 5884
+   },
+   {
+    "sheet": "Intervals",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Start (s)",
+     "End (s)",
+     "QC note"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Rates_long",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Signal",
+     "Quantity",
+     "Value",
+     "Unit",
+     "R²",
+     "Slope basis",
+     "QC note"
+    ],
+    "rows": 102
+   },
+   {
+    "sheet": "Photosynthesis",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Signal",
+     "Light #",
+     "Light start (min)",
+     "Light end (min)",
+     "Light midpoint (min)",
+     "Dark #",
+     "Dark start (min)",
+     "Dark end (min)",
+     "Net slope",
+     "Resp. slope",
+     "Gross slope",
+     "Slope unit",
+     "Net (cal.)",
+     "Resp. (cal.)",
+     "Gross (cal.)",
+     "Cal. unit",
+     "Net per sample factor",
+     "Resp. per sample factor",
+     "Gross per sample factor",
+     "Per-factor unit",
+     "Sign convention",
+     "QC note"
+    ],
+    "rows": 15
+   },
+   {
+    "sheet": "Calibration",
+    "headers": [
+     "File",
+     "Signal",
+     "Signal unit",
+     "Calibration type",
+     "Target unit",
+     "Slope a (target unit per signal unit)",
+     "Intercept b (target unit)",
+     "N points",
+     "Calibration R²"
+    ],
+    "rows": 2
+   },
+   {
+    "sheet": "Calibration_points",
+    "headers": [
+     "File",
+     "Signal",
+     "Point #",
+     "Signal value",
+     "Concentration",
+     "Concentration unit"
+    ],
+    "rows": 3
+   },
+   {
+    "sheet": "Rates_plot",
+    "headers": [
+     "Interval #",
+     "Condition",
+     "Midpoint (min)",
+     "32 (umol/L/min)",
+     "40 (nmol/L/min)",
+     "44 (A/min)",
+     "14 (A/min)",
+     "26 (A/min)"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Photo_plot",
+    "headers": [
+     "Light #",
+     "Light midpoint (min)",
+     "32 net (umol/L/min)",
+     "32 resp. (umol/L/min)",
+     "32 gross (umol/L/min)",
+     "40 net (nmol/L/min)",
+     "40 resp. (nmol/L/min)",
+     "40 gross (nmol/L/min)",
+     "44 net (A/min)",
+     "44 resp. (A/min)",
+     "44 gross (A/min)",
+     "14 net (A/min)",
+     "14 resp. (A/min)",
+     "14 gross (A/min)",
+     "26 net (A/min)",
+     "26 resp. (A/min)",
+     "26 gross (A/min)"
+    ],
+    "rows": 3
+   },
+   {
+    "sheet": "Charts",
+    "charts": 10
+   },
+   {
+    "sheet": "Plots",
+    "images": 7
+   }
+  ]
+ },
+ "Quadstar_photo": {
+  "data": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Missing values",
+     "SD",
+     "Sheet: Data"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "Ion Current 17.94 (A)",
+     "Ion Current 27.75 (A)",
+     "Ion Current 31.72 (A)",
+     "Ion Current 35.87 (A)",
+     "Ion Current 40.03 (A)",
+     "Ion Current 43.72 (A)",
+     "PKR 1/0 (mbar)",
+     "Ion Current 17.94 normalized to Ion Current 17.94 (A)",
+     "Ion Current 27.75 normalized to Ion Current 17.94 (A)",
+     "Ion Current 31.72 normalized to Ion Current 17.94 (A)",
+     "Ion Current 35.87 normalized to Ion Current 17.94 (A)",
+     "Ion Current 40.03 normalized to Ion Current 17.94 (A)",
+     "Ion Current 43.72 normalized to Ion Current 17.94 (A)",
+     "PKR 1/0 normalized to Ion Current 17.94 (mbar)"
+    ],
+    "rows": 5261
+   }
+  ],
+  "analyzed": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Regression",
+     "Slope basis for rates",
+     "Intervals",
+     "Photosynthesis mode",
+     "Sign convention",
+     "Pairing rule",
+     "Calibration",
+     "Sample factor",
+     "ID columns",
+     "Missing values",
+     "SD",
+     "Sheet: Data",
+     "Sheet: Intervals",
+     "Sheet: Rates_long",
+     "Sheet: Photosynthesis",
+     "Sheet: Rates_plot",
+     "Sheet: Photo_plot",
+     "Sheet: Charts",
+     "Sheet: Plots"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "Ion Current 17.94 (A)",
+     "Ion Current 27.75 (A)",
+     "Ion Current 31.72 (A)",
+     "Ion Current 35.87 (A)",
+     "Ion Current 40.03 (A)",
+     "Ion Current 43.72 (A)",
+     "PKR 1/0 (mbar)",
+     "Ion Current 17.94 normalized to Ion Current 17.94 (A)",
+     "Ion Current 27.75 normalized to Ion Current 17.94 (A)",
+     "Ion Current 31.72 normalized to Ion Current 17.94 (A)",
+     "Ion Current 35.87 normalized to Ion Current 17.94 (A)",
+     "Ion Current 40.03 normalized to Ion Current 17.94 (A)",
+     "Ion Current 43.72 normalized to Ion Current 17.94 (A)",
+     "PKR 1/0 normalized to Ion Current 17.94 (mbar)"
+    ],
+    "rows": 5261
+   },
+   {
+    "sheet": "Intervals",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Start (s)",
+     "End (s)",
+     "QC note"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Rates_long",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Signal",
+     "Quantity",
+     "Value",
+     "Unit",
+     "R²",
+     "Slope basis",
+     "QC note"
+    ],
+    "rows": 84
+   },
+   {
+    "sheet": "Photosynthesis",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Signal",
+     "Light #",
+     "Light start (min)",
+     "Light end (min)",
+     "Light midpoint (min)",
+     "Dark #",
+     "Dark start (min)",
+     "Dark end (min)",
+     "Net slope",
+     "Resp. slope",
+     "Gross slope",
+     "Slope unit",
+     "Net (cal.)",
+     "Resp. (cal.)",
+     "Gross (cal.)",
+     "Cal. unit",
+     "Net per sample factor",
+     "Resp. per sample factor",
+     "Gross per sample factor",
+     "Per-factor unit",
+     "Sign convention",
+     "QC note"
+    ],
+    "rows": 21
+   },
+   {
+    "sheet": "Rates_plot",
+    "headers": [
+     "Interval #",
+     "Condition",
+     "Midpoint (min)",
+     "Ion Current 17.94 (A/min)",
+     "Ion Current 27.75 (A/min)",
+     "Ion Current 31.72 (A/min)",
+     "Ion Current 35.87 (A/min)",
+     "Ion Current 40.03 (A/min)",
+     "Ion Current 43.72 (A/min)",
+     "PKR 1/0 (mbar/min)"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Photo_plot",
+    "headers": [
+     "Light #",
+     "Light midpoint (min)",
+     "Ion Current 17.94 net (A/min)",
+     "Ion Current 17.94 resp. (A/min)",
+     "Ion Current 17.94 gross (A/min)",
+     "Ion Current 27.75 net (A/min)",
+     "Ion Current 27.75 resp. (A/min)",
+     "Ion Current 27.75 gross (A/min)",
+     "Ion Current 31.72 net (A/min)",
+     "Ion Current 31.72 resp. (A/min)",
+     "Ion Current 31.72 gross (A/min)",
+     "Ion Current 35.87 net (A/min)",
+     "Ion Current 35.87 resp. (A/min)",
+     "Ion Current 35.87 gross (A/min)",
+     "Ion Current 40.03 net (A/min)",
+     "Ion Current 40.03 resp. (A/min)",
+     "Ion Current 40.03 gross (A/min)",
+     "Ion Current 43.72 net (A/min)",
+     "Ion Current 43.72 resp. (A/min)",
+     "Ion Current 43.72 gross (A/min)",
+     "PKR 1/0 net (mbar/min)",
+     "PKR 1/0 resp. (mbar/min)",
+     "PKR 1/0 gross (mbar/min)"
+    ],
+    "rows": 3
+   },
+   {
+    "sheet": "Charts",
+    "charts": 14
+   },
+   {
+    "sheet": "Plots",
+    "images": 5
+   }
+  ]
+ },
+ "Quadera_plain": {
+  "data": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Missing values",
+     "SD",
+     "Sheet: Data"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "32 (A)",
+     "40 (A)",
+     "44 (A)",
+     "14 (A)",
+     "26 (A)",
+     "32 normalized to 32 (A)",
+     "40 normalized to 32 (A)",
+     "44 normalized to 32 (A)",
+     "14 normalized to 32 (A)",
+     "26 normalized to 32 (A)"
+    ],
+    "rows": 5884
+   }
+  ],
+  "analyzed": [
+   {
+    "sheet": "Info",
+    "keys": [
+     "Tool",
+     "Exported",
+     "File",
+     "Instrument / software",
+     "Signals (unit)",
+     "Time columns",
+     "Data rows",
+     "Normalisation reference signal",
+     "Normalisation time requested (min)",
+     "Normalisation time used (min)",
+     "Reference initial value (A)",
+     "Normalisation formula",
+     "Regression",
+     "Slope basis for rates",
+     "Intervals",
+     "Photosynthesis mode",
+     "Sign convention",
+     "Pairing rule",
+     "Calibration",
+     "Sample factor",
+     "ID columns",
+     "Missing values",
+     "SD",
+     "Sheet: Data",
+     "Sheet: Intervals",
+     "Sheet: Rates_long",
+     "Sheet: Rates_plot",
+     "Sheet: Charts",
+     "Sheet: Plots"
+    ]
+   },
+   {
+    "sheet": "Data",
+    "headers": [
+     "Time (s)",
+     "Time (min)",
+     "32 (A)",
+     "40 (A)",
+     "44 (A)",
+     "14 (A)",
+     "26 (A)",
+     "32 normalized to 32 (A)",
+     "40 normalized to 32 (A)",
+     "44 normalized to 32 (A)",
+     "14 normalized to 32 (A)",
+     "26 normalized to 32 (A)"
+    ],
+    "rows": 5884
+   },
+   {
+    "sheet": "Intervals",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Start (s)",
+     "End (s)",
+     "QC note"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Rates_long",
+    "headers": [
+     "Group",
+     "Sample",
+     "File",
+     "Interval #",
+     "Condition",
+     "Start (min)",
+     "End (min)",
+     "Midpoint (min)",
+     "Signal",
+     "Quantity",
+     "Value",
+     "Unit",
+     "R²",
+     "Slope basis",
+     "QC note"
+    ],
+    "rows": 60
+   },
+   {
+    "sheet": "Rates_plot",
+    "headers": [
+     "Interval #",
+     "Condition",
+     "Midpoint (min)",
+     "32 (A/min)",
+     "40 (A/min)",
+     "44 (A/min)",
+     "14 (A/min)",
+     "26 (A/min)"
+    ],
+    "rows": 6
+   },
+   {
+    "sheet": "Charts",
+    "charts": 5
+   },
+   {
+    "sheet": "Plots",
+    "images": 4
+   }
+  ]
+ }
+}

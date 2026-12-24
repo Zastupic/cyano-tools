@@ -3039,11 +3039,17 @@
             onclick="showBatchExportModal()" style="display:none">
       <i class="fa fa-file-archive-o mr-1"></i>Export ZIP
     </button>
+    <span id="ojip-dvt-wrap" class="d-none align-items-center mr-2 small"
+          title="The Excel export adds a dVt_vs_control sheet: Vt of every curve minus the mean Vt of this group">
+      <label for="ojip-dvt-control" class="mb-0 mr-1 text-muted">&Delta;V<sub>t</sub> control group:</label>
+      <select id="ojip-dvt-control" class="form-control form-control-sm w-auto"
+              onchange="this.dataset.user = '1'"></select>
+    </span>
     <button class="btn btn-outline-info btn-sm" onclick="showOJIPMethodsModal()">
       <i class="fa fa-file-text-o mr-1"></i> Methods text
     </button>
     <small class="text-muted">
-      Contains JIP parameters, raw &amp; normalized fluorescence curves, derivatives, charts, group statistics, and a Methods section — all in one file.
+      Contains JIP parameters, timing detection, raw &amp; normalized fluorescence curves, derivatives, group statistics, &Delta;V<sub>t</sub>, charts and a Methods section — all in one file.
     </small>
   </div>
 
@@ -3064,6 +3070,9 @@
           <div class="d-block mb-1"><i class="fa fa-check text-success mr-1"></i>Grouped panels (one per group value)</div>
           <div class="d-block mb-1"><i class="fa fa-check text-success mr-1"></i>Aggregate curves chart</div>
         </div>
+        <small class="text-muted d-block mb-2">The parameter table has the same layout as the XLSX button
+          (Info, Parameters, Timing_detection, group statistics, curves, Methods); the &Delta;V<sub>t</sub>
+          control group is chosen in the download bar.</small>
         <p class="mb-1 font-weight-bold">Curve data sheets in the parameter table (.xlsx):</p>
         <small class="text-muted d-block mb-1">One column per curve, time (ms) in column A &mdash; on the same
           (background-corrected) basis as F<sub>0</sub>/F<sub>J</sub>/F<sub>I</sub>/F<sub>M</sub>.</small>
@@ -3117,7 +3126,8 @@
 <script src="{{ url_for('static', filename='vendor/chartjs-error-bars.umd.min.4.4.3.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/xlsx.full.min.0.20.3.js') }}"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="{{ url_for('static', filename='js_OJIP.js') }}?v=7"></script>
+<script src="{{ url_for('static', filename='js_export_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js_OJIP.js') }}?v=8"></script>
 <script src="{{ url_for('static', filename='js_fluorescence_annotation.js') }}?v=11"></script>
 <script>
 // Provide raw OJIP curve data to the annotation bundle download.
