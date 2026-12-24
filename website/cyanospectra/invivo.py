@@ -13,6 +13,16 @@ Sources
   file ``data/gps_thrane2015.json``.
 - PC and APC: Gaussian band models whose shape satisfies the Bennett & Bogorad (1973) cross-terms
   exactly (A652/A615 of pure PC = 0.208, A615/A652 of pure APC = 0.474).
+- PE (CyanoTools, 2026-12-24; approximate): one Gaussian band at 565 nm, FWHM 40 nm (the C-PE maximum;
+  the 540 nm shoulder is not modelled), anchored to the Bennett & Bogorad (1973) PE coefficient at
+  562 nm (9.62 (mg/mL)^-1 cm^-1); ~0 at 615 / 652 nm, as their PC / APC equations assume. In vivo with
+  the calibrated phycobiliprotein shift and broadening. Not calibrated on PE-containing cells.
+- Chl b (green algae / plants; approximate): Thrane et al. 2015 Gauss-peak spectrum in ethanol
+  (digitised from Lichtenthaler 1987), 107 L g^-1 cm^-1 at 464 nm. In vivo: Soret +8 nm, Qy +3 nm
+  (light-harvesting complexes absorb near 470 / 650 nm), with the calibrated Chl a broadening and
+  Soret flattening.
+- Green carotenoid pool (approximate): equal-mass lutein, beta-carotene, violaxanthin, neoxanthin
+  (Thrane 2015 Gauss-peak spectra), same 470 nm anchor and in vivo transform as the cyanobacterial pool.
 
 Anchors (all from ``extracts``, so whole-cell and extract results share one calibration):
 - Chl a: specific absorption at the Qy maximum = 1/12.9447 (ug/mL)^-1 cm^-1 (methanol, Zavrel 2015).
@@ -34,6 +44,11 @@ DATA_DIR = Path(__file__).parent / "data"
 FINE = np.arange(300.0, 850.01, 0.5)       # working grid
 TABLE = np.arange(350.0, 800.01, 1.0)      # grid stored in the library JSON
 CAROTENOIDS = ("bb.Car", "Zea", "Echin", "Myxo")
+CAROTENOIDS_GREEN = ("Lut", "bb.Car", "Viola", "c.Neo")
+GREEN_CAR_WEIGHTS = {k: 0.25 for k in CAROTENOIDS_GREEN}
+PE_BAND = (565.0, 40.0)          # centre, FWHM (nm)
+# Chl b in vivo shift relative to ethanol (Soret, Qy), nm
+CHLB_SHIFT = (8.0, 3.0)
 # carotenoid pool: equal mass fractions (assumption; the pool is rescaled to the 470 nm anchor, so the
 # weights only shape the band, not its calibration)
 DEFAULT_CAR_WEIGHTS = {k: 0.25 for k in CAROTENOIDS}
@@ -143,7 +158,21 @@ def apc_invitro(wl=FINE) -> np.ndarray:
     return scale * shape(np.asarray(wl, float))
 
 
-INVITRO = {"Chl": chl_a_invitro, "Car": car_pool_invitro, "PC": pc_invitro, "APC": apc_invitro}
+def pe_invitro(wl=FINE) -> np.ndarray:
+    """C-phycoerythrin (approximate): Gaussian at 565 nm, FWHM 40 nm, scaled to the Bennett & Bogorad
+    PE coefficient at 562 nm."""
+    e = extracts.pbs_specific_absorption()
+    shape = lambda x: _g(x, *PE_BAND)
+    return e["pe_562"] / shape(562.0) * shape(np.asarray(wl, float))
+
+
+def chl_b_invitro(wl=FINE) -> np.ndarray:
+    """Chl b in ethanol, (ug/mL)^-1 cm^-1: Thrane 2015 Gauss-peak shape, maximum = 107 L g^-1 cm^-1."""
+    return carotenoid_invitro("Chl.b", wl)
+
+
+INVITRO = {"Chl": chl_a_invitro, "Car": car_pool_invitro, "PC": pc_invitro, "APC": apc_invitro,
+           "PE": pe_invitro, "Chlb": chl_b_invitro}
 
 
 # --------------------------------------------------------------------------- in vivo transformation
@@ -205,5 +234,22 @@ def invivo_spectra(params: dict, wl=TABLE) -> dict:
         "PC": transform(pc_invitro(FINE, p["pc_shoulder_height"], p["pc_shoulder_centre"]), p["pc_shift"],
                         None, p["pbs_sigma"]),
         "APC": transform(apc_invitro(FINE), p["apc_shift"], None, p["pbs_sigma"]),
+    }
+    return {k: np.interp(wl, FINE, v) for k, v in out.items()}
+
+
+def extra_invivo_spectra(params: dict, wl=TABLE, car_amplitude: float = 1.0) -> dict:
+    """Approximate in vivo spectra that the calibration data cannot constrain, built with the calibrated
+    transform ``params``: PE (phycobiliprotein shift/broadening), Chl b (own shifts, Chl a broadening and
+    Soret flattening) and the green carotenoid pool (carotenoid shift/broadening; ``car_amplitude`` = the
+    calibrated in vivo / in vitro carotenoid factor)."""
+    p = {**PARAM_START, **(params or {})}
+    wl = np.asarray(wl, float)
+    chlb = transform(chl_b_invitro(FINE), CHLB_SHIFT[0], CHLB_SHIFT[1], p["chl_sigma"])
+    out = {
+        "PE": transform(pe_invitro(FINE), p["pc_shift"], None, p["pbs_sigma"]),
+        "Chlb": scale_region(chlb, p["chl_soret_scale"]),
+        "CarGreen": car_amplitude * transform(car_pool_invitro(FINE, GREEN_CAR_WEIGHTS), p["car_shift"], None,
+                                              p["car_sigma"]),
     }
     return {k: np.interp(wl, FINE, v) for k, v in out.items()}

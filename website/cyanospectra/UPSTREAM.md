@@ -51,8 +51,15 @@ This copy is maintained independently of the original repository (developer deci
 - NNLS results then carry `pigments[p]["conc"]`, mass ratios and `ratio_basis: "mass"`.
 - `GaussianDeconvolver(conc_per_area=...)`: converts band areas to concentrations with
   1/∫ε of the mass-specific references over the fit range (an estimate).
-- Named built-in libraries: `get_library("parametric" | "synechocystis")`; `analyze` takes
+- Named built-in libraries: `get_library("parametric" | "synechocystis" | "green")`; `analyze` takes
   `library: <name>`. Default stays `parametric` (upstream behaviour).
+- Pigments: `PIGMENTS` gained `Chlb` (Chl b; generic bands 470 + 650 nm). `PIGMENTATION` (pbs, pbs_pe, chl_car,
+  green), `PIGMENTATION_RATIOS`, `default_model_pigments`, `nominal_bands(pigments=None)` (default without Chl b,
+  so upstream results are unchanged). `derived`: ratios use total Chl (a + b; b = 0 in cyanobacteria) and add
+  `Chl a/b` when Chl b is present.
+- Records may carry `calibrated: False` (literature shape with the cyanobacterial transform): the PE record of
+  the Synechocystis library and the whole green library (`build_reference --extend`).
+- `reference.gauss_template(lib, pigment)`: a reference spectrum as a few Gaussians (deterministic, cached).
 - `invivo.py`: in vitro spectra (PhotochemCAD Chl a; Thrane 2015 Gauss-peak carotenoids;
   PC and APC band models fixed by the Bennett & Bogorad cross-terms) and the in vivo transform
   (shift + broadening, integral preserved; Chl a Soret scale; C-PC blue shoulder).
@@ -63,6 +70,12 @@ This copy is maintained independently of the original repository (developer deci
 
 ## Pipeline
 - `METHOD_DISAGREEMENT` warning when NNLS and Gaussian ratios differ by > 20 %.
+- `analyze(pigmentation=…)`: limits NNLS / Gaussian to the organism's pigments (PE explicitly on/off);
+  results carry `pigmentation`, `pigments_model`.
+- `deconvolution.ShapeGaussianDeconvolver` (`get_deconvolver("gaussian", band_mode="shapes", library=…)`):
+  Gaussian pigment shapes, three parameters per pigment (amplitude, shift, width factor), weak prior towards
+  the reference shape. `band_mode="free"` (default of the library API) is the original GaussianDeconvolver.
+- `build_reference.evaluate_methods` scores nnls, gaussian (shapes) and gaussian_free.
 - `interpret_ratios(..., basis)`: no verdict for mass ratios with the area-ratio default thresholds.
 
 ## Preprocessing and figures
@@ -83,4 +96,5 @@ This copy is maintained independently of the original repository (developer deci
 | `data/reference_library.json` | upstream parametric placeholders | upstream |
 | `data/gps_thrane2015.json` | Thrane et al. 2015 PLoS ONE 10: e0137645, S3 | CC BY 4.0 |
 | `data/chla_photochemcad.json` | PhotochemCAD 2 (Du et al. 1998; Dixon et al. 2005), Strain et al. 1963 extinction, via OMLC | freely available spectral database; cite the sources |
-| `data/reference_library_synechocystis.json` | built by `build_reference.py` | CyanoTools |
+| `data/reference_library_synechocystis.json` | built by `build_reference.py` (+ PE via `--extend`) | CyanoTools |
+| `data/reference_library_green.json` | built by `build_reference.py --extend` (Thrane 2015 Chl b, lutein, violaxanthin, neoxanthin) | CyanoTools; Thrane data CC BY 4.0 |

@@ -7,13 +7,35 @@ band area (absorbance * nm).
 from __future__ import annotations
 import math
 
-PIGMENTS = ("Chl", "Car", "PE", "PC", "APC")
+PIGMENTS = ("Chl", "Chlb", "Car", "PE", "PC", "APC")
 PBS_PIGMENTS = ("PC", "APC", "PE")
-LABELS = {"Chl": "Chl a", "Car": "Carotenoids", "PE": "Phycoerythrin",
+LABELS = {"Chl": "Chl a", "Chlb": "Chl b", "Car": "Carotenoids", "PE": "Phycoerythrin",
           "PC": "Phycocyanin", "APC": "Allophycocyanin"}
+
+# Pigmentation of the organism (CyanoTools; as the 77 K tool's Chl / Chl+PC / Chl+PC+PE switch):
+# which pigments a whole-cell fit may use. One definition for both methods, the ratios and the UI.
+PIGMENTATION = {
+    "pbs": ("Chl", "Car", "PC", "APC"),               # cyanobacteria (default)
+    "pbs_pe": ("Chl", "Car", "PC", "APC", "PE"),      # cyanobacteria / red algae with phycoerythrin
+    "chl_car": ("Chl", "Car"),                        # no phycobilisomes, no Chl b
+    "green": ("Chl", "Chlb", "Car"),                  # green algae, plants
+}
+DEFAULT_PIGMENTATION = "pbs"
+PIGMENTATION_LABELS = {"pbs": "Chl a, carotenoids, PC, APC", "pbs_pe": "Chl a, carotenoids, PC, APC, PE",
+                       "chl_car": "Chl a, carotenoids (no phycobilisomes)",
+                       "green": "Chl a, Chl b, carotenoids (green algae, plants)"}
+# ratios that make sense for each pigmentation (order = display order)
+PIGMENTATION_RATIOS = {
+    "pbs": ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"),
+    "pbs_pe": ("Car/Chl", "PC/Chl", "APC/PC", "PE/PC", "PBS/Chl"),
+    "chl_car": ("Car/Chl",),
+    "green": ("Chl a/b", "Car/Chl"),
+}
 
 PIGMENT_BANDS = {
     "Chl": [(435.0, 28.0, 0.85), (678.0, 22.0, 1.00)],
+    # Chl b in light-harvesting complexes: Soret ~470 nm, Qy ~650 nm (generic bands only)
+    "Chlb": [(470.0, 30.0, 1.00), (650.0, 22.0, 0.45)],
     "Car": [(450.0, 26.0, 0.80), (478.0, 24.0, 1.00), (500.0, 24.0, 0.70)],
     "PE": [(565.0, 40.0, 0.60)],
     "PC": [(620.0, 48.0, 1.00)],
@@ -27,10 +49,25 @@ def band_name(pigment: str, centre: float) -> str:
     return f"{pigment}_{int(round(centre))}"
 
 
-def nominal_bands() -> list:
-    """List of band dicts with name, pigment, centre, fwhm, rel_height, area_fraction."""
+def default_model_pigments(available) -> list:
+    """Pigments a fit uses when no pigmentation is given: everything the library has, except Chl b in a
+    library that also has phycobilins (the generic library carries every pigment; Chl b is then only fitted
+    when the pigmentation asks for it, so a cyanobacterial fit is unchanged)."""
+    av = [p for p in PIGMENTS if p in available]
+    return [p for p in av if not (p == "Chlb" and any(q in av for q in PBS_PIGMENTS))]
+
+
+# pigments whose generic bands are used when no pigmentation is given (Chl b only on request, so the
+# default band set of a cyanobacterial fit is unchanged)
+DEFAULT_BAND_PIGMENTS = ("Chl", "Car", "PE", "PC", "APC")
+
+
+def nominal_bands(pigments=None) -> list:
+    """List of band dicts with name, pigment, centre, fwhm, rel_height, area_fraction.
+    pigments: which pigments' bands (default DEFAULT_BAND_PIGMENTS)."""
     out = []
-    for pig in PIGMENTS:
+    keep = DEFAULT_BAND_PIGMENTS if pigments is None else tuple(pigments)
+    for pig in [p for p in PIGMENTS if p in keep]:
         raw = PIGMENT_BANDS[pig]
         areas = [h * f * math.sqrt(math.pi / (4 * math.log(2))) for _, f, h in raw]
         tot = sum(areas)

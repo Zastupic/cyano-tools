@@ -3,17 +3,23 @@ from __future__ import annotations
 from .pigments import PIGMENTS
 
 NAN = float("nan")
-RATIO_DEFS = {"PC/Chl": ("PC", "Chl"), "APC/PC": ("APC", "PC"), "Car/Chl": ("Car", "Chl"),
-              "PBS/Chl": ("PBS", "Chl"), "PE/PC": ("PE", "PC")}
+# "Chl" in a ratio is total chlorophyll (Chl a + Chl b; Chl b = 0 without it, so cyanobacterial
+# ratios are unchanged); "Chla" is Chl a alone.
+RATIO_DEFS = {"PC/Chl": ("PC", "ChlTot"), "APC/PC": ("APC", "PC"), "Car/Chl": ("Car", "ChlTot"),
+              "PBS/Chl": ("PBS", "ChlTot"), "PE/PC": ("PE", "PC"), "Chl a/b": ("Chl", "Chlb")}
+# ratios reported only when their pigment is present
+_ONLY_WITH = {"PE/PC": "PE", "Chl a/b": "Chlb"}
 
 
 def pigment_ratios(areas: dict) -> dict:
-    """Ratios of pigment amounts: band areas, or concentrations for mass-specific fits. PBS = PC + APC + PE."""
+    """Ratios of pigment amounts: band areas, or concentrations for mass-specific fits.
+    PBS = PC + APC + PE; Chl = Chl a + Chl b."""
     a = {p: float(areas.get(p, 0.0) or 0.0) for p in PIGMENTS}
     a["PBS"] = a["PC"] + a["APC"] + a["PE"]
+    a["ChlTot"] = a["Chl"] + a["Chlb"]
     out = {}
     for name, (num, den) in RATIO_DEFS.items():
-        if name == "PE/PC" and a["PE"] <= 0:
+        if name in _ONLY_WITH and a[_ONLY_WITH[name]] <= 0:
             continue
         out[name] = a[num] / a[den] if a[den] > 0 else NAN
     return out

@@ -435,10 +435,15 @@ def test_library_rejects_mixed_units():
 
 def test_synechocystis_library_documents_provenance():
     lib = cs.get_library("synechocystis")
-    assert set(lib.pigments()) == {"Chl", "Car", "PC", "APC"}
+    # 2026-12-24: an approximate phycoerythrin record was added (pigmentation "with PE"); it is marked
+    # calibrated: False because the dataset has no PE-containing strain to calibrate it on
+    assert set(lib.pigments()) == {"Chl", "Car", "PC", "APC", "PE"}
     for rec in lib.spectra:
         assert rec["units"] == MASS_SPECIFIC and rec["source"] and rec["transform"]
-        assert "calibration" in rec
+        if rec["pigment"] == "PE":
+            assert rec["calibrated"] is False
+        else:
+            assert "calibration" in rec
 
 
 def test_pipeline_mass_library_and_method_disagreement():
@@ -499,3 +504,82 @@ def test_viz_derivative_uses_library_derivative():
     fig = viz.plot_derivative(sp, 2, 15)
     y = fig.axes[0].lines[0].get_ydata()
     np.testing.assert_allclose(y, cs.derivative(sp, 2, 15)["samples"]["p"])
+
+
+# ---------------------------------------------------------------- 2026-12-24: pigment shapes, pigmentation, extra spectra
+@pytest.mark.parametrize("name", ["synechocystis", "green", "parametric"])
+def test_gauss_templates_reproduce_the_reference_spectra(name):
+    from website.cyanospectra.reference import gauss_template
+    lib = cs.get_library(name)
+    for p in lib.pigments():
+        t = gauss_template(lib, p)
+        assert t["r2"] > 0.999 and t["max_rel_residual"] < 0.06, (name, p, t["r2"])
+        assert all(b["height"] > 0 and b["fwhm"] > 0 for b in t["bands"])
+
+
+def test_shape_gaussian_recovers_concentrations_of_reference_mixture():
+    lib = cs.get_library("synechocystis")
+    wl = np.arange(450.0, 751.0)
+    true = {"Chl": 5.0, "Car": 2.0, "PC": 4.0, "APC": 1.0}
+    y = sum(v * lib.render(wl, p) for p, v in true.items()) + 0.02 * (wl / 500.0) ** -2
+    r = cs.deconvolve(wl, y, "gaussian", band_mode="shapes", library=lib, pigments=list(true),
+                      baseline="power_law", include_pe=False)
+    assert r["model"]["band_mode"] == "shapes" and set(r["components"]) == set(true)
+    conc = {p: r["pigments"][p]["conc"] for p in true}
+    assert conc["Chl"] == pytest.approx(5.0, rel=0.02) and conc["Car"] == pytest.approx(2.0, rel=0.02)
+    # PC and APC overlap: their sum is well defined, the split less so
+    assert conc["PC"] + conc["APC"] == pytest.approx(5.0, rel=0.10)
+    assert conc["APC"] > 0.5                         # no collapse of APC (free bands: APC/PC ~ 0 on real data)
+    assert r["fit"]["r2"] > 0.9999
+    for v in r["shape_params"].values():
+        assert abs(v["shift"]) <= 5.0 + 1e-9 and 0.8 - 1e-9 <= v["width"] <= 1.25 + 1e-9
+    # uncertainty refit works from the shape parameters
+    u = cs.deconvolve(wl, y + np.random.default_rng(0).normal(0, 5e-4, wl.size), "gaussian", band_mode="shapes",
+                      library=lib, pigments=list(true), uncertainty={"method": "bootstrap", "n": 5, "seed": 0})
+    assert u["uncertainty"]["failed"] == 0 and "ratio:Car/Chl" in u["uncertainty"]["metrics"]
+
+
+def test_pipeline_pigmentation_limits_pigments_and_ratios():
+    green = cs.get_library("green")
+    wl = np.arange(450.0, 751.0)
+    y = 4.0 * green.render(wl, "Chl") + 1.5 * green.render(wl, "Chlb") + 1.0 * green.render(wl, "Car")
+    r = cs.analyze({"spectra": {"wavelength": wl, "samples": {"s": y}}, "library": "green", "pigmentation": "green",
+                    "uncertainty": {"n": 0}, "deconvolution": {"method": "nnls"}})
+    assert r["pigments_model"] == ["Chl", "Chlb", "Car"]
+    d = r["deconvolution"]["s"]["nnls"]
+    assert d["model"]["pigments"] == ["Chl", "Chlb", "Car"]
+    assert d["ratios"]["Chl a/b"] == pytest.approx(4.0 / 1.5, rel=0.02)
+    assert d["ratios"]["Car/Chl"] == pytest.approx(1.0 / 5.5, rel=0.02)  # total Chl = a + b
+    syn = cs.get_library("synechocystis")
+    y2 = 3.0 * syn.render(wl, "Chl") + 1.0 * syn.render(wl, "Car") + 6.0 * syn.render(wl, "PC") + 2.0 * syn.render(wl, "APC")
+    for pigm, has_pe in (("pbs", False), ("pbs_pe", True)):
+        r2 = cs.analyze({"spectra": {"wavelength": wl, "samples": {"s": y2}}, "library": "synechocystis",
+                         "pigmentation": pigm, "uncertainty": {"n": 0},
+                         "deconvolution": {"method": ["nnls", "gaussian"], "gaussian": {"band_mode": "free"}}})
+        for m in ("nnls", "gaussian"):
+            res = r2["deconvolution"]["s"][m]
+            pigs = res["model"]["pigments"] if m == "nnls" else {b["pigment"] for b in res["bands"]}
+            assert ("PE" in pigs) == has_pe, (pigm, m)
+            assert "Chlb" not in pigs
+    with pytest.raises(ValueError):
+        cs.analyze({"spectra": {"wavelength": wl, "samples": {"s": y2}}, "pigmentation": "nope", "uncertainty": {"n": 0}})
+
+
+def test_generic_library_keeps_cyanobacterial_default_without_pigmentation():
+    from website.cyanospectra.pigments import default_model_pigments, nominal_bands
+    lib = cs.get_library("parametric")
+    assert "Chlb" in lib.pigments()                        # available on request ("green")
+    assert default_model_pigments(lib.pigments()) == ["Chl", "Car", "PE", "PC", "APC"]
+    assert default_model_pigments(["Chl", "Chlb", "Car"]) == ["Chl", "Chlb", "Car"]
+    assert {b["pigment"] for b in nominal_bands()} == {"Chl", "Car", "PE", "PC", "APC"}
+    assert cs.get_deconvolver("nnls", library=lib).pigments == ["Chl", "Car", "PE", "PC", "APC"]
+
+
+def test_extra_spectra_have_their_expected_band_positions():
+    syn, green = cs.get_library("synechocystis"), cs.get_library("green")
+    wl = np.arange(400.0, 751.0)
+    pe, chlb, car = syn.render(wl, "PE"), green.render(wl, "Chlb"), green.render(wl, "Car")
+    assert 560 <= wl[np.argmax(pe)] <= 575 and pe[wl == 652][0] < 0.05 * pe.max()   # PE: green-yellow, none at APC
+    red = (wl >= 620) & (wl <= 700)
+    assert 640 <= wl[red][np.argmax(chlb[red])] <= 660 and 455 <= wl[np.argmax(chlb)] <= 485
+    assert 440 <= wl[np.argmax(car)] <= 500 and car[wl == 600][0] < 0.02 * car.max()

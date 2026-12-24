@@ -7,7 +7,7 @@ import numpy as np
 from scipy.optimize import least_squares, nnls
 from ._utils import K_FWHM, gaussian, gaussian_area, trapz
 from .derived import pigment_ratios
-from .pigments import PIGMENTS, OPTIONAL_BANDS, nominal_bands
+from .pigments import PIGMENTS, OPTIONAL_BANDS, nominal_bands, default_model_pigments
 from .preprocessing import REF_WL
 from .reference import default_library
 
@@ -204,7 +204,7 @@ class NNLSDeconvolver(Deconvolver):
         if baseline not in ("none", "offset", "power_law"):
             raise ValueError("baseline must be 'none', 'offset' or 'power_law'")
         self.lib = library or default_library()
-        self.pigments = list(pigments or self.lib.pigments())
+        self.pigments = list(pigments or default_model_pigments(self.lib.pigments()))
         self.ids, self.baseline = reference_ids or {}, baseline
         self.include_pe, self.select_model, self.criterion = include_pe, select_model, criterion
 
@@ -282,12 +282,213 @@ class NNLSDeconvolver(Deconvolver):
         return self._assemble(wl, y, pigs, self._solve(wl, y, pigs))
 
 
+# ---------------------------------------------------------------- Gaussian pigment shapes (CyanoTools)
+class ShapeGaussianDeconvolver(Deconvolver):
+    """Gaussian fit with tied bands: every pigment is its reference spectrum written as a few Gaussians
+    (``reference.gauss_template``), and only three numbers per pigment are fitted: an amplitude, a
+    common shift of all its bands and a common width factor. The components therefore keep the shape
+    of the pigment (as the reference spectra do) but may move and broaden a little, which the fixed
+    reference spectra of the NNLS fit cannot.
+
+    For a mass-specific library the template heights are per ug/mL, so concentration = amplitude x
+    width factor (broadening preserves the integrated absorption, as in the in vivo transform).
+
+    A weak prior keeps each shift near 0 nm (SD ``prior_shift``) and each width factor near 1 (SD
+    ``prior_width``), weighted by the noise of the unshifted fit: it costs as much as one data point off
+    by one residual SD, so it only decides where the data cannot (e.g. the overlapping PC/APC pair)."""
+    name = "gaussian"
+    prior_shift, prior_width = 2.0, 0.05
+
+    def __init__(self, library=None, pigments=None, baseline="power_law", max_shift=5.0, width_range=(0.8, 1.25),
+                 include_pe="auto", select_model=True, criterion="bic", max_nfev=400):
+        if baseline not in ("none", "offset", "power_law"):
+            raise ValueError("baseline must be 'none', 'offset' or 'power_law'")
+        from .reference import gauss_template
+        self.lib = library or default_library()
+        self.pigments = [p for p in (pigments or default_model_pigments(self.lib.pigments())) if p in self.lib.pigments()]
+        self.baseline, self.max_shift = baseline, float(max_shift)
+        self.width_range = (float(width_range[0]), float(width_range[1]))
+        self.include_pe, self.select_model, self.criterion = include_pe, select_model, criterion
+        self.max_nfev = max_nfev
+        self.templates = {p: gauss_template(self.lib, p)["bands"] for p in self.pigments}
+
+    def _candidates(self):
+        base = [p for p in self.pigments if not (p == "PE" and self.include_pe is False)]
+        if "PE" in base and self.include_pe == "auto":
+            return [[p for p in base if p != "PE"], base] if self.select_model else [[p for p in base if p != "PE"]]
+        return [base]
+
+    def _comp(self, wl, pig, a, d, w):
+        y = np.zeros_like(wl)
+        for b in self.templates[pig]:
+            y += gaussian(wl, a * b["height"], b["centre"] + d, w * b["fwhm"] / K_FWHM)
+        return y
+
+    def _base_curve(self, wl, base):
+        if self.baseline == "offset":
+            return np.full_like(wl, base[0])
+        if self.baseline == "power_law":
+            return base[0] * (wl / REF_WL) ** (-base[1])
+        return np.zeros_like(wl)
+
+    def _start(self, wl, y, pigs):
+        """Linear start: non-negative amplitudes (and baseline) with unshifted, unbroadened shapes."""
+        A = np.column_stack([self._comp(wl, p, 1.0, 0.0, 1.0) for p in pigs])
+        opts = ([(b, (wl / REF_WL) ** (-b)) for b in np.arange(B_RANGE[0], B_RANGE[1] + 1e-9, 0.25)]
+                if self.baseline == "power_law" else [(None, np.ones_like(wl))] if self.baseline == "offset"
+                else [(None, None)])
+        best = None
+        for b, col in opts:
+            M = A if col is None else np.column_stack([A, col])
+            w, rn = nnls(M, y)
+            if best is None or rn < best[0]:
+                base = [] if col is None else ([w[-1]] if b is None else [w[-1], b])
+                best = (rn, w[:len(pigs)], base)
+        return best[1], np.asarray(best[2], float), best[0] / math.sqrt(max(y.size, 1))
+
+    def _fit(self, wl, y, pigs, start=None):
+        n = len(pigs)
+        a_lin, b_lin, rms = self._start(wl, y, pigs)
+        if start is None:
+            a0, b0, d0, w0 = a_lin, b_lin, np.zeros(n), np.ones(n)
+        else:
+            a0, d0, w0, b0 = start
+        ymax = max(float(np.max(np.abs(y))), 1e-3)
+        pw = max(rms, 1e-9) * np.r_[np.full(n, 1.0 / self.prior_shift), np.full(n, 1.0 / self.prior_width)]
+        lock = 1e-6
+        sh = max(self.max_shift, lock)
+        wlo, whi = min(self.width_range[0], 1 - lock), max(self.width_range[1], 1 + lock)
+        lb = np.r_[np.zeros(n), np.full(n, -sh), np.full(n, wlo)]
+        ub = np.r_[np.full(n, np.inf), np.full(n, sh), np.full(n, whi)]
+        nb = {"none": 0, "offset": 1, "power_law": 2}[self.baseline]
+        if self.baseline == "offset":
+            lb, ub = np.r_[lb, -ymax], np.r_[ub, ymax]
+        elif self.baseline == "power_law":
+            lb, ub = np.r_[lb, 0.0, B_RANGE[0]], np.r_[ub, 5 * ymax + 0.5, B_RANGE[1]]
+        x0 = np.clip(np.r_[a0, d0, w0, b0], lb + 1e-9, np.where(np.isfinite(ub), ub - 1e-9, np.inf))
+        # all template bands at once: owner pigment index, height, centre, width (vectorised model + Jacobian)
+        idx = np.concatenate([np.full(len(self.templates[p]), i) for i, p in enumerate(pigs)])
+        h = np.concatenate([[b["height"] for b in self.templates[p]] for p in pigs])
+        c = np.concatenate([[b["centre"] for b in self.templates[p]] for p in pigs])
+        s0 = np.concatenate([[b["fwhm"] for b in self.templates[p]] for p in pigs]) / K_FWHM
+        owner = np.zeros((idx.size, n))
+        owner[np.arange(idx.size), idx] = 1.0
+        x_ = wl[None, :]
+
+        def bands(x):
+            a, d, w = x[:n][idx], x[n:2 * n][idx], x[2 * n:3 * n][idx]
+            s = w * s0
+            u = x_ - (c + d)[:, None]
+            E = h[:, None] * np.exp(-u ** 2 / (2 * s[:, None] ** 2))      # band shape at amplitude 1
+            return a, w, s, u, E
+
+        def model(x):
+            a, _, _, _, E = bands(x)
+            return (a[:, None] * E).sum(0) + self._base_curve(wl, x[3 * n:])
+
+        def jac(x):
+            a, w, s, u, E = bands(x)
+            G = a[:, None] * E
+            J = np.empty((wl.size, 3 * n + nb))
+            J[:, :n] = E.T @ owner
+            J[:, n:2 * n] = (G * u / s[:, None] ** 2).T @ owner
+            J[:, 2 * n:3 * n] = (G * u ** 2 / (s[:, None] ** 2 * w[:, None])).T @ owner
+            if self.baseline == "offset":
+                J[:, 3 * n] = 1.0
+            elif self.baseline == "power_law":
+                q = (wl / REF_WL) ** (-x[3 * n + 1])
+                J[:, 3 * n] = q
+                J[:, 3 * n + 1] = -x[3 * n] * q * np.log(wl / REF_WL)
+            P = np.zeros((2 * n, 3 * n + nb))
+            P[np.arange(2 * n), n + np.arange(2 * n)] = pw
+            return np.vstack([J, P])
+
+        def resid(x):
+            return np.r_[model(x) - y, pw * (x[n:3 * n] - np.r_[np.zeros(n), np.ones(n)])]
+
+        r = least_squares(resid, x0, jac=jac, bounds=(lb, ub), x_scale="jac", max_nfev=self.max_nfev)
+        x = r.x
+        return {"a": x[:n], "d": x[n:2 * n], "w": x[2 * n:3 * n], "base": x[3 * n:], "fitted": model(x),
+                "lb": lb, "ub": ub}
+
+    def _assemble(self, wl, y, pigs, f, selection=None):
+        n = len(pigs)
+        mass = self.lib.mass_specific
+        comps, bands, warns, conc, areas = {}, [], [], {}, {}
+        for i, p in enumerate(pigs):
+            a, d, w = float(f["a"][i]), float(f["d"][i]), float(f["w"][i])
+            comps[p] = self._comp(wl, p, a, d, w)
+            full = sum(gaussian_area(a * b["height"], w * b["fwhm"] / K_FWHM) for b in self.templates[p])
+            conc[p] = a * w if mass else full
+            areas[p] = trapz(comps[p], wl)
+            for b in self.templates[p]:
+                bands.append({"name": f"{p}_{int(round(b['centre'] + d))}", "pigment": p,
+                              "centre": b["centre"] + d, "fwhm": w * b["fwhm"], "height": a * b["height"],
+                              "area": float(gaussian_area(a * b["height"], w * b["fwhm"] / K_FWHM))})
+            for what, v, j in (("shift", d, n + i), ("width factor", w, 2 * n + i)):
+                if f["ub"][j] - f["lb"][j] > 1e-3 and min(abs(v - f["lb"][j]), abs(v - f["ub"][j])) < 1e-3:
+                    warns.append({"code": "BOUND_HIT", "message": f"{p}: {what} at its limit ({v:.2f})"})
+        for p in PIGMENTS:
+            conc.setdefault(p, 0.0); areas.setdefault(p, 0.0)
+        basis = conc
+        tot = sum(basis.values()) or float("nan")
+        pig = {p: {"area": areas[p], "share": basis[p] / tot, **({"conc": conc[p]} if mass else {})} for p in PIGMENTS}
+        bp = {}
+        if self.baseline == "offset":
+            bp = {"offset": float(f["base"][0])}
+        elif self.baseline == "power_law":
+            bp = {"a500": float(f["base"][0]), "b": float(f["base"][1])}
+        k = 3 * n + len(f["base"])
+        tot_b = sum(b["area"] for b in bands) or float("nan")
+        for b in bands:
+            b["share"] = b["area"] / tot_b
+        return {"method": "gaussian", "wavelength": wl, "observed": y, "fitted": f["fitted"],
+                "residual": y - f["fitted"], "baseline": self._base_curve(wl, f["base"]), "baseline_params": bp,
+                "components": comps, "bands": sorted(bands, key=lambda b: b["centre"]), "pigments": pig,
+                "ratios": pigment_ratios(basis), "ratio_basis": "mass" if mass else "area",
+                "fit": fit_stats(y, f["fitted"], k),
+                "shape_params": {p: {"amplitude": float(f["a"][i]), "shift": float(f["d"][i]),
+                                     "width": float(f["w"][i])} for i, p in enumerate(pigs)},
+                "model": {"pigments": list(pigs), "band_mode": "shapes", "baseline": self.baseline,
+                          "library_version": self.lib.version, "library_units": self.lib.units},
+                "model_selection": selection or [], "warnings": warns}
+
+    def fit(self, wl, y):
+        wl, y = np.asarray(wl, float), np.asarray(y, float)
+        trials = []
+        for pigs in self._candidates():
+            f = self._fit(wl, y, pigs)
+            trials.append((pigs, f, fit_stats(y, f["fitted"], 3 * len(pigs) + len(f["base"]))))
+        best = min(range(len(trials)), key=lambda i: trials[i][2][self.criterion])
+        sel = [{"model": "+".join(t[0]), "n_bands": len(t[0]), "aic": t[2]["aic"], "bic": t[2]["bic"],
+                "rss": t[2]["rss"], "selected": i == best} for i, t in enumerate(trials)]
+        return self._assemble(wl, y, trials[best][0], trials[best][1], sel)
+
+    def refit(self, wl, y, ref):
+        wl, y = np.asarray(wl, float), np.asarray(y, float)
+        pigs = ref["model"]["pigments"]
+        sp = ref["shape_params"]
+        base = [] if self.baseline == "none" else list(ref["baseline_params"].values())
+        start = (np.array([sp[p]["amplitude"] for p in pigs]), np.array([sp[p]["shift"] for p in pigs]),
+                 np.array([sp[p]["width"] for p in pigs]), np.array(base, float))
+        return self._assemble(wl, y, pigs, self._fit(wl, y, pigs, start))
+
+
 METHODS = {"gaussian": GaussianDeconvolver, "nnls": NNLSDeconvolver}
 
 
 def get_deconvolver(method="gaussian", **options) -> Deconvolver:
+    """method 'gaussian' with band_mode='shapes' -> ShapeGaussianDeconvolver (tied pigment shapes);
+    band_mode='free' (default) -> GaussianDeconvolver (independent bands)."""
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}', choose from {sorted(METHODS)}")
+    mode = options.pop("band_mode", "free")
+    if method == "gaussian" and mode == "shapes":
+        keep = ("library", "pigments", "baseline", "max_shift", "width_range", "include_pe", "select_model",
+                "criterion", "max_nfev")
+        return ShapeGaussianDeconvolver(**{k: v for k, v in options.items() if k in keep})
+    for k in ("library", "pigments", "width_range") if method == "gaussian" else ("width_range",):
+        options.pop(k, None)
     return METHODS[method](**options)
 
 

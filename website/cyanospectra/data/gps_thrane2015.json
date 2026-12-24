@@ -1,5 +1,5 @@
 {
- "source": "Thrane J-E, Kyle M, Striebel M, Haande S, Grung M, Rohrlack T, Andersen T (2015) Spectrophotometric analysis of pigments: a critical assessment of a high-throughput method for analysis of algal pigment mixtures by spectral deconvolution. PLoS ONE 10(9): e0137645. doi:10.1371/journal.pone.0137645. Supporting information S3 (gaussian.peak.parameters.txt, specific absorption coefficients.txt). Gauss-peak spectra method: Kupper H, Seibert S, Parameswaran A (2007) Anal Chem 79: 7611-7627.",
+ "source": "Thrane J-E, Kyle M, Striebel M, Haande S, Grung M, Rohrlack T, Andersen T (2015) Spectrophotometric analysis of pigments: a critical assessment of a high-throughput method for analysis of algal pigment mixtures by spectral deconvolution. PLoS ONE 10(9): e0137645. doi:10.1371/journal.pone.0137645. Supporting file journal.pone.0137645.s003 (zip; \"S1 File\" on the article page) (gaussian.peak.parameters.txt, specific absorption coefficients.txt). Gauss-peak spectra method: Kupper H, Seibert S, Parameswaran A (2007) Anal Chem 79: 7611-7627.",
  "license": "CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/)",
  "model": "A(x) = sum a * exp(-0.5 * ((x - xp) / s)^2); peak-normalised (max = 1); specific absorption L g-1 cm-1 at 'nm' in 'solvent'",
  "pigments": {
@@ -261,6 +261,221 @@
     "L_g_cm": 216.0,
     "nm": 478.0,
     "solvent": "acetone"
+   }
+  },
+  "Chl.b": {
+   "name": "Chl b",
+   "peaks": [
+    {
+     "a": 0.1469,
+     "xp": 396.7611,
+     "s": 38.5987
+    },
+    {
+     "a": 0.329,
+     "xp": 436.7715,
+     "s": 11.7046
+    },
+    {
+     "a": 0.6266,
+     "xp": 459.2507,
+     "s": 9.801
+    },
+    {
+     "a": 0.5229,
+     "xp": 472.0331,
+     "s": 10.444
+    },
+    {
+     "a": 0.0658,
+     "xp": 488.0152,
+     "s": 8.156
+    },
+    {
+     "a": 0.0334,
+     "xp": 504.1109,
+     "s": 11.7538
+    },
+    {
+     "a": 0.0238,
+     "xp": 532.7258,
+     "s": 10.7414
+    },
+    {
+     "a": 0.0344,
+     "xp": 550.4173,
+     "s": 11.363
+    },
+    {
+     "a": 0.0419,
+     "xp": 573.6667,
+     "s": 12.9968
+    },
+    {
+     "a": 0.0392,
+     "xp": 595.0192,
+     "s": 9.6748
+    },
+    {
+     "a": 0.0907,
+     "xp": 614.9676,
+     "s": 21.8213
+    },
+    {
+     "a": 0.0079,
+     "xp": 627.8732,
+     "s": 2.6516
+    },
+    {
+     "a": 0.3356,
+     "xp": 647.1796,
+     "s": 9.3062
+    },
+    {
+     "a": 0.0952,
+     "xp": 662.6386,
+     "s": 9.3815
+    }
+   ],
+   "specific_absorption": {
+    "L_g_cm": 107.0,
+    "nm": 464.0,
+    "solvent": "ethanol"
+   }
+  },
+  "Lut": {
+   "name": "lutein",
+   "peaks": [
+    {
+     "a": 0.7121,
+     "xp": 476.87,
+     "s": 10.29
+    },
+    {
+     "a": 0.1587,
+     "xp": 475.29,
+     "s": 20.98
+    },
+    {
+     "a": 0.8912,
+     "xp": 447.37,
+     "s": 10.94
+    },
+    {
+     "a": 0.6053,
+     "xp": 420.57,
+     "s": 11.1
+    },
+    {
+     "a": 0.1846,
+     "xp": 398.01,
+     "s": 8.41
+    },
+    {
+     "a": 0.1347,
+     "xp": 383.01,
+     "s": 13.79
+    },
+    {
+     "a": 0.0605,
+     "xp": 329.21,
+     "s": 26.36
+    }
+   ],
+   "specific_absorption": {
+    "L_g_cm": 255.0,
+    "nm": 447.0,
+    "solvent": "ethanol"
+   }
+  },
+  "Viola": {
+   "name": "violaxanthin",
+   "peaks": [
+    {
+     "a": 0.3326,
+     "xp": 472.04,
+     "s": 10.76
+    },
+    {
+     "a": 0.5912,
+     "xp": 471.68,
+     "s": 6.55
+    },
+    {
+     "a": 0.7958,
+     "xp": 445.43,
+     "s": 9.17
+    },
+    {
+     "a": 0.2081,
+     "xp": 437.28,
+     "s": 5.42
+    },
+    {
+     "a": 0.5803,
+     "xp": 417.59,
+     "s": 10.69
+    },
+    {
+     "a": 0.076,
+     "xp": 408.04,
+     "s": 54.73
+    },
+    {
+     "a": 0.1848,
+     "xp": 393.5,
+     "s": 7.08
+    }
+   ],
+   "specific_absorption": {
+    "L_g_cm": 254.0,
+    "nm": 437.0,
+    "solvent": "ethanol"
+   }
+  },
+  "c.Neo": {
+   "name": "neoxanthin",
+   "peaks": [
+    {
+     "a": 0.4336,
+     "xp": 467.73,
+     "s": 6.06
+    },
+    {
+     "a": 0.4521,
+     "xp": 466.62,
+     "s": 10.74
+    },
+    {
+     "a": 0.8741,
+     "xp": 438.8,
+     "s": 9.25
+    },
+    {
+     "a": 0.5047,
+     "xp": 413.77,
+     "s": 8.47
+    },
+    {
+     "a": 0.1219,
+     "xp": 410.22,
+     "s": 46.85
+    },
+    {
+     "a": 0.2001,
+     "xp": 391.53,
+     "s": 9.06
+    },
+    {
+     "a": 0.0398,
+     "xp": 369.7,
+     "s": 6.72
+    }
+   ],
+   "specific_absorption": {
+    "L_g_cm": 233.0,
+    "nm": 437.0,
+    "solvent": "ethanol"
    }
   }
  }

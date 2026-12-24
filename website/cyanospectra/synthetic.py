@@ -39,7 +39,7 @@ def generate_spectrum(composition=None, wavelength=None, noise_sd=0.002, scatter
                       "height": h, "area": area})
     scat = sc["a500"] * (wl / 500.0) ** (-sc["b"])
     noise = rng.normal(0, noise_sd, wl.size) if noise_sd else np.zeros_like(wl)
-    areas = {p: comp[p] for p in PIGMENTS}
+    areas = {p: comp.get(p, 0.0) for p in PIGMENTS}
     truth = {"composition": areas, "ratios": pigment_ratios(areas), "bands": bands,
              "scatter": sc, "noise_sd": noise_sd, "clean": clean, "scattering": scat}
     return {"wavelength": wl, "absorbance": clean + scat + noise, "truth": truth}

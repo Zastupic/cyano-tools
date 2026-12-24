@@ -35,12 +35,24 @@ MAX_POINTS = 3000
 MAX_UNC_N = 50
 MAX_UNC_WORK = 3000          # samples x draws per request
 MODES = ("whole", "chl_car", "pbs")
-LIBRARIES = ("synechocystis", "parametric")
+LIBRARIES = ("synechocystis", "parametric", "green")
 METHODS = ("gaussian", "nnls", "both")
-# what each choice runs (first = the method shown by default). Gaussian is the default (developer
-# decision 2026-12-23); NNLS always runs alongside as the cross-check (METHOD_DISAGREEMENT) and
-# because it is the method the reference library was calibrated and cross-validated with.
-METHOD_RUNS = {"gaussian": ["gaussian", "nnls"], "nnls": ["nnls"], "both": ["gaussian", "nnls"]}
+# what each choice runs (first = the method shown by default). The reference-spectra fit (NNLS) is the
+# default (developer decision 2026-12-24: "offered as the default method of spectra fitting"); it is
+# the method the library was calibrated and cross-validated with. The other method always runs
+# alongside as the cross-check (METHOD_DISAGREEMENT).
+METHOD_RUNS = {"nnls": ["nnls", "gaussian"], "gaussian": ["gaussian", "nnls"], "both": ["nnls", "gaussian"]}
+# organism pigmentation (as the 77 K tool's Chl / Chl+PC / Chl+PC+PE switch): pigments.PIGMENTATION
+PIGMENTATIONS = tuple(cs.pigments.PIGMENTATION)
+# Gaussian band model: 'shapes' = each pigment is its reference spectrum as tied Gaussians (amplitude,
+# shift, width factor per pigment); 'free' = independent generic bands (the band editor)
+BAND_MODES = ("shapes", "free")
+# libraries usable with each pigmentation (the first is the fallback)
+PIGMENTATION_LIBRARIES = {"pbs": ("synechocystis", "parametric"), "pbs_pe": ("synechocystis", "parametric"),
+                          "chl_car": ("synechocystis", "parametric", "green"), "green": ("green", "parametric")}
+LIBRARY_LABELS = {"synechocystis": "Reference spectra (Synechocystis, calibrated on extracts)",
+                  "green": "Reference spectra (green algae / plants, approximate)",
+                  "parametric": "Generic bands (nominal positions, relative areas only)"}
 BASELINES = ("power_law", "offset", "none")
 SCATTERING = ("none", "power_law", "offset_750")
 GROUP_MODES = ("auto", "first_number", "trailing", "none")
@@ -51,7 +63,8 @@ WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
 METHANOL_CHL_PEAK = (660.0, 670.0)
 # validated default fit range (docs/absorption_spectra.md: 400-450 nm degrades Car/Chl)
 DEFAULT_RANGE = (450.0, 750.0)
-DEFAULTS = {"library": "synechocystis", "method": "gaussian", "baseline": "power_law", "scattering": "none",
+DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pigments.DEFAULT_PIGMENTATION,
+            "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
             "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5,
             "freedom": 1, "bands": None}
@@ -59,6 +72,9 @@ DEFAULTS = {"library": "synechocystis", "method": "gaussian", "baseline": "power
 # (centre +-5 nm, FWHM x0.6-1.6); 0 = free. -> (max_shift nm, (fwhm low, high factor))
 FREEDOM = {1: (5.0, (0.6, 1.6)), 2: (10.0, (0.36, 2.56)), 3: (15.0, (0.216, 4.1)), 5: (25.0, (0.1, 5.0)),
            0: (60.0, (0.1, 5.0))}
+# the same levels for pigment shapes: one shift and one width factor per pigment (all its bands together)
+FREEDOM_SHAPES = {1: (5.0, (0.8, 1.25)), 2: (10.0, (0.65, 1.55)), 3: (15.0, (0.5, 2.0)), 5: (25.0, (0.4, 2.5)),
+                  0: (60.0, (0.25, 4.0))}
 MAX_BANDS = 16
 BAND_LIMITS = {"centre": (350.0, 800.0), "fwhm": (4.0, 150.0)}
 _NAME_RE = re.compile(r"[^\w\s.,()+\-/#:%µ]", re.UNICODE)
@@ -89,9 +105,12 @@ def clean_settings(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     s = dict(DEFAULTS)
     for key, allowed in (("library", LIBRARIES), ("method", METHODS), ("baseline", BASELINES),
-                         ("scattering", SCATTERING), ("grouping", GROUP_MODES)):
+                         ("scattering", SCATTERING), ("grouping", GROUP_MODES), ("pigmentation", PIGMENTATIONS),
+                         ("band_mode", BAND_MODES)):
         if raw.get(key) in allowed:
             s[key] = raw[key]
+    if s["library"] not in PIGMENTATION_LIBRARIES[s["pigmentation"]]:
+        s["library"] = PIGMENTATION_LIBRARIES[s["pigmentation"]][0]
     if str(raw.get("turbidity")) in TURBIDITY:
         s["turbidity"] = str(raw.get("turbidity"))
     rng = raw.get("range")
@@ -111,16 +130,31 @@ def clean_settings(raw) -> dict:
         f = 1
     s["freedom"] = f if f in FREEDOM else 1
     s["bands"] = clean_bands(raw.get("bands"))
+    if s["bands"] and raw.get("band_mode") not in BAND_MODES:
+        s["band_mode"] = "free"           # edited bands are free bands (the band editor's model)
     if isinstance(raw.get("blank"), str) and raw["blank"].strip():
         s["blank"] = _clean_name(raw["blank"])
     return s
 
 
 def default_bands() -> list:
-    """Nominal in vivo Gaussian bands for the band editor (Deconvolution tab)."""
+    """Nominal in vivo Gaussian bands for the band editor (Deconvolution tab), every pigment; the page
+    shows the bands of the chosen pigmentation."""
     return [{"name": b["name"], "pigment": b["pigment"], "centre": b["centre"], "fwhm": b["fwhm"],
              "optional": b["name"] in cs.pigments.OPTIONAL_BANDS, "lock_centre": False, "lock_width": False}
-            for b in cs.pigments.nominal_bands()]
+            for b in cs.pigments.nominal_bands(cs.pigments.PIGMENTS)]
+
+
+def ratio_keys(pigmentation: str) -> list:
+    return list(cs.pigments.PIGMENTATION_RATIOS[pigmentation])
+
+
+def model_info(settings: dict) -> dict:
+    """What the page needs to label a whole-cell fit: pigments in the model, ratios to show."""
+    lib = cs.get_library(settings["library"])
+    pig = [p for p in lib.pigments() if p in cs.pigments.PIGMENTATION[settings["pigmentation"]]]
+    return {"pigmentation": settings["pigmentation"], "pigments_model": pig,
+            "ratio_keys": ratio_keys(settings["pigmentation"]), "band_mode": settings["band_mode"]}
 
 
 def clean_bands(raw):
@@ -353,7 +387,7 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
                         "description": lib.description},
             "ratio_basis": "mass" if lib.mass_specific else "area", "preprocessing_log": [],
             "files": sp.get("files") or {}, "blank": used_blank, "settings": settings,
-            "reference": reference_payload(settings["library"])}
+            "reference": reference_payload(settings["library"]), **model_info(settings)}
 
 
 def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
@@ -377,14 +411,19 @@ def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
     dec = {"method": METHOD_RUNS[settings["method"]], "range": [lo, hi]}
     if settings["scattering"] == "none":
         dec["baseline"] = settings["baseline"]
-    shift, frange = FREEDOM[settings["freedom"]]
-    dec["gaussian"] = {"max_shift": shift, "fwhm_range": frange}
-    if settings["bands"]:
-        dec["gaussian"]["bands"] = settings["bands"]
+    if settings["band_mode"] == "shapes":
+        shift, wrange = FREEDOM_SHAPES[settings["freedom"]]
+        dec["gaussian"] = {"band_mode": "shapes", "max_shift": shift, "width_range": wrange}
+    else:
+        shift, frange = FREEDOM[settings["freedom"]]
+        dec["gaussian"] = {"band_mode": "free", "max_shift": shift, "fwhm_range": frange}
+        if settings["bands"]:
+            dec["gaussian"]["bands"] = settings["bands"]
     n_unc = settings["uncertainty_n"]
     payload = {"spectra": {"wavelength": wl, "samples": S, "metadata": {}, "source": sp.get("source") or {}},
                "metadata": {n: {"group": g} for n, g in groups.items()},
-               "library": settings["library"], "preprocessing": pre, "deconvolution": dec,
+               "library": settings["library"], "pigmentation": settings["pigmentation"],
+               "preprocessing": pre, "deconvolution": dec,
                "qc": {"saturation": settings["saturation"], "chl_peak_range": WHOLE_CELL_CHL_PEAK},
                "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
                "interpret": False}
@@ -423,10 +462,12 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
                  "bands": [{k: _r(v) if not isinstance(v, str) else v for k, v in b.items()} for b in r["bands"]],
                  "model": r["model"], "model_selection": r.get("model_selection", []),
                  "warnings": r.get("warnings", [])}
+            if r.get("shape_params"):
+                d["shape_params"] = {p: {k: _r(v) for k, v in x.items()} for p, x in r["shape_params"].items()}
             if r.get("uncertainty"):
                 d["uncertainty"] = {k: {kk: _r(vv) for kk, vv in v.items()}
                                     for k, v in r["uncertainty"]["metrics"].items()
-                                    if k.startswith(("ratio:", "conc:", "area:Chl", "area:Car", "area:PC", "area:APC"))}
+                                    if k.startswith(("ratio:", "conc:", "area:Chl", "area:Car", "area:PC", "area:APC", "area:PE"))}
             samples[name][m] = d
     return {"mode": "whole", "wavelength": _r(res["wavelength"], 7), "samples": samples,
             "methods": res["methods"], "default_method": res["default_method"],
@@ -434,7 +475,7 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
             "library": res["library"], "ratio_basis": res["ratio_basis"],
             "fitted": True, "preprocessing_log": res["preprocessing_log"],
             "files": sp.get("files") or {}, "blank": blank, "settings": settings,
-            "reference": reference_payload(settings["library"])}
+            "reference": reference_payload(settings["library"]), **model_info(settings)}
 
 
 _ref_cache = {}
@@ -446,10 +487,13 @@ def reference_payload(name: str) -> dict:
         lib = cs.get_library(name)
         wl = np.arange(350.0, 801.0)
         _ref_cache[name] = {
-            "name": name, "version": lib.version, "units": lib.units, "description": lib.description,
-            "wavelength": wl.tolist(),
+            "name": name, "label": LIBRARY_LABELS.get(name, name), "version": lib.version, "units": lib.units,
+            "description": lib.description, "wavelength": wl.tolist(),
             "spectra": {p: _r(lib.render(wl, p)) for p in lib.pigments()},
             "sources": {s["pigment"]: s.get("source", "") for s in lib.spectra},
+            "transforms": {s["pigment"]: s.get("transform", "") for s in lib.spectra},
+            # calibrated = scaled on measured extracts of this dataset; False = literature shape, approximate
+            "calibrated": {s["pigment"]: bool(s.get("calibrated", "calibration" in s)) for s in lib.spectra},
             "validation": validation_summary(name),
             "validation_by_method": {m: validation_summary(name, m) for m in ("gaussian", "nnls")},
         }
@@ -576,6 +620,33 @@ def clean_view(raw) -> dict:
     return v
 
 
+JOINT_SCATTER_RANGE = (450.0, 750.0)
+
+
+def joint_scattering(wl, S: dict, settings: dict):
+    """Scattering baseline a*(lambda/500)^-b fitted together with the pigment reference spectra
+    (the reference-spectra fit's joint baseline, library + pigmentation of the settings) on 450-750 nm,
+    and subtracted from the whole spectrum. Replaces the 710-750 nm-only fit, which ran to its exponent
+    bound and over-subtracted below 500 nm (bug 2026-12-24). -> (corrected spectra, log step)."""
+    lo, hi = max(JOINT_SCATTER_RANGE[0], float(wl.min())), min(JOINT_SCATTER_RANGE[1], float(wl.max()))
+    if hi - lo < 150:
+        raise InputError("the scattering fit needs data across 450-750 nm (at least 150 nm of it)")
+    lib = cs.get_library(settings["library"])
+    pigs = [p for p in lib.pigments() if p in cs.pigments.PIGMENTATION[settings["pigmentation"]]]
+    dec = cs.deconvolution.NNLSDeconvolver(library=lib, pigments=pigs, baseline="power_law",
+                                           include_pe="PE" in pigs)
+    m = (wl >= lo) & (wl <= hi)
+    out, details = {}, {}
+    for n, y in S.items():
+        r = dec.fit(wl[m], y[m])
+        a, b = r["baseline_params"]["a500"], r["baseline_params"]["b"]
+        out[n] = y - cs.preprocessing.power_law(wl, a, b)
+        details[n] = {"a500": _r(a), "b": _r(b)}
+    return out, {"step": "scattering", "params": {"method": "power law fitted with the pigment reference spectra",
+                                                  "range": [lo, hi], "library": settings["library"],
+                                                  "pigmentation": settings["pigmentation"]}, "details": details}
+
+
 def spectra_view(sp: dict, settings: dict, view: dict, include=None) -> dict:
     """Corrected / normalised / derivative / averaged / difference spectra for display.
 
@@ -593,8 +664,11 @@ def spectra_view(sp: dict, settings: dict, view: dict, include=None) -> dict:
         raise InputError("the selected spectra share fewer than 20 valid wavelengths")
     wl, S = wl[finite], {n: y[finite] for n, y in S.items()}
     groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
-    cfg = {}
-    if view["scattering"] != "none":
+    cfg, pre_log = {}, []
+    if view["scattering"] == "power_law":
+        S, step = joint_scattering(wl, S, settings)
+        pre_log.append(step)
+    elif view["scattering"] != "none":
         cfg["scattering"] = view["scattering"]
     if view["smoothing"]:
         cfg["smoothing"] = {"window": view["smoothing"], "polyorder": 3}
@@ -608,6 +682,7 @@ def spectra_view(sp: dict, settings: dict, view: dict, include=None) -> dict:
         out, log = cs.preprocess({"wavelength": wl, "samples": S}, cfg)
     except ValueError as e:  # e.g. no data in the Chl-peak window
         raise InputError(f"preprocessing failed: {e}")
+    log = pre_log + log
     y_label = "Absorbance" + (" (normalised)" if cfg.get("normalise") else "")
     if view["derivative"]:
         k = view["derivative"]
@@ -802,7 +877,24 @@ def _json_field(name):
 def absorption_page():
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
-                           default_bands=default_bands())
+                           default_bands=default_bands(), pigmentation=pigmentation_payload())
+
+
+def pigmentation_payload() -> dict:
+    """Pigmentation choices for the page (single source: cyanospectra.pigments)."""
+    P = cs.pigments
+    return {k: {"pigments": list(P.PIGMENTATION[k]), "ratios": list(P.PIGMENTATION_RATIOS[k]),
+                "label": P.PIGMENTATION_LABELS[k], "libraries": list(PIGMENTATION_LIBRARIES[k])}
+            for k in P.PIGMENTATION}
+
+
+@absorption_bp.route("/api/absorption_reference")
+def absorption_reference():
+    """Reference spectra of a built-in library for the Deconvolution tab (no user data involved)."""
+    name = request.args.get("library", "")
+    if name not in LIBRARIES:
+        return jsonify({"status": "error", "error": "unknown library"}), 400
+    return jsonify({"status": "ok", "reference": reference_payload(name)})
 
 
 @absorption_bp.route("/absorption_spectra")

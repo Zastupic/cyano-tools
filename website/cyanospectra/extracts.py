@@ -80,8 +80,10 @@ def pbs_specific_absorption(eq=BENNETT_BOGORAD_1973) -> dict:
     pc652 = b * pc615
     apc652 = eq["apc_div"] / (1.0 - a * b)
     apc615 = a * apc652
+    # PE: PE = (A562 - 2.41 PC - 0.849 APC) / 9.62 -> a pure PE solution absorbs 9.62 per mg/mL at 562 nm
     return {"pc_615": pc615 / 1000.0, "pc_652": pc652 / 1000.0,
-            "apc_615": apc615 / 1000.0, "apc_652": apc652 / 1000.0}
+            "apc_615": apc615 / 1000.0, "apc_652": apc652 / 1000.0,
+            "pe_562": eq["pe_div"] / 1000.0}
 
 
 # --------------------------------------------------------------------------- helpers

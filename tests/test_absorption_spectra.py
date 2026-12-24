@@ -199,7 +199,8 @@ def test_path_string_is_never_opened(client, tmp_path):
 def test_settings_are_whitelisted_and_clamped():
     s = A.clean_settings({"library": "../../etc/passwd", "method": "rm", "range": [-1e9, 1e9],
                           "smoothing": 1000, "uncertainty_n": 10 ** 6, "unknown": 1, "baseline": "none"})
-    assert s["library"] == "synechocystis" and s["method"] == "gaussian" and s["baseline"] == "none"
+    # default method: reference spectra (NNLS), developer decision 2026-12-24 (was Gaussian)
+    assert s["library"] == "synechocystis" and s["method"] == "nnls" and s["baseline"] == "none"
     assert s["range"] == [300.0, 900.0] and s["smoothing"] == 51 and s["uncertainty_n"] == A.MAX_UNC_N
     assert "unknown" not in s
     assert A.clean_settings({"range": [500, 550]})["range"] == list(A.DEFAULT_RANGE)
@@ -482,3 +483,67 @@ def test_group_bar_figure_takes_one_colour_per_group(client):
     svg = r.data.decode()
     assert "#1f77b4" in svg and "#ff7f0e" in svg and "bad;" not in svg
 
+
+
+# ---------------------------------------------------------------- 2026-12-24 overhaul (pigmentation, shapes, scattering)
+def test_power_law_scattering_view_does_not_drive_spectra_negative(client, results):
+    """Bug (2026-12-24): the Spectra-tab power law fitted on 710-750 nm alone ran to its exponent bound
+    (b = 4) and subtracted more than the measured absorbance at 400-500 nm. The scattering baseline is
+    now fitted together with the pigment reference spectra (the deconvolution's joint baseline)."""
+    j = _view(client, results, {"scattering": "power_law"}).get_json()
+    wl = np.asarray(j["wavelength"])
+    raw = results["whole"]["spectra"]
+    rw = np.asarray(raw["wavelength"])
+    m = (wl >= 450) & (wl <= 700)
+    broken = {f["sample"] for f in results["whole"]["qc"] if f["code"] == "PEAK_POSITION"}  # HH 3_2, shifted 20 nm
+    for n, y in j["curves"].items():
+        if n in broken:
+            continue
+        y = np.asarray(y, float)
+        peak = np.nanmax(y[(wl >= 660) & (wl <= 700)])
+        assert np.nanmin(y[m]) > -0.05 * peak, n
+        orig = np.asarray(raw["samples"][n], float)[np.isin(rw, wl)]
+        assert np.all(y[m] <= orig[m] + 1e-6), n                # a subtraction, never an addition
+    step = next(s for s in j["log"] if s["step"] == "scattering")
+    bs = [d["b"] for d in step["details"].values()]
+    assert sum(1 for b in bs if b >= 3.99) <= len(bs) // 4     # not stuck at the exponent bound
+
+
+def test_pigmentation_settings_are_whitelisted_and_pick_a_matching_library():
+    s = A.clean_settings({})
+    assert s["pigmentation"] == "pbs" and s["band_mode"] == "shapes" and s["library"] == "synechocystis"
+    assert A.clean_settings({"pigmentation": "green"})["library"] == "green"            # coerced
+    assert A.clean_settings({"pigmentation": "green", "library": "parametric"})["library"] == "parametric"
+    assert A.clean_settings({"library": "green"})["library"] == "synechocystis"         # green lib needs green pigmentation
+    assert A.clean_settings({"pigmentation": "<x>", "band_mode": "rm"})["pigmentation"] == "pbs"
+    assert A.clean_settings({"band_mode": "rm"})["band_mode"] == "shapes"
+    bands = [{"pigment": "Chl", "centre": 678, "fwhm": 22}]
+    assert A.clean_settings({"bands": bands})["band_mode"] == "free"                    # edited bands are free bands
+
+
+def test_whole_cell_fit_follows_pigmentation(client, results):
+    sp = results["whole"]["spectra"]
+    base = {"mode": "whole", "spectra": sp, "include": ["LL 1_1", "HL 1_1"], "fit": True}
+    j = client.post("/api/absorption_analyze", json={**base, "settings": {}}).get_json()
+    assert j["default_method"] == "nnls" and j["methods"] == ["nnls", "gaussian"]
+    assert j["pigments_model"] == ["Chl", "Car", "PC", "APC"] and j["ratio_keys"] == ["Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"]
+    g = j["samples"]["LL 1_1"]["gaussian"]
+    assert set(g["shape_params"]) == {"Chl", "Car", "PC", "APC"} and set(g["components"]) == {"Chl", "Car", "PC", "APC"}
+    assert g["pigments"]["APC"]["conc"] > 0.05 * g["pigments"]["PC"]["conc"]          # APC does not collapse
+    pe = client.post("/api/absorption_analyze", json={**base, "settings": {"pigmentation": "pbs_pe"}}).get_json()
+    assert "PE" in pe["pigments_model"] and "PE/PC" in pe["ratio_keys"]
+    assert "PE" in pe["samples"]["LL 1_1"]["nnls"]["components"]
+    gr = client.post("/api/absorption_analyze", json={**base, "settings": {"pigmentation": "green"}}).get_json()
+    assert gr["library"]["name"] == "green" and gr["pigments_model"] == ["Chl", "Chlb", "Car"]
+    assert "Chl a/b" in gr["samples"]["LL 1_1"]["nnls"]["ratios"]
+    assert "PC/Chl" not in gr["ratio_keys"]
+
+
+def test_reference_endpoint(client):
+    j = client.get("/api/absorption_reference?library=synechocystis").get_json()
+    ref = j["reference"]
+    assert j["status"] == "ok" and set(ref["spectra"]) == {"Chl", "Car", "PE", "PC", "APC"}
+    assert ref["calibrated"] == {"Chl": True, "Car": True, "PC": True, "APC": True, "PE": False}
+    assert "Bennett" in ref["sources"]["PC"] and ref["label"].startswith("Reference spectra")
+    assert client.get("/api/absorption_reference?library=green").get_json()["reference"]["calibrated"]["Chlb"] is False
+    assert client.get("/api/absorption_reference?library=../x").status_code == 400

@@ -2,6 +2,7 @@
 
     python -m website.cyanospectra.build_reference            # calibrate, validate, write JSON
     python -m website.cyanospectra.build_reference --check    # validate the shipped JSON only
+    python -m website.cyanospectra.build_reference --extend   # add the approximate spectra (PE; green set)
 
 Calibration data: the Izrael dataset (Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells,
 methanol extracts, PBS extracts; T. Danisova), shipped as example data in
@@ -45,6 +46,21 @@ AMPLITUDE_RATIOS = {"Car": "Car/Chl"}
 REPORT_PATH = LIBRARIES["synechocystis"].with_suffix(".validation.json")
 VERSION = "1.0.0"
 CHL_PEAK_RANGE = (670.0, 690.0)
+# pigments the calibration fits (PE and Chl b are approximate extras, see extend())
+CAL_PIGMENTS = ("Chl", "Car", "PC", "APC")
+EXTRA_VERSION = "1.1.0"
+PE_SOURCE = ("C-phycoerythrin (approximate): Gaussian band at 565 nm, FWHM 40 nm (540 nm shoulder not modelled), "
+             "height = Bennett & Bogorad 1973 PE coefficient at 562 nm, 9.62 (mg/mL)^-1 cm^-1 "
+             "(doi:10.1083/jcb.58.2.419); in vivo with the calibrated phycobiliprotein shift/broadening. "
+             "Not calibrated on PE-containing cells.")
+CHLB_SOURCE = ("Chl b (approximate): Gauss-peak spectrum in ethanol, Thrane et al. 2015 PLoS ONE "
+               "(doi:10.1371/journal.pone.0137645, CC BY 4.0; digitised from Lichtenthaler 1987, Methods Enzymol "
+               "148:350), 107 L g^-1 cm^-1 at 464 nm; in vivo Soret +8 nm, Qy +3 nm (light-harvesting complexes), "
+               "Chl a broadening and Soret flattening. Not calibrated on whole cells.")
+CARG_SOURCE = ("Carotenoid pool, green lineage (approximate): equal-mass lutein, beta-carotene, violaxanthin, "
+               "neoxanthin Gauss-peak spectra (Kupper et al. 2007; Thrane et al. 2015, CC BY 4.0), scaled to "
+               "0.221 (ug/mL)^-1 cm^-1 at 470 nm, cyanobacterial in vivo transform and amplitude factor. "
+               "Not calibrated on whole cells.")
 
 
 # --------------------------------------------------------------------------- data
@@ -113,7 +129,8 @@ def make_library(params: dict, calibration: dict | None = None, amplitude: dict 
 
 
 def _fit_all(lib, wl, samples):
-    dec = NNLSDeconvolver(library=lib, baseline="power_law", select_model=False)
+    dec = NNLSDeconvolver(library=lib, pigments=[p for p in CAL_PIGMENTS if p in lib.pigments()],
+                          baseline="power_law", select_model=False)
     return {n: dec.fit(wl, y) for n, y in samples.items()}
 
 
@@ -219,6 +236,9 @@ def run(write=True, seed=0, maxiter=60) -> dict:
     if write:
         LIBRARIES["synechocystis"].write_text(lib.to_json(), encoding="utf-8")
         REPORT_PATH.write_text(json.dumps(report, indent=1), encoding="utf-8")
+        from .reference import _cache
+        _cache.pop("synechocystis", None)
+        extend(write=True)              # re-add the approximate extras on top of the new calibration
     return report
 
 
@@ -232,21 +252,27 @@ def check() -> dict:
 
 
 def evaluate_methods(write=True) -> dict:
-    """Score each deconvolution method of the tool (pipeline.analyze, shipped library, FIT_RANGE)
-    against the extracts on phases _1 + _2. Gaussian bands do not use the calibrated shapes (only
-    their area-to-concentration factors), so for them this is close to an independent test.
-    Stored in the report under 'method_check'."""
+    """Score each deconvolution method of the tool (pipeline.analyze, shipped library, FIT_RANGE,
+    pigmentation 'pbs') against the extracts on phases _1 + _2:
+      nnls           reference spectra (the tool's default)
+      gaussian       Gaussian pigment shapes (tied templates of the reference spectra; the tool's Gaussian)
+      gaussian_free  independent generic bands (only their area-to-concentration factors use the
+                     library, so this is close to an independent test)
+    In-sample for the shipped library. Stored in the report under 'method_check'."""
     from .pipeline import analyze
     d = load_dataset()
     S = {n: y for n, y in d["samples"].items() if phase(n) in ("1", "2") and n in d["extract_ratios"]}
-    res = analyze({"spectra": {"wavelength": d["wl"], "samples": S}, "library": "synechocystis",
-                   "deconvolution": {"method": ["gaussian", "nnls"], "range": list(FIT_RANGE)},
-                   "uncertainty": {"n": 0}, "interpret": False})
+    runs = {"nnls": ("nnls", {}), "gaussian": ("gaussian", {"band_mode": "shapes"}),
+            "gaussian_free": ("gaussian", {"band_mode": "free"})}
     out = {}
-    for m in ("gaussian", "nnls"):
+    for key, (m, opts) in runs.items():
+        res = analyze({"spectra": {"wavelength": d["wl"], "samples": S}, "library": "synechocystis",
+                       "pigmentation": "pbs",
+                       "deconvolution": {"method": [m], "range": list(FIT_RANGE), m: opts},
+                       "uncertainty": {"n": 0}, "interpret": False})
         fits = {n: by[m] for n, by in res["deconvolution"].items() if m in by}
-        out[m] = {"basis": "in-sample (shipped library)", **compare(fits, d["extract_ratios"]),
-                  "median_r2": float(np.median([f["fit"]["r2"] for f in fits.values()]))}
+        out[key] = {"basis": "in-sample (shipped library)", **compare(fits, d["extract_ratios"]),
+                    "median_r2": float(np.median([f["fit"]["r2"] for f in fits.values()]))}
     if write and REPORT_PATH.is_file():
         rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
         rep["method_check"] = out
@@ -254,15 +280,64 @@ def evaluate_methods(write=True) -> dict:
     return out
 
 
+def _extra_record(pig, units_src, method, wl, y, rid, transform):
+    return {"id": rid, "pigment": pig, "units": MASS_SPECIFIC, "origin": "in vivo (transformed from in vitro)",
+            "calibrated": False, "method": method, "source": units_src,
+            "transform": {k: round(float(v), 3) for k, v in transform.items()},
+            "wavelength": wl.tolist(), "absorbance": [float(f"{x:.6g}") for x in y]}
+
+
+def extend(write=True) -> dict:
+    """Add the approximate spectra without touching the calibrated ones:
+    - PE to the Synechocystis (cyanobacteria) library;
+    - the green-lineage library (Chl a as calibrated, Chl b, green carotenoid pool).
+    Both use the shipped calibration's transform parameters and carotenoid amplitude factor."""
+    lib = get_library("synechocystis")
+    chl = lib.select("Chl")
+    params = chl["transform"]
+    car_amp = float(lib.select("Car").get("amplitude_factor", 1.0))
+    ex = invivo.extra_invivo_spectra(params, invivo.TABLE, car_amplitude=car_amp)
+    method = "shift + broadening with the calibrated Synechocystis transform, integral preserved"
+    d = lib.to_dict()
+    d["spectra"] = [r for r in d["spectra"] if r["pigment"] != "PE"]
+    d["spectra"].append(_extra_record("PE", PE_SOURCE, method, invivo.TABLE, ex["PE"], "pe_invivo_cyanobacteria",
+                                     {"pc_shift": params["pc_shift"], "pbs_sigma": params["pbs_sigma"]}))
+    d["version"] = EXTRA_VERSION
+    d["description"] = (lib.description.split(" Approximate extra")[0] +
+                        " Approximate extra (not calibrated): phycoerythrin.")
+    green = ReferenceLibrary(version=EXTRA_VERSION, description=(
+        "Approximate mass-specific in vivo reference spectra for green algae and plants, (ug/mL)^-1 cm^-1: Chl a as in "
+        "the calibrated Synechocystis set, Chl b and a lutein/beta-carotene/violaxanthin/neoxanthin pool from "
+        "Thrane et al. 2015 Gauss-peak spectra with the same in vivo transform. Not calibrated on green cells: "
+        "concentrations and ratios are indicative."))
+    green.add({**{k: v for k, v in chl.items() if k not in ("id", "calibration")},
+               "id": "chl_invivo_green", "calibrated": False,
+               "source": chl["source"] + " (in vivo shape calibrated on Synechocystis, assumed here)"})
+    green.add(_extra_record("Chlb", CHLB_SOURCE, method, invivo.TABLE, ex["Chlb"], "chlb_invivo_green",
+                            {"chlb_shift_soret": invivo.CHLB_SHIFT[0], "chlb_shift_qy": invivo.CHLB_SHIFT[1],
+                             "chl_sigma": params["chl_sigma"], "chl_soret_scale": params["chl_soret_scale"]}))
+    green.add(_extra_record("Car", CARG_SOURCE, method, invivo.TABLE, ex["CarGreen"], "car_invivo_green",
+                            {"car_shift": params["car_shift"], "car_sigma": params["car_sigma"],
+                             "amplitude_factor": car_amp}))
+    if write:
+        LIBRARIES["synechocystis"].write_text(json.dumps(d, indent=1), encoding="utf-8")
+        LIBRARIES["green"].write_text(green.to_json(), encoding="utf-8")
+    return {"synechocystis": [r["pigment"] for r in d["spectra"]], "green": green.pigments()}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="validate the shipped library only")
     ap.add_argument("--methods", action="store_true",
                     help="score the tool's methods (Gaussian, NNLS) against the extracts; adds 'method_check' to the report")
+    ap.add_argument("--extend", action="store_true",
+                    help="add the approximate PE spectrum and write the green-lineage library")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--maxiter", type=int, default=60)
     a = ap.parse_args(argv)
-    if a.methods:
+    if a.extend:
+        rep = extend(write=not a.no_write)
+    elif a.methods:
         rep = evaluate_methods(write=not a.no_write)
     else:
         rep = check() if a.check else run(write=not a.no_write, maxiter=a.maxiter)

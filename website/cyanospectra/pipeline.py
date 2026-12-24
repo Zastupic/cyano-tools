@@ -8,6 +8,7 @@ from ._utils import as_spectra, to_jsonable, group_of, trapz
 from .interpretation import interpret_ratios
 from .deconvolution import deconvolve
 from .reference import get_library
+from .pigments import PIGMENTATION, nominal_bands, default_model_pigments
 from .parsing import parse_table, parse_metadata
 from .preprocessing import preprocess
 from .qc import run_qc, has_errors
@@ -64,12 +65,15 @@ def analyze(payload: dict) -> dict:
       spectra        parsed spectra dict, or pasted text / bytes / path (parsed with parse_table)
       metadata       {sample: {...}} or table; a 'group' field defines replicate groups
       grouping       {'mode': 'trailing'|'first_number'|'none'} for samples without a metadata group
-      library        built-in reference library name: 'parametric' (default) or 'synechocystis'
+      library        built-in reference library name: 'parametric' (default), 'synechocystis' or 'green'
+      pigmentation   which pigments the organism has (pigments.PIGMENTATION key: 'pbs', 'pbs_pe',
+                     'chl_car', 'green'); limits both methods to those pigments (PE on/off explicitly).
+                     Omitted: every library pigment, PE by model selection (the original behaviour)
       qc             kwargs of run_qc
       preprocessing  {'scattering': 'power_law'|'offset'|None, 'smoothing': 'savgol', 'normalise': ..,
                       'average_replicates': bool, 'drop': [names]}
       deconvolution  {'method': 'nnls'|'gaussian'|'both'|[..], 'range': [lo, hi], 'baseline': ..,
-                      'gaussian': {..}, 'nnls': {..}}  (default baseline: joint 'power_law' unless a
+                      'gaussian': {.., 'band_mode': 'free'|'shapes'}, 'nnls': {..}}  (default baseline: joint 'power_law' unless a
                       scattering correction is requested in preprocessing)
       uncertainty    {'method': 'bootstrap'|'monte_carlo', 'n': 30, 'seed': 0}; n=0 disables
       interpret      bool (default True) - rule-based interpretation of the ratios
@@ -81,6 +85,12 @@ def analyze(payload: dict) -> dict:
     meta = parse_metadata(p["metadata"]) if p.get("metadata") is not None else spectra.get("metadata") or {}
     groups = _groups(list(spectra["samples"]), meta, p.get("grouping"))
     lib = get_library(p.get("library") or "parametric")
+    pigm = p.get("pigmentation")
+    if pigm is not None and pigm not in PIGMENTATION:
+        raise ValueError(f"unknown pigmentation '{pigm}', choose from {sorted(PIGMENTATION)}")
+    allowed = [x for x in lib.pigments() if x in PIGMENTATION[pigm]] if pigm else None
+    if pigm and not allowed:
+        raise ValueError(f"library '{p.get('library')}' has none of the pigments of '{pigm}'")
     qc = run_qc(spectra, groups=groups, **(p.get("qc") or {}))
     pre_cfg = p.get("preprocessing") or {}
     pre, log = preprocess(spectra, pre_cfg, groups)
@@ -104,6 +114,7 @@ def analyze(payload: dict) -> dict:
            "library": {"name": p.get("library") or "parametric", "version": lib.version,
                        "units": lib.units, "description": lib.description},
            "ratio_basis": "mass" if lib.mass_specific else "area", "groups": groups,
+           "pigmentation": pigm, "pigments_model": allowed or default_model_pigments(lib.pigments()),
            "default_method": methods[0], "methods": methods, "wavelength": wl, "deconvolution": {},
            "ratios": {}, "ratios_by_method": {}, "pigments": {}, "interpretation": {}, "metadata": meta,
            "settings": to_jsonable({k: v for k, v in p.items() if k not in ("spectra", "metadata")})}
@@ -111,10 +122,20 @@ def analyze(payload: dict) -> dict:
         out["deconvolution"][name], out["ratios_by_method"][name] = {}, {}
         for m in methods:
             opts = {**shared, **(dcfg.get(m) or {})}
-            if m == "nnls":
+            if allowed:
+                opts.setdefault("include_pe", "PE" in allowed)
+            if m == "nnls" or (m == "gaussian" and opts.get("band_mode") == "shapes"):
                 opts.setdefault("library", lib)
-            elif m == "gaussian" and conc_per_area:
-                opts.setdefault("conc_per_area", conc_per_area)
+                if allowed:
+                    opts.setdefault("pigments", allowed)
+            elif m == "gaussian":
+                if conc_per_area:
+                    opts.setdefault("conc_per_area", conc_per_area)
+                if allowed:
+                    bands = opts.get("bands") or nominal_bands(PIGMENTATION[pigm])
+                    opts["bands"] = [b for b in bands if b["pigment"] in PIGMENTATION[pigm]]
+                    if not opts["bands"]:
+                        raise ValueError("no Gaussian band belongs to the chosen pigmentation")
             try:
                 res = deconvolve(wl, y, m, uncertainty=unc if unc else None, **opts)
             except Exception as e:  # keep going; report structured failure

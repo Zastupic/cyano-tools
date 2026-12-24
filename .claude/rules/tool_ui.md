@@ -52,7 +52,7 @@ Reference implementations: `ex_em_spectra_analysis.html` (device gallery, settin
 - Advanced numeric settings (ranges, corrections) go in a **"Fit settings"** collapsible opened from the
   bar, with one *Apply and re-analyse* button.
 - Defaults must give a correct analysis without touching anything. The default method is a scientific
-  decision: ask the developer (absorption: Gaussian deconvolution).
+  decision: ask the developer (absorption: fit with reference spectra, 2026-12-24; was Gaussian).
 - Controls that do not apply to the current mode are hidden; tabs that do not apply are hidden too.
 
 ## 3b. Groups are never automatic

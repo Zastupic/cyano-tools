@@ -23,6 +23,7 @@ BUILTIN_PATH = DATA_DIR / "reference_library.json"
 LIBRARIES = {
     "parametric": DATA_DIR / "reference_library.json",
     "synechocystis": DATA_DIR / "reference_library_synechocystis.json",
+    "green": DATA_DIR / "reference_library_green.json",
 }
 UNIT_AREA, MASS_SPECIFIC = "unit_area", "mass_specific"
 _FINE = np.arange(300.0, 901.0)
@@ -164,6 +165,62 @@ def build_builtin() -> ReferenceLibrary:
                  "source": "Project overview band table; NOT a measurement - replace by measured spectra",
                  "bands": [{"centre": c, "fwhm": f, "height": h} for c, f, h in PIGMENT_BANDS[pig]]})
     return lib
+
+
+# ---------------------------------------------------------------- Gaussian templates (CyanoTools)
+# Starting band positions per pigment for the template fit; each pigment's reference spectrum is
+# approximated by these Gaussians (R2 >= 0.999 for the shipped libraries). Used by the Gaussian
+# "pigment shapes" model: one amplitude, one shift and one width factor per pigment.
+TEMPLATE_START = {"Chl": (405, 418, 432, 445, 470, 500, 535, 585, 610, 625, 645, 665, 680, 695, 715),
+                  "Car": (420, 440, 458, 475, 488, 505, 518), "PC": (575, 625), "APC": (615, 655), "PE": (569,),
+                  "Chlb": (430, 458, 470, 485, 560, 600, 630, 652, 670)}
+TEMPLATE_RANGE = (390.0, 770.0)
+_tmpl_cache = {}
+
+
+def gauss_template(lib: "ReferenceLibrary", pigment: str) -> dict:
+    """{'bands': [{'centre', 'fwhm', 'height'}], 'r2', 'max_rel_residual'}: Gaussians reproducing the
+    pigment's rendered reference spectrum (heights in the library's units, i.e. per ug/mL for
+    mass-specific libraries). Parametric records use their own bands. Deterministic; cached."""
+    from scipy.optimize import least_squares
+    key = (id(lib), pigment)
+    if key in _tmpl_cache:
+        return _tmpl_cache[key]
+    rec = lib.select(pigment)
+    wl = np.arange(TEMPLATE_RANGE[0], TEMPLATE_RANGE[1] + 1.0)
+    y = lib.render(wl, pigment)
+    if "bands" in rec:                       # parametric: the record's own bands, rescaled like render()
+        scale = float(y.max()) / max(float(_bands_max(rec, wl)), 1e-30)
+        bands = [{"centre": float(b["centre"]), "fwhm": float(b["fwhm"]), "height": float(b["height"]) * scale}
+                 for b in rec["bands"]]
+    else:
+        c0 = np.asarray(TEMPLATE_START.get(pigment) or (float(wl[np.argmax(y)]),), float)
+        n, ymax = c0.size, float(y.max())
+        k = 2.0 * np.sqrt(2.0 * np.log(2.0))
+        x0 = np.r_[[max(float(np.interp(c, wl, y)), ymax * 0.05) for c in c0], c0, np.full(n, 25.0)]
+        lb = np.r_[np.zeros(n), c0 - 20.0, np.full(n, 6.0)]
+        ub = np.r_[np.full(n, 2.0 * ymax), c0 + 20.0, np.full(n, 120.0)]
+        f = lambda p: (p[:n, None] * np.exp(-0.5 * ((wl[None] - p[n:2 * n, None]) / (p[2 * n:, None] / k)) ** 2)
+                       ).sum(0) - y
+        p = least_squares(f, np.clip(x0, lb + 1e-9, ub - 1e-9), bounds=(lb, ub), max_nfev=5000).x
+        bands = [{"centre": float(p[n + i]), "fwhm": float(p[2 * n + i]), "height": float(p[i])}
+                 for i in range(n) if p[i] > 1e-6 * ymax]
+    fit = np.zeros_like(wl)
+    for b in bands:
+        fit += gaussian(wl, b["height"], b["centre"], float(fwhm_to_sigma(b["fwhm"])))
+    res = fit - y
+    out = {"bands": sorted(bands, key=lambda b: b["centre"]),
+           "r2": float(1 - np.sum(res ** 2) / np.sum((y - y.mean()) ** 2)),
+           "max_rel_residual": float(np.max(np.abs(res)) / max(float(y.max()), 1e-30))}
+    _tmpl_cache[key] = out
+    return out
+
+
+def _bands_max(rec, wl):
+    y = np.zeros_like(wl, float)
+    for b in rec["bands"]:
+        y += gaussian(wl, b["height"], b["centre"], float(fwhm_to_sigma(b["fwhm"])))
+    return y.max()
 
 
 _cache = {}

@@ -23,6 +23,26 @@
    ]
   },
   {
+   "id": "chlb_invivo_model",
+   "pigment": "Chlb",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 470.0,
+     "fwhm": 30.0,
+     "height": 1.0
+    },
+    {
+     "centre": 650.0,
+     "fwhm": 22.0,
+     "height": 0.45
+    }
+   ]
+  },
+  {
    "id": "car_invivo_model",
    "pigment": "Car",
    "origin": "in vivo (parametric model)",

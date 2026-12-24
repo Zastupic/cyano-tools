@@ -52,6 +52,7 @@
   #abs-drop { border-style: dashed !important; cursor: pointer; background: #f8f9fa; }
   #abs-drop.dragover { background: #e2ecf7; }
   .abs-table td, .abs-table th { font-size: 0.82rem; padding: .25rem .45rem; white-space: nowrap; }
+  #abs-ref-table td.small { white-space: normal; min-width: 16rem; }
   /* css_main.css sets .form-control {font-size:16px; padding:.5rem}, which overflows Bootstrap's -sm height */
   select.form-control-sm, input.form-control-sm { font-size: .85rem; padding: .2rem .45rem; height: calc(1.5em + .5rem + 2px); min-width: 0; }
   .abs-table input.form-control-sm { height: 1.6rem; padding: 0 .3rem; font-size: .8rem; }
@@ -158,7 +159,9 @@
               exclude samples, and, for extracts, enter dilution and volumes per sample.</li>
             <li><strong>Spectra</strong>: scattering correction, normalisation, derivatives and difference spectra,
               with publication figures (PNG, SVG).</li>
-            <li><strong>Deconvolution</strong> (whole cells): the fit of each sample with the pigment
+            <li><strong>Deconvolution</strong> (whole cells): choose the pigments of your organism (cyanobacteria,
+              with phycoerythrin, without phycobilisomes, green algae / plants), check the reference spectra of the
+              pigments, and click <em>Fit all samples</em>; then inspect the fit of each sample with its pigment
               contributions and residuals.</li>
             <li><strong>Pigments &amp; Ratios</strong> and <strong>Interpretation</strong>: group means ± SD and
               what the differences between groups mean physiologically.</li>
@@ -178,19 +181,23 @@
       <div id="cHow" class="collapse" data-parent="#absInfo">
         <div class="card-body abs-note">
           <p><strong>Whole cells.</strong> Each spectrum is fitted as a sum of pigment contributions plus a
-          scattering background <code>a·(λ/500)<sup>−b</sup></code>, fitted together. Two methods:</p>
+          scattering background <code>a·(λ/500)<sup>−b</sup></code>, fitted together. You choose which pigments the
+          organism has (<em>Pigments in the organism</em>: cyanobacteria with or without phycoerythrin, no
+          phycobilisomes, or green algae / plants with Chl b), and one of two methods:</p>
           <ul>
-            <li><strong>Gaussian deconvolution</strong> (default): each pigment is described by one or more
-              bell-shaped bands with limited freedom in position and width; optional bands are kept only if they
-              improve the fit enough (BIC). Gives band positions and widths and adapts to strains whose spectra
-              differ from the reference.</li>
-            <li><strong>Reference-spectrum unmixing</strong> (NNLS, non-negative least squares): the spectrum is
-              matched by a weighted sum of fixed reference spectra of the pigments. With the
-              <em>Synechocystis</em> reference (measured per µg of pigment) the weights are pigment concentrations in
-              µg mL⁻¹ of the measured suspension (1 cm path), and the ratios are mass ratios.</li>
+            <li><strong>Fit with reference spectra</strong> (default; non-negative least squares, NNLS): the
+              measured spectrum is matched by a weighted sum of the in vivo absorption spectra of the single pigments
+              (Chl a, carotenoids, phycocyanin, allophycocyanin, …), each given per µg of pigment. The weights are
+              therefore pigment concentrations in µg mL⁻¹ of the measured suspension (1 cm path), and the ratios are
+              mass ratios. The reference spectra and their sources are shown in the Deconvolution tab.</li>
+            <li><strong>Gaussian bands</strong>: each pigment is written as a few bell-shaped bands. By default
+              (<em>pigment shapes</em>) the bands of a pigment are copied from its reference spectrum and move
+              together: one amount, one shift and one width factor per pigment, so the components keep the shape of
+              the pigment but may adapt to a strain. <em>Free bands</em> (editable chips) fit every band on its own;
+              they give band positions and widths, but overlapping bands (APC under PC) can trade area.</li>
           </ul>
           <p>Both methods are always computed, so they can be compared in the Deconvolution tab; the method chosen in
-            the settings bar is the one shown in the tables and exported first.</p>
+            the batch panel is the one shown in the Pigments &amp; ratios tab and exported first.</p>
           <p><strong>Chl/Car extract</strong> (methanol): Chl a = 12.9447 (A665 − A720); Car = [1000 (A470 − A720) −
             2.86 Chl a] / 221 (µg mL⁻¹; Zavřel et al. 2015).<br>
           <strong>PBS extract</strong> (aqueous): PC = (A615 − 0.474 A652) / 5.34; APC = (A652 − 0.208 A615) / 5.09
@@ -243,18 +250,24 @@
           {% if validation %}<p>Agreement of whole-cell ratios with extracts of the same cultures (Pearson r):</p>
           <table class="table table-sm table-bordered abs-table" style="width:auto">
             <thead class="thead-light"><tr><th>Ratio</th>
-              {% if validation_gauss %}<th title="Same data the method was checked on (in-sample)">Gaussian deconvolution</th>{% endif %}
-              <th title="Calibrated on one growth phase, tested on the other">Reference-spectrum unmixing (cross-validated)</th></tr></thead>
+              <th title="Calibrated on one growth phase, tested on the other">Fit with reference spectra (default; cross-validated)</th>
+              {% if validation_gauss %}<th title="Same data the method was checked on (in-sample)">Gaussian pigment shapes (in-sample)</th>{% endif %}</tr></thead>
             <tbody>{% for k, v in validation.items() %}<tr><td>{{ k }}</td>
-              {% if validation_gauss %}<td>{% if validation_gauss.get(k) %}{{ '%.2f'|format(validation_gauss[k].r_min) }}{% else %}n.d.{% endif %}</td>{% endif %}
-              <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td></tr>{% endfor %}</tbody>
+              <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td>
+              {% if validation_gauss %}<td>{% if validation_gauss.get(k) %}{{ '%.2f'|format(validation_gauss[k].r_min) }}{% else %}n.d.{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
           </table>
           <p>Car/Chl is reliable with both methods; phycobilisome ratios are indicative only (see the confidence
-            labels in the Interpretation tab). With Gaussian deconvolution, APC is often not separated from PC, so
-            APC/PC is close to zero. <span id="abs-validation-note"></span></p>{% endif %}
+            labels in the Interpretation tab). With <em>free</em> Gaussian bands, APC is often not separated from PC
+            (APC/PC close to zero); the pigment-shape model and the reference-spectra fit keep APC. In the example
+            data the extraction volumes are not recorded, so PC/Chl and PBS/Chl from extracts are off in scale (about
+            7× higher than in whole cells), and the methanol extracts of the third growth phase are saturated.
+            <span id="abs-validation-note"></span></p>{% endif %}
           <p><strong>Parametric reference.</strong> Generic bands normalised to unit area: weights are band
-            areas and ratios are area ratios (relative, not mass ratios). Use it for other strains or PE-containing
-            cyanobacteria.</p>
+            areas and ratios are area ratios (relative, not mass ratios). Use it for organisms without a matching reference set.</p>
+          <p><strong>Phycoerythrin, green algae and plants.</strong> Choose the pigments of your organism in the
+            Deconvolution tab. The phycoerythrin spectrum (from the Bennett &amp; Bogorad coefficient at 562 nm) and the
+            green-algae / plant set (Chl b and a lutein-rich carotenoid pool from Thrane et al. 2015, with the
+            cyanobacterial in vivo transform) are approximate: they were not calibrated on such cells.</p>
           <p class="mb-0"><strong>Limitations.</strong> Dense cultures (high absorbance) suffer from shading and
             reabsorption, which this tool does not correct; keep the peak absorbance below about 1. Reference
             spectra are strain- and acclimation-dependent: treat whole-cell concentrations as estimates and compare
@@ -532,7 +545,7 @@
       <div class="form-row align-items-end mb-2 small">
         <div class="col-auto mb-1"><label class="mb-0" for="abs-v-scatter">Scattering</label>
           <select id="abs-v-scatter" class="form-control form-control-sm abs-v">
-            <option value="none">No correction</option><option value="power_law">Subtract power law (fitted &gt; 710 nm)</option>
+            <option value="none">No correction</option><option value="power_law">Subtract scattering curve (fitted with the pigments, 450–750 nm)</option>
             <option value="offset_750">Subtract offset at 750 nm</option></select></div>
         <div class="col-auto mb-1"><label class="mb-0" for="abs-v-smooth">Smoothing (points)</label>
           <input type="number" id="abs-v-smooth" class="form-control form-control-sm abs-v" min="0" max="51" step="2" value="0" style="width:6rem"></div>
@@ -576,21 +589,26 @@
             <p class="mb-2">A whole-cell spectrum is a sum of the spectra of the pigments plus a smooth scattering
               background. <strong>Deconvolution</strong> splits it into these contributions, so that pigment amounts
               and ratios can be read without extraction.</p>
-            <p class="mb-2"><strong>Gaussian deconvolution</strong> (default) describes each pigment by bell-shaped
-              bands (chips below) whose centre and width may move within limits. Band areas are converted to
-              µg mL⁻¹ with the reference spectra. It adapts to spectra that differ from the reference, but bands
-              that overlap strongly (APC under PC) can trade area. <strong>Reference-spectrum unmixing</strong>
-              (non-negative least squares) scales fixed in vivo spectra of each pigment to match the measurement;
-              it is more robust for Car/Chl, but depends fully on how well the reference fits your strain.</p>
-            <p class="mb-2"><strong>Reference spectra</strong> are the in vivo absorption spectra of the single
-              pigments per µg (Chl a, carotenoids, phycocyanin, allophycocyanin). The <em>Synechocystis</em> set was
-              built following the approach of Fuente et al. (2021, <a href="https://doi.org/10.1007/s11120-020-00799-8"
-              target="_blank" rel="noopener">Photosynth Res 147:75–90</a>), who reconstructed the
-              <em>Synechocystis</em> sp. PCC 6803 spectrum from in vitro pigment spectra shifted, smoothed and
-              flattened by the package effect. Here the in vitro shapes come from open sources, are anchored to the
-              extract coefficients, and their in vivo transformation was calibrated on whole-cell spectra of
-              PCC 6803 (no numbers were taken from that paper). <em>Generic bands</em> give relative band areas
-              only, for other organisms.</p>
+            <p class="mb-2"><strong>Fit with reference spectra</strong> (default) scales the in vivo spectrum of
+              each pigment (shown below, with its source) so that their sum plus the scattering curve matches the
+              measurement, as in the reconstruction of the <em>Synechocystis</em> sp. PCC 6803 spectrum from its
+              pigments by Fuente et al. (2021, <a href="https://doi.org/10.1007/s11120-020-00799-8" target="_blank"
+              rel="noopener">Photosynth Res 147:75–90</a>). The weights are pigment concentrations (µg mL⁻¹).
+              Technically this is non-negative least squares (NNLS): no pigment can be negative.</p>
+            <p class="mb-2"><strong>Gaussian bands</strong> describe each pigment by bell-shaped bands. With
+              <em>pigment shapes</em> (default) the bands are copied from the reference spectrum of the pigment and
+              move together (one amount, shift and width factor per pigment). With <em>free bands</em> (chips below)
+              every band moves on its own within the constraints; they show band positions, but bands that overlap
+              strongly (APC under PC) can trade area.</p>
+            <p class="mb-2"><strong>Reference spectra.</strong> <em>Synechocystis</em>: in vitro shapes from open
+              sources, anchored to the extract coefficients (Zavřel et al. 2015; Bennett &amp; Bogorad 1973), with
+              their in vivo shift and broadening calibrated on whole-cell spectra of PCC 6803; phycoerythrin is added
+              as an approximate, uncalibrated spectrum. <em>Green algae / plants</em>: the same Chl a plus Chl b and
+              a lutein-rich carotenoid pool from the Gauss-peak spectra of Thrane et al. (2015), approximate.
+              <em>Generic bands</em>: one to three Gaussian bands per pigment at nominal in vivo positions (from the
+              original cyanospectra library: Chl a 435 + 678 nm, carotenoids 450 + 478 + 500 nm, PC 620 nm, APC
+              650 nm, PE 565 nm, Chl b 470 + 650 nm), each of unit area; they give <em>relative band areas</em>, not
+              µg, so their ratios are not on the scale of extract ratios.</p>
             <p class="mb-0">Related methods: Gauss-peak spectra for pigment extracts (Küpper et al. 2000,
               <a href="https://doi.org/10.1006/abio.2000.4794" target="_blank" rel="noopener">Anal Biochem</a>; 2007,
               <a href="https://doi.org/10.1021/ac070236m" target="_blank" rel="noopener">Anal Chem</a>), their
@@ -609,28 +627,49 @@
           <div class="d-flex align-items-center" style="gap:.4rem">
             <span class="small font-weight-bold">Method</span>
             <select id="abs-method" style="display:none" aria-hidden="true" tabindex="-1">
-              <option value="gaussian">Gaussian deconvolution</option>
-              <option value="nnls">Reference-spectrum unmixing</option>
+              <option value="nnls" selected>Fit with reference spectra</option>
+              <option value="gaussian">Gaussian bands</option>
               <option value="both">Both</option>
             </select>
             <div class="ojip-seg-ctrl" id="abs-method-btns" role="group" aria-label="Fitting method">
-              <button type="button" class="btn btn-primary" data-method="gaussian" title="Bell-shaped bands per pigment (editable below)">Gaussian</button>
-              <button type="button" class="btn btn-outline-primary" data-method="nnls" title="Weighted sum of fixed in vivo reference spectra (non-negative least squares)">Reference unmixing</button>
-              <button type="button" class="btn btn-outline-primary" data-method="both" title="Show both methods side by side in tables and export">Both</button>
+              <button type="button" class="btn btn-primary" data-method="nnls" aria-pressed="true" title="Sum of the in vivo spectra of the single pigments (shown below), scaled to match the measurement (non-negative least squares, NNLS). Recommended.">Reference spectra</button>
+              <button type="button" class="btn btn-outline-primary" data-method="gaussian" aria-pressed="false" title="Bell-shaped bands per pigment: pigment shapes (from the reference spectra) or free bands">Gaussian bands</button>
+              <button type="button" class="btn btn-outline-primary" data-method="both" aria-pressed="false" title="Show both methods side by side in tables and export">Both</button>
+            </div>
+          </div>
+          <div class="d-flex align-items-center" style="gap:.4rem">
+            <span class="small font-weight-bold" title="Which pigments the fit may use. As in the 77 K tool: choose the pigmentation of your organism.">Pigments in the organism</span>
+            <select id="abs-pigmentation" style="display:none" aria-hidden="true" tabindex="-1">
+              <option value="pbs" selected>pbs</option><option value="pbs_pe">pbs_pe</option>
+              <option value="chl_car">chl_car</option><option value="green">green</option>
+            </select>
+            <div class="ojip-seg-ctrl" id="abs-pigm-btns" role="group" aria-label="Pigments in the organism">
+              <button type="button" class="btn btn-primary" data-pigm="pbs" aria-pressed="true" title="Chl a, carotenoids, phycocyanin, allophycocyanin (e.g. Synechocystis, Synechococcus)">Cyanobacteria</button>
+              <button type="button" class="btn btn-outline-primary" data-pigm="pbs_pe" aria-pressed="false" title="Chl a, carotenoids, phycocyanin, allophycocyanin and phycoerythrin (e.g. Nostoc, Synechococcus WH, red algae). The PE spectrum is approximate.">+ Phycoerythrin</button>
+              <button type="button" class="btn btn-outline-primary" data-pigm="chl_car" aria-pressed="false" title="Chl a and carotenoids only: no phycobilisomes (e.g. PBS-less mutants)">Chl a + Car</button>
+              <button type="button" class="btn btn-outline-primary" data-pigm="green" aria-pressed="false" title="Chl a, Chl b and carotenoids: green algae and plants (approximate spectra)">Green algae / plants</button>
             </div>
           </div>
           <div class="d-flex align-items-center" style="gap:.4rem">
             <label class="small font-weight-bold mb-0" for="abs-library">Reference spectra
-              <i class="fa fa-question-circle-o text-muted" title="In vivo spectra of the single pigments per µg. Reference unmixing fits the measurement with them; Gaussian deconvolution uses them to convert band areas to µg/mL. Synechocystis set built after Fuente et al. 2021 (see 'What is deconvolution')."></i></label>
+              <i class="fa fa-question-circle-o text-muted" title="In vivo spectra of the single pigments per µg (shown in the panel below, with their sources). 'Fit with reference spectra' fits the measurement with them; Gaussian pigment shapes are built from them."></i></label>
             <select id="abs-library" class="form-control form-control-sm" style="width:auto">
-              <option value="synechocystis">Synechocystis PCC 6803 (µg mL⁻¹, mass ratios)</option>
-              <option value="parametric">Generic bands (relative areas, other organisms)</option>
+              <option value="synechocystis">Cyanobacteria: Synechocystis PCC 6803 (µg mL⁻¹)</option>
+              <option value="green">Green algae / plants (µg mL⁻¹, approximate)</option>
+              <option value="parametric">Generic bands (relative areas only)</option>
             </select>
           </div>
           <div class="d-flex align-items-center abs-gauss-only" style="gap:.4rem">
-            <label class="small font-weight-bold mb-0" for="abs-freedom" title="How far band centres and widths may move from the values in the chips">Constraints</label>
+            <label class="small font-weight-bold mb-0" for="abs-band-mode">Gaussian model</label>
+            <select id="abs-band-mode" class="form-control form-control-sm" style="width:auto">
+              <option value="shapes" selected>Pigment shapes (from the reference spectra)</option>
+              <option value="free">Free bands (editable chips)</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center abs-gauss-only" style="gap:.4rem">
+            <label class="small font-weight-bold mb-0" for="abs-freedom" title="How far bands may move: pigment shapes shift by ±5 nm and broaden ×0.8–1.25 at 1×; free bands move ±5 nm and change width ×0.6–1.6">Constraints</label>
             <select id="abs-freedom" class="form-control form-control-sm" style="width:auto">
-              <option value="1" selected>1× (centre ±5 nm, width ×0.6–1.6)</option>
+              <option value="1" selected>1× (shift ±5 nm)</option>
               <option value="2">2× relaxed</option>
               <option value="3">3× relaxed</option>
               <option value="5">5× relaxed</option>
@@ -640,6 +679,7 @@
           <span class="ml-auto d-flex align-items-center" style="gap:.5rem">
             <span id="abs-fit-progress" class="small text-muted" role="status" aria-live="polite"></span>
             <button class="btn btn-success btn-sm text-nowrap" id="abs-fit-all"><i class="fa fa-play-circle mr-1"></i>Fit all samples</button>
+            <button class="btn btn-outline-danger btn-sm text-nowrap abs-hide" id="abs-fit-stop" title="Stop after the spectra that are being fitted now; the fitted samples are kept"><i class="fa fa-stop mr-1"></i>Stop</button>
           </span>
         </div>
         <div class="form-row mt-2 small">
@@ -666,20 +706,36 @@
               scattering curve <code>a·(λ/500)<sup>−b</sup></code> is fitted together with the pigments instead.</small>
           </div>
         </div>
-        <div class="d-flex flex-wrap align-items-center mt-1 abs-gauss-only" style="gap:4px; font-size:.82rem">
+        <div class="d-flex flex-wrap align-items-center mt-1 abs-gauss-only abs-free-only" style="gap:4px; font-size:.82rem">
           <span class="text-muted font-weight-bold mr-1" title="Starting centre of each band; μ / σ lock the centre / width, × removes the band">Bands (nm):</span>
           <span id="abs-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
           <select id="abs-band-pigment" class="form-control form-control-sm" style="width:auto; font-size:.8rem" aria-label="Pigment of the new band">
             <option value="Chl">Chl a</option><option value="Car">Carotenoids</option><option value="PC">Phycocyanin</option>
-            <option value="APC">Allophycocyanin</option><option value="PE">Phycoerythrin</option>
+            <option value="APC">Allophycocyanin</option><option value="PE">Phycoerythrin</option><option value="Chlb">Chl b</option>
           </select>
           <button class="btn btn-sm btn-outline-secondary py-0 px-2" id="abs-band-add" style="font-size:.8rem"><i class="fa fa-plus"></i> Add</button>
           <button class="btn btn-sm btn-link py-0 px-1" id="abs-band-reset" style="font-size:.8rem">Reset</button>
         </div>
       </div>
 
+      <div class="card mb-2" id="abs-ref-panel">
+        <div class="card-header py-1 px-2 small d-flex align-items-center" style="background:#f8f9fa">
+          <a href="#" class="text-dark" data-toggle="collapse" data-target="#abs-ref-box" aria-expanded="true"><i class="fa fa-book mr-1"></i><strong>Reference spectra of the pigments</strong></a>
+          <span class="text-muted ml-2" id="abs-ref-banner"></span>
+          <span class="custom-control custom-checkbox ml-auto"><input type="checkbox" class="custom-control-input" id="abs-ref-norm">
+            <label class="custom-control-label" for="abs-ref-norm" title="Show each spectrum scaled to its maximum, to compare the shapes (per µg, phycobiliproteins absorb about 10× less than Chl a)">normalised (peak = 1)</label></span>
+        </div>
+        <div class="collapse show" id="abs-ref-box"><div class="card-body p-2">
+          <div class="row">
+            <div class="col-lg-6"><div class="abs-chart"><canvas id="abs-ref-chart" aria-label="Reference spectra of the single pigments" role="img"></canvas></div></div>
+            <div class="col-lg-6"><div class="table-responsive"><table class="table table-sm abs-table mb-1" id="abs-ref-table"></table></div>
+              <p class="abs-note mb-0" id="abs-ref-note"></p></div>
+          </div>
+        </div></div>
+      </div>
+
       <div id="abs-fit-empty" class="text-muted small my-3">Click <strong>Fit all samples</strong> to run the deconvolution
-        (about 0.2 s per spectrum).</div>
+        (well under a second for 30 spectra with reference spectra; a few seconds with free Gaussian bands).</div>
       <div id="abs-fit-results" style="display:none">
         <div id="abs-fit-flagged"></div>
         <div class="card mb-2">
@@ -713,7 +769,7 @@
           <div class="card-body">
             <div class="abs-chart"><canvas id="abs-fit-chart" aria-label="Measured spectrum, fit and pigment contributions" role="img"></canvas></div>
             <div class="abs-chart-sm mt-1"><canvas id="abs-resid-chart" aria-label="Fit residual" role="img"></canvas></div>
-            <div class="abs-adjust mt-2 abs-gauss-only">
+            <div class="abs-adjust mt-2 abs-gauss-only abs-free-only">
               <div class="d-flex flex-wrap align-items-center" style="gap:4px; font-size:.82rem">
                 <span class="font-weight-bold mr-1"><i class="fa fa-sliders mr-1"></i>Adjust this sample — bands (nm):</span>
                 <span id="abs-adj-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
@@ -724,11 +780,7 @@
             </div>
             <div class="row mt-3">
               <div class="col-lg-6"><div id="abs-fit-table"></div></div>
-              <div class="col-lg-6">
-                <div class="small text-muted mb-1" id="abs-ref-banner"></div>
-                <a href="#" class="small" data-toggle="collapse" data-target="#abs-ref-box">Show reference spectra</a>
-                <div class="collapse" id="abs-ref-box"><div class="abs-chart mt-2"><canvas id="abs-ref-chart" aria-label="Reference pigment spectra" role="img"></canvas></div></div>
-              </div>
+              <div class="col-lg-6"><div class="small text-muted" id="abs-fit-shape-note"></div></div>
             </div>
           </div>
         </div>
@@ -738,6 +790,7 @@
     <!-- ── Pigments & ratios ── -->
     <div class="tab-pane fade" id="tab-pigments" role="tabpanel">
       <div id="abs-p-empty" class="alert alert-info small py-2" style="display:none"></div>
+      <div id="abs-source-note" class="alert alert-light border small py-2 mb-2"></div>
       <div id="abs-units-note" class="small text-muted mb-2"></div>
       <div id="abs-p-validation" class="small text-muted mb-2"></div>
       <div id="abs-pig-controls">
@@ -795,11 +848,14 @@
         </div>
       </div>
       <ul class="abs-note d-none" id="abs-val-status"></ul>
+      <div class="small mb-2" id="abs-val-filter"></div>
       <button class="btn btn-sm btn-primary mb-2" id="abs-val-run">Compare</button>
       <button class="btn btn-sm btn-outline-success mb-2 ml-1" id="abs-val-example">&#9654; Load all three example files and compare</button>
       <div class="small text-muted mb-2">Volumes and dilutions of the extracts are edited per sample in the
         <em>Data &amp; QC</em> tab after switching MEASUREMENT to the extract. PC/Chl and PBS/Chl combine two
-        extractions and depend on these volumes; Car/Chl and APC/PC do not.</div>
+        extractions and depend on these volumes; Car/Chl and APC/PC do not. Whole-cell values are per mL of the
+        measured suspension: if the cells were diluted for the measurement, only the ratios are comparable.</div>
+      <div id="abs-val-warn"></div>
       <div class="row" id="abs-val-charts"></div>
     </div>
 
@@ -875,6 +931,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-error-bars@4.4.3/build/index.umd.min.js"></script>
 <script>
   window.ABS_DEFAULT_BANDS = {{ default_bands|tojson }};
+  window.ABS_PIGMENTATION = {{ pigmentation|tojson }};
   window.ABS_EXAMPLES = {
     whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}",
     chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael.xlsx') }}",

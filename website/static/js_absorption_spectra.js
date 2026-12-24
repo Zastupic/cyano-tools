@@ -8,15 +8,20 @@
 'use strict';
 const ABS = (() => {
   // pigment colours: domain convention, validated (dataviz validate_palette.js, light surface)
-  const COLORS = { Chl: '#2e8b57', Car: '#c98a00', PC: '#3b7dd8', APC: '#a0399b', PE: '#d6455d' };
-  const LABELS = { Chl: 'Chl a', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin' };
+  const COLORS = { Chl: '#2e8b57', Chlb: '#7a9a01', Car: '#c98a00', PC: '#3b7dd8', APC: '#a0399b', PE: '#d6455d' };
+  const PIG_ORDER = ['Chl', 'Chlb', 'Car', 'PE', 'PC', 'APC'];
+  const byPig = (a, b) => (PIG_ORDER.indexOf(a.split('_')[0]) - PIG_ORDER.indexOf(b.split('_')[0])) || a.localeCompare(b, undefined, { numeric: true });
+  const LABELS = { Chl: 'Chl a', Chlb: 'Chl b', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin' };
   // categorical slots (fixed order, never cycled); more groups -> neutral lines
   const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
   const NEUTRAL = '#8a94a0';
   // composite encoding for > 8 groups named "<condition> <phase>": hue = condition, dash/marker = phase
   const DASHES = [[], [6, 3], [2, 2], [8, 3, 2, 3]];
   const MARKERS = ['circle', 'triangle', 'rect', 'rectRot'];
+  // ratios compared with extracts (Validate tab); the ratios shown per fit follow the pigmentation (res.ratio_keys)
   const RATIOS = ['Car/Chl', 'PC/Chl', 'APC/PC', 'PBS/Chl'];
+  const PIGM = () => window.ABS_PIGMENTATION || { pbs: { pigments: ['Chl', 'Car', 'PC', 'APC'], ratios: RATIOS, libraries: ['synechocystis', 'parametric'] } };
+  const LIB_LABEL = { synechocystis: 'Synechocystis PCC 6803', green: 'green algae / plants (approximate)', parametric: 'Generic bands' };
   const MODE_HINT = {
     auto: 'Recognised from the band positions (red chlorophyll maximum at 670–705 nm: whole cells; at 655–670 nm: '
       + 'methanol extract; maximum at 600–640 nm: PBS extract). You can change it after the analysis.',
@@ -33,12 +38,18 @@ const ABS = (() => {
     paste: 'Copy the block from your spreadsheet (wavelength column plus sample columns, including the header row) and paste it below.',
   };
   const MODE_LABEL = { whole: 'Whole cells', chl_car: 'Methanol extract (Chl, Car)', pbs: 'PBS extract (PC, APC)' };
-  const METHOD_LABEL = { gaussian: 'Gaussian', nnls: 'Reference unmixing' };
+  const METHOD_LABEL = { nnls: 'Reference spectra', gaussian: 'Gaussian bands' };
+  // the Gaussian label names its band model (pigment shapes / free bands)
+  function methodLabel(m, res) {
+    if (m !== 'gaussian') return METHOD_LABEL[m] || m;
+    const bm = ((res || {}).settings || {}).band_mode || (res || {}).band_mode;
+    return bm === 'free' ? 'Gaussian bands (free)' : 'Gaussian pigment shapes';
+  }
   const ND = 'n.d.';
 
   const st = {
     mode: 'whole', files: [], results: {}, spectra: {}, include: {}, groups: {}, sampleSettings: {},
-    charts: {}, busy: false, view: {}, viewSeq: 0,
+    charts: {}, busy: false, view: {}, viewSeq: 0, stopReq: false, fitCtl: null, notFitted: new Set(), refPreview: null,
     bands: null, adjBands: {}, fitSel: null, fitStale: false, gOrder: 1, hiddenSeries: {},
     figStyle: null, displayTouched: false, lastVal: null, gview: {}, gSeq: 0, gNorm: 'none',
   };
@@ -67,6 +78,7 @@ const ABS = (() => {
   function settings() {
     return {
       library: $('abs-library').value, method: $('abs-method').value, baseline: $('abs-baseline').value,
+      pigmentation: $('abs-pigmentation').value, band_mode: $('abs-band-mode').value,
       range: [parseFloat($('abs-range-lo').value), parseFloat($('abs-range-hi').value)],
       grouping: 'none', blank: $('abs-blank').value || null,
       turbidity: $('abs-turbidity').value, include_pe: $('abs-include-pe').checked,
@@ -100,6 +112,36 @@ const ABS = (() => {
       b.setAttribute('aria-pressed', on);
     });
     syncGaussOnly();
+  }
+
+  // pigments in the organism (77 K tool pattern): limits the fit's pigments and the libraries offered
+  function setPigmentation(p) {
+    const def = PIGM()[p]; if (!def) return;
+    $('abs-pigmentation').value = p;
+    document.querySelectorAll('#abs-pigm-btns .btn').forEach(b => {
+      const on = b.dataset.pigm === p;
+      b.classList.toggle('btn-primary', on); b.classList.toggle('btn-outline-primary', !on); b.setAttribute('aria-pressed', on);
+    });
+    const lib = $('abs-library');
+    Array.from(lib.options).forEach(o => { o.disabled = !def.libraries.includes(o.value); });
+    if (!def.libraries.includes(lib.value)) lib.value = def.libraries[0];
+    syncBandPigments();
+  }
+  // the add-band pigment list follows the pigmentation
+  function syncBandPigments() {
+    const pigs = (PIGM()[$('abs-pigmentation').value] || {}).pigments || [];
+    const sel = $('abs-band-pigment');
+    Array.from(sel.options).forEach(o => { o.hidden = o.disabled = !pigs.includes(o.value); });
+    if (sel.selectedOptions[0] && sel.selectedOptions[0].disabled) sel.value = pigs[0];
+  }
+  // reference spectra shown before / between fits: the library and pigmentation chosen now
+  async function refreshReferencePreview() {
+    const name = $('abs-library').value;
+    try {
+      const r = await fetch(`/api/absorption_reference?library=${encodeURIComponent(name)}`);
+      const j = await r.json();
+      if (j.status === 'ok') { st.refPreview = j.reference; renderReferencePanel(); }
+    } catch (e) { /* the panel keeps the last reference */ }
   }
 
   // settings bar: loaded datasets first; an unloaded type re-analyses the current spectra as that type
@@ -223,8 +265,8 @@ const ABS = (() => {
   }
 
   const RATE_MSG = 'Too many requests in one minute (server limit): please wait a moment and try again.';
-  async function postJSON(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  async function postJSON(url, body, signal) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
     const j = await r.json().catch(() => ({ error: r.status === 429 ? RATE_MSG : `Server error (${r.status})` }));
     if (!r.ok || j.status !== 'ok') throw new Error(j.error || `Server error (${r.status})`);
     return j;
@@ -269,13 +311,13 @@ const ABS = (() => {
   function params(mode, res) {
     if (mode === 'whole') {
       const mass = massBasis(res);
-      const p = ['Chl', 'Car', 'PC', 'APC'].map(k => ({
-        key: `${mass ? 'conc' : 'area'}:${k}`, label: mass ? `${LABELS[k]}` : `${LABELS[k]} area`,
+      // pigments and ratios of the model that was fitted (pigmentation); older results: the cyanobacterial set
+      const pigs = res.pigments_model || ['Chl', 'Car', 'PC', 'APC'];
+      const p = pigs.map(k => ({
+        key: `${mass ? 'conc' : 'area'}:${k}`, label: mass ? `${LABELS[k] || k}` : `${LABELS[k] || k} area`,
         unit: mass ? 'µg mL⁻¹' : 'A·nm', color: COLORS[k],
       }));
-      if (Object.values(res.samples).some(s => Object.values(s).some(m => (m.pigments.PE || {}).area > 0)))
-        p.push({ key: `${mass ? 'conc' : 'area'}:PE`, label: mass ? LABELS.PE : 'Phycoerythrin area', unit: mass ? 'µg mL⁻¹' : 'A·nm', color: COLORS.PE });
-      RATIOS.forEach(r => p.push({ key: `ratio:${r}`, label: r, unit: mass ? 'µg µg⁻¹' : 'area ratio' }));
+      (res.ratio_keys || RATIOS).forEach(r => p.push({ key: `ratio:${r}`, label: r, unit: mass ? 'µg µg⁻¹' : 'area ratio' }));
       p.push({ key: 'fit:r2', label: 'R²', unit: '' });
       return p;
     }
@@ -333,7 +375,7 @@ const ABS = (() => {
     const nWarn = (res.qc || []).filter(f => f.severity === 'warning').length;
     $('abs-summary').className = `alert ${nErr ? 'alert-warning' : 'alert-success'} mb-3 py-2`;
     let lib = '';
-    if (mode === 'whole') lib = ` · library: ${res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm`;
+    if (mode === 'whole') lib = ` · reference spectra: ${LIB_LABEL[res.library.name] || res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm`;
     const c = res.measurement_check || {};
     const how = c.auto ? (c.guess ? ' (type detected automatically)' : ' (type could not be detected; analysed as whole cells, change it below if wrong)') : '';
     $('abs-summary').innerHTML = `<strong>${esc(MODE_LABEL[mode])}</strong>${esc(how)}: ${n} sample(s) analysed${esc(lib)}. ` +
@@ -520,12 +562,10 @@ const ABS = (() => {
     sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
     sel.value = names.includes(cur) ? cur : names[0];
     const ms = $('abs-fit-method'); const mcur = ms.value;
-    ms.innerHTML = res.methods.map(m => `<option value="${m}">${METHOD_LABEL[m] || m}</option>`).join('');
+    ms.innerHTML = res.methods.map(m => `<option value="${m}">${esc(methodLabel(m, res))}</option>`).join('');
     ms.value = res.methods.includes(mcur) ? mcur : methodOf(res);
-    const ref = res.reference;
-    $('abs-ref-banner').innerHTML = `<i class="fa fa-book mr-1"></i>Reference library <strong>${esc(ref.name)}</strong> v${esc(ref.version)} ` +
-      `(${ref.units === 'mass_specific' ? 'mass-specific, (µg mL⁻¹)⁻¹ cm⁻¹' : 'unit area'}). ${esc(ref.description)}`;
-    renderFit(); renderReference(ref);
+    st.refPreview = null;  // after a fit the panel shows the spectra that fit used
+    renderFit(); renderReferencePanel();
   }
 
   function renderFit() {
@@ -543,7 +583,7 @@ const ABS = (() => {
     const ds = [];
     // stacked pigment contributions on top of the baseline (2px white gap between fills)
     let acc = base.slice();
-    const comps = Object.entries(r.components);
+    const comps = Object.entries(r.components).sort((a, b) => byPig(a[0], b[0]));
     comps.forEach(([k, y]) => {
       const pig = k.split('_')[0];
       const lower = acc.slice(); acc = acc.map((a, i) => a + y[i]);
@@ -579,29 +619,66 @@ const ABS = (() => {
     const mass = r.ratio_basis === 'mass';
     let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th>µg mL⁻¹ (1 cm)</th>' : '') +
       '<th>Area (A·nm)</th><th>Share</th></tr></thead><tbody>';
-    Object.entries(r.pigments).forEach(([p, v]) => {
+    Object.entries(r.pigments).sort((a, b) => byPig(a[0], b[0])).forEach(([p, v]) => {
       if (!(v.area > 0) && !(v.conc > 0)) return;
       t += `<tr><td><span class="abs-legend-dot" style="background:${COLORS[p]}"></span>${esc(LABELS[p] || p)}</td>` +
         (mass ? `<td>${fmt(v.conc)}</td>` : '') + `<td>${fmt(v.area)}</td><td>${fmt(100 * v.share, 2)} %</td></tr>`;
     });
     t += '</tbody></table><table class="table table-sm abs-table"><tbody>' +
-      Object.entries(r.ratios).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${fmt(v)}</td></tr>`).join('') + '</tbody></table>';
-    if (r.bands && r.bands.length) {
+      ((res.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios)).map(k => `<tr><td>${esc(k)}</td><td>${fmt(r.ratios[k])}</td></tr>`).join('') + '</tbody></table>';
+    if (r.shape_params) {
+      t += '<table class="table table-sm abs-table"><thead><tr><th>Pigment shape</th><th title="Shift of all bands of the pigment relative to its reference spectrum">Shift (nm)</th>' +
+        '<th title="Width of the bands relative to the reference spectrum (1 = as in the reference)">Width factor</th></tr></thead><tbody>' +
+        Object.entries(r.shape_params).sort((a, b) => byPig(a[0], b[0])).map(([p, v]) => `<tr><td><span class="abs-legend-dot" style="background:${COLORS[p] || NEUTRAL}"></span>${esc(LABELS[p] || p)}</td><td>${fmt(v.shift, 2)}</td><td>${fmt(v.width, 3)}</td></tr>`).join('') + '</tbody></table>';
+    } else if (r.bands && r.bands.length) {
       t += '<table class="table table-sm abs-table"><thead><tr><th>Band</th><th>Centre (nm)</th><th>FWHM (nm)</th><th>Area</th></tr></thead><tbody>' +
         r.bands.map(b => `<tr><td>${esc(b.name)}</td><td>${fmt(b.centre, 4)}</td><td>${fmt(b.fwhm, 3)}</td><td>${fmt(b.area)}</td></tr>`).join('') + '</tbody></table>';
     }
     if (r.warnings && r.warnings.length) t += '<div class="small qc-warning">' + r.warnings.map(w => esc(w.message)).join('<br>') + '</div>';
     $('abs-fit-table').innerHTML = t;
+    $('abs-fit-shape-note').innerHTML = m === 'nnls'
+      ? 'Each coloured area is the reference spectrum of one pigment (panel above), scaled to the fitted concentration.'
+      : r.shape_params ? 'Each coloured area is one pigment: its reference spectrum written as Gaussian bands, scaled, shifted and broadened together (table).'
+        : 'Each coloured area is one free Gaussian band; band areas are converted to µg mL⁻¹ with the reference spectra.';
   }
 
-  function renderReference(ref) {
+  // Reference spectra panel (Deconvolution tab): spectra of the pigments in the model, with sources and status
+  function renderReferencePanel() {
+    const res = st.results.whole;
+    const ref = st.refPreview || (res && res.reference); if (!ref) return;
+    const pigm = st.refPreview || !res ? $('abs-pigmentation').value : ((res.settings || {}).pigmentation || 'pbs');
+    const allowed = (PIGM()[pigm] || {}).pigments || Object.keys(ref.spectra);
+    const used = Object.keys(ref.spectra).filter(p => allowed.includes(p)).sort(byPig);
+    const mass = ref.units === 'mass_specific';
+    $('abs-ref-banner').textContent = `${ref.label || ref.name} · v${ref.version} · ${mass ? 'per µg mL⁻¹ (1 cm): fitted weights are concentrations' : 'unit area: fitted weights are relative band areas'}` +
+      (st.refPreview && res && res.fitted ? ' · used at the next fit' : '');
+    const cal = ref.calibrated || {};
+    const status = p => ref.name === 'parametric' ? '<span class="badge badge-light border">generic band</span>'
+      : cal[p] ? '<span class="badge badge-success" title="In vivo shape calibrated on whole-cell spectra and extracts of Synechocystis sp. PCC 6803">calibrated</span>'
+        : '<span class="badge badge-warning text-dark" title="Literature shape with the cyanobacterial in vivo transform; not calibrated on cells of this kind">approximate</span>';
+    $('abs-ref-table').innerHTML = '<thead><tr><th>Pigment</th><th>Status</th><th>Source</th></tr></thead><tbody>' +
+      used.map(p => `<tr><td class="text-nowrap"><span class="abs-legend-dot" style="background:${COLORS[p] || NEUTRAL}"></span>${esc(LABELS[p] || p)}</td>` +
+        `<td>${status(p)}</td><td class="small">${linkify((ref.sources || {})[p] || '')}</td></tr>`).join('') + '</tbody>';
+    $('abs-ref-note').innerHTML = ref.name === 'parametric'
+      ? 'Generic bands: one to three Gaussian bands per pigment at nominal in vivo positions (original cyanospectra library), each of unit area. Results are relative band areas, so ratios are not on the scale of extract (mass) ratios.'
+      : 'The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of Fuente et al. 2021, Photosynth Res 147:75–90).';
+    renderReference(ref, used);
+  }
+  // doi:… in a source string -> link (text escaped first)
+  function linkify(t) { return esc(t).replace(/doi:(10\.[^\s,;)]+)/g, (m, d) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener">doi:${d}</a>`); }
+
+  function renderReference(ref, used) {
     destroy('ref');
-    const ds = Object.entries(ref.spectra).map(([p, y]) => ({ label: LABELS[p] || p, data: ref.wavelength.map((w, i) => ({ x: w, y: y[i] })),
-      borderColor: COLORS[p] || NEUTRAL, borderWidth: 2 }));
-    const opt = baseOptions('Wavelength (nm)', ref.units === 'mass_specific' ? 'Specific absorbance ((µg mL⁻¹)⁻¹ cm⁻¹)' : 'Unit-area spectrum (nm⁻¹)');
-    const wl = (st.results.whole || {}).wavelength;  // same x range as the fit above
+    const norm = $('abs-ref-norm').checked;
+    const ds = Object.entries(ref.spectra).filter(([p]) => !used || used.includes(p)).sort((a, b) => byPig(a[0], b[0])).map(([p, y]) => {
+      const k = norm ? 1 / (Math.max(...y.filter(isNum)) || 1) : 1;
+      return { label: LABELS[p] || p, data: ref.wavelength.map((w, i) => ({ x: w, y: y[i] * k })), borderColor: COLORS[p] || NEUTRAL, borderWidth: 2 };
+    });
+    const opt = baseOptions('Wavelength (nm)', norm ? 'Normalised absorbance' : ref.units === 'mass_specific' ? 'Specific absorbance ((µg mL⁻¹)⁻¹ cm⁻¹)' : 'Unit-area spectrum (nm⁻¹)');
+    const wl = (st.results.whole || {}).wavelength;  // same x range as the fit
     xExtent(opt, wl && wl.length ? wl : ref.wavelength);
-    lineLegend(opt);
+    lineLegend(opt); opt.scales.y.min = 0;  // spectra are non-negative: no grace below 0
+    if (norm) normalisedY(opt);
     st.charts.ref = new Chart($('abs-ref-chart'), { type: 'line', data: { datasets: ds }, options: opt });
   }
 
@@ -750,11 +827,17 @@ const ABS = (() => {
   }
 
   // ──────────────────────────────────────────────────────────── deconvolution step (whole cells)
-  const BAND_START = { Chl: 680, Car: 480, PC: 620, APC: 650, PE: 565 };
+  const BAND_START = { Chl: 680, Chlb: 650, Car: 480, PC: 620, APC: 650, PE: 565 };
   function batchBands() { if (!st.bands) st.bands = clone(window.ABS_DEFAULT_BANDS || []); return st.bands; }
   function gaussianOn() { return $('abs-method').value !== 'nnls'; }
   // class, not style.display: several of these rows are Bootstrap .d-flex (display:flex !important)
-  function syncGaussOnly() { document.querySelectorAll('.abs-gauss-only').forEach(el => el.classList.toggle('abs-hide', !gaussianOn())); }
+  function freeBandsOn() { return gaussianOn() && $('abs-band-mode').value === 'free'; }
+  function syncGaussOnly() {
+    document.querySelectorAll('.abs-gauss-only').forEach(el => el.classList.toggle('abs-hide', !gaussianOn()));
+    document.querySelectorAll('.abs-free-only').forEach(el => el.classList.toggle('abs-hide', !freeBandsOn()));
+  }
+  // band chips: only the bands of the chosen pigmentation are sent and shown (the others are kept)
+  function pigmBands(bands) { const pigs = (PIGM()[$('abs-pigmentation').value] || {}).pigments; return pigs ? bands.filter(b => pigs.includes(b.pigment)) : bands; }
 
   // band chips: pigment · centre · μ lock · σ lock · remove (77 K tool pattern)
   function bandChips(box, bands, onChange) {
@@ -778,7 +861,14 @@ const ABS = (() => {
       box.appendChild(chip);
     });
   }
-  function renderBatchBands() { bandChips($('abs-bands'), batchBands(), redraw => { if (redraw) renderBatchBands(); markStale(); }); }
+  function renderBatchBands() {
+    const all = batchBands(); const shown = pigmBands(all);
+    bandChips($('abs-bands'), shown, redraw => {
+      // a removed chip leaves `shown`: drop it from the full list too
+      st.bands = all.filter(b => shown.includes(b) || !pigmBands([b]).length);
+      if (redraw) renderBatchBands(); markStale();
+    });
+  }
 
   function markStale() {
     const res = st.results.whole;
@@ -787,8 +877,8 @@ const ABS = (() => {
   }
 
   // review flag = fit quality only (as in the 77 K tool); a band at its constraint limit is common at 1x and is shown apart
-  function flagOf(r) {
-    if (!r) return 'failed';
+  function flagOf(r, n) {
+    if (!r) return n !== undefined && st.notFitted.has(n) ? 'unfitted' : 'failed';
     return r.fit.r2 >= R2_FLAG ? 'ok' : 'check';
   }
   function atLimit(r) { return !!r && (r.warnings || []).some(w => w.code === 'BOUND_HIT'); }
@@ -796,9 +886,10 @@ const ABS = (() => {
   function renderDeconvolution() {
     const res = st.results.whole; if (!res) return;
     syncGaussOnly();
+    if (!res.fitted) renderReferencePanel();
     $('abs-fit-empty').style.display = res.fitted ? 'none' : '';
     $('abs-fit-results').style.display = res.fitted ? '' : 'none';
-    if (!res.fitted) { $('abs-fit-progress').textContent = ''; return; }
+    if (!res.fitted) { if (!st.notFitted.size) $('abs-fit-progress').textContent = ''; return; }
     renderFitSummary();
     renderFitControls(res);
     if (isActive('tab-fit')) drawThumbs(); else buildThumbs();
@@ -810,8 +901,11 @@ const ABS = (() => {
     const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
     if (!names.length) { showError('No samples selected.'); return; }
     showError(''); busy(true, FIT_MSG);
-    const btn = $('abs-fit-all'); const prog = $('abs-fit-progress');
-    const plain = names.filter(n => !st.adjBands[n]), adjusted = names.filter(n => st.adjBands[n]);
+    const btn = $('abs-fit-all'); const prog = $('abs-fit-progress'); const stop = $('abs-fit-stop');
+    st.stopReq = false; st.fitCtl = window.AbortController ? new AbortController() : null;
+    stop.classList.remove('abs-hide'); stop.disabled = false;
+    const adjOn = freeBandsOn();  // per-sample bands are free bands: used only with that model
+    const plain = names.filter(n => !(adjOn && st.adjBands[n])), adjusted = names.filter(n => adjOn && st.adjBands[n]);
     // at most 4 requests per batch (progress in quarters): /api/absorption_analyze allows 60 per minute,
     // so a user can refit ~15 times a minute while trying constraints
     const size = Math.max(2, Math.ceil(plain.length / 4));
@@ -819,32 +913,51 @@ const ABS = (() => {
     for (let i = 0; i < plain.length; i += size) jobs.push({ include: plain.slice(i, i + size), bands: null });
     adjusted.forEach(n => jobs.push({ include: [n], bands: st.adjBands[n] }));
     let done = 0;
+    const fitted = new Set();
     try {
       for (const job of jobs) {
+        if (st.stopReq) break;
         btn.innerHTML = `<i class="fa fa-spinner fa-spin mr-1"></i>${done} / ${names.length}`;
         prog.textContent = job.include.join(', ');
-        await fitChunk(job.include, job.bands);
+        await fitChunk(job.include, job.bands, st.fitCtl && st.fitCtl.signal);
+        job.include.forEach(n => fitted.add(n));
         done += job.include.length;
       }
-      res.fitted = true; st.fitStale = false;
+      if (st.stopReq) throw new DOMException('stopped', 'AbortError');
+      res.fitted = true; st.fitStale = false; st.notFitted = new Set();
       const nf = names.filter(n => flagOf((res.samples[n] || {})[methodOf(res)]) !== 'ok').length;
       prog.textContent = `Done: ${names.length} fitted${nf ? `, ${nf} to check` : ''}.`;
-    } catch (e) { showError(`Deconvolution stopped: ${e.message}`); prog.textContent = ''; }
-    finally {
+    } catch (e) {
+      if (e.name === 'AbortError' || st.stopReq) {
+        // keep what was fitted; the other samples keep an earlier fit, if any
+        st.notFitted = new Set(names.filter(n => !fitted.has(n) && !Object.keys(res.samples[n] || {}).length));
+        if (fitted.size || Object.values(res.samples).some(x => Object.keys(x || {}).length)) res.fitted = true;
+        st.fitStale = fitted.size < names.length;
+        prog.textContent = `Stopped: ${fitted.size} of ${names.length} fitted in this run.`;
+      } else { showError(`Deconvolution stopped: ${e.message}`); prog.textContent = ''; }
+    } finally {
       btn.innerHTML = '<i class="fa fa-play-circle mr-1"></i>Refit all samples';
+      stop.classList.add('abs-hide'); st.fitCtl = null; st.stopReq = false;
       busy(false);
       render('whole'); updateValidationStatus();
     }
   }
+  function stopFit() {
+    st.stopReq = true; $('abs-fit-stop').disabled = true;
+    $('abs-fit-progress').textContent = 'Stopping…';
+    if (st.fitCtl) st.fitCtl.abort();
+  }
 
-  async function fitChunk(include, bands) {
+  async function fitChunk(include, bands, signal) {
     const body = { ...specBody('whole'), include, fit: true };
-    if (bands) body.settings = { ...body.settings, bands };
-    const j = await postJSON('/api/absorption_analyze', body);
+    if (body.settings.band_mode === 'free' && st.bands) body.settings.bands = pigmBands(st.bands);
+    else delete body.settings.bands;
+    if (bands) body.settings = { ...body.settings, bands: pigmBands(bands), band_mode: 'free' };
+    const j = await postJSON('/api/absorption_analyze', body, signal);
     const res = st.results.whole;
-    include.forEach(n => { if (j.samples[n]) res.samples[n] = j.samples[n]; else res.samples[n] = {}; });
-    ['methods', 'default_method', 'wavelength', 'library', 'ratio_basis', 'reference'].forEach(k => { res[k] = j[k]; });
-    res.settings = { ...j.settings, bands: st.bands };
+    include.forEach(n => { if (j.samples[n]) res.samples[n] = j.samples[n]; else res.samples[n] = {}; st.notFitted.delete(n); });
+    ['methods', 'default_method', 'wavelength', 'library', 'ratio_basis', 'reference', 'pigmentation', 'pigments_model', 'ratio_keys', 'band_mode'].forEach(k => { res[k] = j[k]; });
+    res.settings = { ...j.settings, bands: st.bands, band_mode: $('abs-band-mode').value };
     const these = new Set(include);
     res.qc = [...(res.qc || []).filter(f => !(FIT_QC.has(f.code) && these.has(f.sample))),
               ...(j.qc || []).filter(f => FIT_QC.has(f.code) && these.has(f.sample))];
@@ -865,7 +978,7 @@ const ABS = (() => {
   function renderAdjust(n, m) {
     const box = $('abs-adj-bands'); if (!box) return;
     const own = st.adjBands[n];
-    const bands = own || clone(batchBands());
+    const bands = own || clone(pigmBands(batchBands()));
     bandChips(box, bands, () => { st.adjBands[n] = bands; renderAdjust(n, m); $('abs-adj-msg').textContent = 'Changed: click Refit this sample.'; });
     $('abs-adj-reset').style.display = own ? '' : 'none';
     if (!own) $('abs-adj-msg').textContent = 'Uses the batch bands.';
@@ -875,28 +988,32 @@ const ABS = (() => {
     const res = st.results.whole; if (!res || !res.fitted) return;
     const m = methodOf(res);
     const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
-    const rows = names.map(n => ({ n, r: (res.samples[n] || {})[m], flag: flagOf((res.samples[n] || {})[m]) }));
+    const rows = names.map(n => ({ n, r: (res.samples[n] || {})[m], flag: flagOf((res.samples[n] || {})[m], n) }));
     const bad = rows.filter(x => x.flag !== 'ok');
     let alert = '';
     if (st.fitStale) alert += '<div class="alert alert-info py-2 small mb-2"><i class="fa fa-refresh mr-1"></i>Settings changed since the last fit: click <strong>Refit all samples</strong> to apply them.</div>';
     if (bad.length) alert += `<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>${bad.length} sample(s) to check ` +
       `(R² below ${R2_FLAG} or a failed fit): ${bad.map(x => esc(x.n)).join(', ')}. Click <strong>Adjust</strong> to review.</div>`;
     const lim = rows.filter(x => atLimit(x.r)).length;
-    if (lim) alert += `<div class="small text-muted mb-2"><i class="fa fa-info-circle mr-1"></i>${lim} of ${rows.length} fits have a band centre or width at its ` +
+    if (lim) alert += `<div class="small text-muted mb-2"><i class="fa fa-info-circle mr-1"></i>${lim} of ${rows.length} fits have a band shift or width at its ` +
       'constraint limit (marked <em>at limit</em>). This is common with the 1× constraints and harmless when R² is high; if a fit looks poor, ' +
-      'move that band in the chips or choose relaxed constraints, then refit.</div>';
+      'choose relaxed constraints (or move that band in the chips), then refit.</div>';
+    const nu = rows.filter(x => x.flag === 'unfitted').length;
+    if (nu) alert += `<div class="alert alert-secondary py-2 small mb-2"><i class="fa fa-stop-circle mr-1"></i>${nu} sample(s) not fitted (stopped): click <strong>Refit all samples</strong> to fit them.</div>`;
     $('abs-fit-flagged').innerHTML = alert;
-    $('abs-fit-details-count').textContent = `(${names.length} fitted with ${METHOD_LABEL[m] || m}${bad.length ? ', ' + bad.length + ' to check' : ''})`;
+    $('abs-fit-details-count').textContent = `(${names.length - nu} fitted with ${methodLabel(m, res)}${bad.length - nu ? ', ' + (bad.length - nu) + ' to check' : ''})`;
     const badge = r => !r ? '<span class="badge badge-danger">failed</span>'
       : `<span class="badge ${r.fit.r2 >= R2_FLAG ? 'badge-success' : 'badge-warning text-dark'}">${fmt(r.fit.r2, 4)}</span>`;
     const status = { ok: '<span class="badge badge-success"><i class="fa fa-check"></i> OK</span>',
       check: '<span class="badge badge-warning text-dark"><i class="fa fa-exclamation-triangle"></i> Check fit</span>',
-      failed: '<span class="badge badge-danger">failed</span>' };
+      failed: '<span class="badge badge-danger">failed</span>', unfitted: '<span class="badge badge-secondary">not fitted</span>' };
+    const shapes = m === 'gaussian' && rows.some(x => x.r && x.r.shape_params);
     let h = '<thead class="thead-light"><tr><th>Sample</th><th>Group</th><th title="Coefficient of determination of the fit">R²</th><th title="Root-mean-square residual (absorbance)">RMSE</th>' +
-      (m === 'gaussian' ? '<th>Band centres (nm)</th>' : '') + '<th>Status</th><th></th></tr></thead><tbody>';
+      (m === 'gaussian' ? (shapes ? '<th title="Shift of each pigment shape relative to its reference spectrum">Shifts (nm)</th>' : '<th>Band centres (nm)</th>') : '') + '<th>Status</th><th></th></tr></thead><tbody>';
     rows.forEach(({ n, r, flag }) => {
       h += `<tr data-name="${esc(n)}"><td>${esc(n)}</td><td>${esc(groupOf('whole', res, n)) || '<span class="text-muted">—</span>'}</td><td>${badge(r)}</td><td>${r ? fmt(r.fit.rmse, 3) : ''}</td>` +
-        (m === 'gaussian' ? `<td class="small">${r ? (r.bands || []).map(b => `<span class="text-muted">${esc(b.pigment)}</span> ${Math.round(b.centre)}`).join(' · ') : ''}</td>` : '') +
+        (m === 'gaussian' ? `<td class="small">${!r ? '' : r.shape_params ? Object.entries(r.shape_params).map(([p, v]) => `<span class="text-muted">${esc(LABELS[p] || p)}</span> ${fmt(v.shift, 2)}`).join(' · ')
+          : (r.bands || []).map(b => `<span class="text-muted">${esc(b.pigment)}</span> ${Math.round(b.centre)}`).join(' · ')}</td>` : '') +
         `<td>${status[flag]}${atLimit(r) ? ' <span class="badge badge-light border" title="A band centre or width sits at its constraint limit">at limit</span>' : ''}${st.adjBands[n] ? ' <span class="badge badge-info" title="Fitted with its own bands">adjusted</span>' : ''}</td>` +
         `<td><button class="btn btn-sm btn-outline-secondary py-0 px-1 abs-adjust-btn">Adjust</button></td></tr>`;
     });
@@ -914,10 +1031,10 @@ const ABS = (() => {
     const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
     const m = methodOf(res);
     $('abs-fit-thumbs').innerHTML = names.map(n => {
-      const r = (res.samples[n] || {})[m]; const f = flagOf(r);
-      const cls = f === 'ok' ? 'badge-success' : f === 'failed' ? 'badge-danger' : 'badge-warning text-dark';  // same colours as the table
+      const r = (res.samples[n] || {})[m]; const f = flagOf(r, n);
+      const cls = f === 'ok' ? 'badge-success' : f === 'failed' ? 'badge-danger' : f === 'unfitted' ? 'badge-secondary' : 'badge-warning text-dark';  // same colours as the table
       return `<div class="col-6 col-md-4 col-lg-3 mb-2"><div class="card abs-thumb${n === st.fitSel ? ' active' : ''}" data-name="${esc(n)}" role="button" tabindex="0" title="Inspect or adjust ${esc(n)}">` +
-        `<div class="small text-truncate">${esc(n)} <span class="badge ${cls}" style="font-size:.65rem">${r ? 'R² ' + fmt(r.fit.r2, 4) : 'failed'}</span></div>` +
+        `<div class="small text-truncate">${esc(n)} <span class="badge ${cls}" style="font-size:.65rem">${r ? 'R² ' + fmt(r.fit.r2, 4) : f === 'unfitted' ? 'not fitted' : 'failed'}</span></div>` +
         `<canvas width="260" height="120" aria-label="Fit of ${esc(n)}" role="img"></canvas></div></div>`;
     }).join('');
     $('abs-fit-thumbs').querySelectorAll('.abs-thumb').forEach(t => {
@@ -1032,6 +1149,8 @@ const ABS = (() => {
     $('abs-p-empty').innerHTML = empty ? '<i class="fa fa-info-circle mr-1"></i>No pigments yet: run the deconvolution in the ' +
       '<a href="#tab-fit" class="abs-goto" data-tab="#abs-fit-link">Deconvolution</a> tab first.' : '';
     ['abs-pig-controls', 'abs-pig-body'].forEach(id => { $(id).style.display = empty ? 'none' : ''; });
+    $('abs-source-note').style.display = empty ? 'none' : '';
+    $('abs-source-note').innerHTML = empty ? '' : sourceNote(mode, res);
     if (empty) { destroy('grp'); $('abs-p-validation').textContent = ''; return; }
     const { ps, p, groups, stats } = pigmentStats(mode);
     const ratio = p.key.startsWith('ratio:') ? p.key.slice(6) : null;
@@ -1051,6 +1170,18 @@ const ABS = (() => {
     $('abs-result-table').innerHTML = h + '</tbody>';
     $('abs-group-table').innerHTML = grouped ? groupTableHTML(mode, ps, groups) : '';
     void names;
+  }
+
+  // where the numbers come from (Pigments & ratios tab)
+  function sourceNote(mode, res) {
+    const s = res.settings || {};
+    if (mode !== 'whole') return `<i class="fa fa-calculator mr-1"></i>Values from the <strong>extract equations</strong> (no deconvolution): ${esc(res.equation || '')}`;
+    const m = methodOf(res);
+    const pigs = (res.pigments_model || []).map(p => LABELS[p] || p).join(', ');
+    const how = m === 'nnls' ? 'fit with the reference spectra of the pigments' : (s.band_mode === 'free' ? 'free Gaussian bands' : 'Gaussian pigment shapes');
+    return `<i class="fa fa-area-chart mr-1"></i>Values from the <strong>deconvolution</strong> of the whole-cell spectra (Deconvolution tab): ${esc(how)}, ` +
+      `reference spectra ${esc(LIB_LABEL[res.library.name] || res.library.name)}, pigments ${esc(pigs)}, ${s.range[0]}–${s.range[1]} nm. ` +
+      (massBasis(res) ? '' : 'Generic bands give relative band areas: ratios are area ratios, not mass ratios.');
   }
 
   function isActive(paneId) { const el = $(paneId); return !!el && el.classList.contains('active'); }
@@ -1222,7 +1353,7 @@ const ABS = (() => {
     const how = v.basis === 'cross-validated' ? 'Cross-validated against extracts (calibrated on one growth phase, tested on the other)'
       : 'Checked against extracts of the same cultures (in-sample)';
     const r = v.r_min === v.r_max ? fmt(v.r_min, 2) : `${fmt(v.r_min, 2)}–${fmt(v.r_max, 2)}`;
-    return { label, title: `${METHOD_LABEL[m] || m}: ${how}: r = ${r} (n = ${v.n}).` };
+    return { label, title: `${methodLabel(m, res)}: ${how}: r = ${r} (n = ${v.n}).` };
   }
 
   // ──────────────────────────────────────────────────────────── publication figures (server, matplotlib)
@@ -1290,12 +1421,17 @@ const ABS = (() => {
     const groups = nG ? `Replicates were assigned to ${nG} group(s); values are given as mean ± SD (sample SD, n − 1).` : '';
     if (whole) {
       const gauss = res.methods.includes('gaussian');
+      const shapes = s.band_mode !== 'free';
       const free = s.freedom === 0 ? 'without position or width constraints' : `with band centres within ±${5 * (s.freedom || 1)} nm of their start values`;
-      const adj = Object.keys(st.adjBands).filter(n => res.samples[n]);
+      const adj = shapes ? [] : Object.keys(st.adjBands).filter(n => res.samples[n]);
+      const pigs = (res.pigments_model || []).map(p => LABELS[p] || p).join(', ');
+      const ord = res.methods.map(m => m === 'nnls' ? 'a non-negative least-squares fit with the in vivo reference spectra of the single pigments'
+        : shapes ? 'Gaussian pigment shapes' : 'free Gaussian bands');
       return [
-        `Whole-cell absorption spectra were deconvolved with ${res.methods.map(m => m === 'nnls' ? 'non-negative least-squares unmixing with in vivo reference spectra of the single pigments' : 'Gaussian band decomposition').join(' and ')} between ${s.range[0]} and ${s.range[1]} nm, with a ${s.baseline === 'power_law' ? 'power-law scattering baseline a·(λ/500)^−b fitted jointly' : s.baseline + ' baseline'}.`,
-        gauss ? `Gaussian bands (${(s.bands || window.ABS_DEFAULT_BANDS || []).map(x => `${x.pigment} ${Math.round(x.centre)} nm`).join(', ')}) were fitted ${free}; optional bands were kept only when they improved the Bayesian information criterion.` +
-          (adj.length ? ` The bands of ${adj.length} sample(s) (${adj.join(', ')}) were adjusted manually.` : '') : '',
+        `Whole-cell absorption spectra were deconvolved into the contributions of ${pigs} with ${ord.join(' and ')} between ${s.range[0]} and ${s.range[1]} nm, with a ${s.baseline === 'power_law' ? 'power-law scattering baseline a·(λ/500)^−b fitted jointly' : s.baseline + ' baseline'}; the values reported are from ${ord[0]}.`,
+        gauss ? (shapes ? `For the Gaussian bands, each reference spectrum was written as a sum of Gaussian bands and fitted with one amplitude, one common shift (at most ±${s.freedom === 0 ? 60 : 5 * (s.freedom || 1)} nm) and one common width factor per pigment, with a weak prior towards the reference shape.`
+          : `Gaussian bands (${pigmBands(s.bands || window.ABS_DEFAULT_BANDS || []).map(x => `${x.pigment} ${Math.round(x.centre)} nm`).join(', ')}) were fitted ${free}; optional bands were kept only when they improved the Bayesian information criterion.` +
+          (adj.length ? ` The bands of ${adj.length} sample(s) (${adj.join(', ')}) were adjusted manually.` : '')) : '',
         `Reference library: ${res.library.name} v${res.library.version} (${res.library.units}). ${res.library.description}`,
         massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
         groups,
@@ -1369,11 +1505,13 @@ const ABS = (() => {
 
   // ──────────────────────────────────────────────────────────── validation
   function updateValidationStatus() {
+    if ($('abs-val-filter')) renderValFilters();
     const ok = '<i class="fa fa-check text-success mr-1" aria-hidden="true"></i>', no = '<i class="fa fa-circle-o text-muted mr-1" aria-hidden="true"></i>';
     ['whole', 'chl_car', 'pbs'].forEach(m => {
       const r = st.results[m]; const n = r ? sampleNames(r).length : 0;
       let t = r ? `${ok}${n} samples loaded` : `${no}not loaded`;
       if (m === 'whole' && r) t = r.fitted ? `${ok}${n} samples, deconvolved` : `${no}${n} samples, deconvolution not run yet`;
+      if (m !== 'whole' && r) { const ns = (r.qc || []).filter(f => f.code === 'SATURATION').length; if (ns) t += ` · <span class="text-warning" title="Absorbance above the saturation limit: concentrations underestimated">${ns} saturated</span>`; }
       if (m !== 'whole' && r) t += ` · <a href="#" class="abs-val-show" data-mode="${m}">show / edit volumes</a>`;
       if ($('abs-val-st-' + m)) $('abs-val-st-' + m).innerHTML = t;
     });
@@ -1394,12 +1532,58 @@ const ABS = (() => {
     } catch (e) { showError(e.message); } finally { busy(false); updateValidationStatus(); }
   }
 
+  // Validate tab: which samples enter the comparison (quick filters; nothing is removed from the data)
+  const VAL_QC_WHOLE = new Set(['PEAK_POSITION', 'OUTLIER_REPLICATE', 'SATURATION', 'NAN_VALUES', 'FIT_FAILED']);
+  const suffixOf = n => { const m = /_([^_\s]+)$/.exec(n); return m ? '_' + m[1] : null; };
+  function renderValFilters() {
+    const box = $('abs-val-filter'); const w = st.results.whole; if (!box) return;
+    if (!w) { box.innerHTML = ''; return; }
+    const prev = st.valFilter || {};
+    const sfx = [...new Set(sampleNames(w).map(suffixOf).filter(Boolean))].sort();
+    const few = sfx.length >= 2 && sfx.length <= 8;
+    let h = '<strong class="mr-2">Samples compared:</strong>';
+    if (few) h += '<span class="mr-1">names ending in</span>' + sfx.map(x => `<span class="custom-control custom-checkbox custom-control-inline mr-2">` +
+      `<input type="checkbox" class="custom-control-input abs-val-sfx" id="abs-val-sfx-${esc(x)}" data-sfx="${esc(x)}" ${(prev.sfx || {})[x] === false ? '' : 'checked'}>` +
+      `<label class="custom-control-label" for="abs-val-sfx-${esc(x)}">${esc(x)}</label></span>`).join('');
+    h += `<span class="custom-control custom-checkbox custom-control-inline mr-2"><input type="checkbox" class="custom-control-input" id="abs-val-qc" ${prev.qc === false ? '' : 'checked'}>` +
+      '<label class="custom-control-label" for="abs-val-qc" title="Whole-cell spectra with a shifted Chl peak, an outlier replicate, saturation or a failed fit">exclude flagged whole-cell spectra</label></span>' +
+      `<span class="custom-control custom-checkbox custom-control-inline"><input type="checkbox" class="custom-control-input" id="abs-val-sat" ${prev.sat === false ? '' : 'checked'}>` +
+      '<label class="custom-control-label" for="abs-val-sat" title="Extracts whose absorbance exceeds the saturation limit (Fit settings) are outside the linear range of the photometer: their concentrations are underestimated">exclude saturated extracts</label></span>' +
+      '<div class="text-muted mt-1" id="abs-val-excluded"></div>';
+    box.innerHTML = h;
+    box.querySelectorAll('input').forEach(i => i.addEventListener('change', () => { readValFilter(); if (st.lastVal) runValidation(); }));
+    readValFilter();
+  }
+  function readValFilter() {
+    const sfx = {}; document.querySelectorAll('.abs-val-sfx').forEach(i => { sfx[i.dataset.sfx] = i.checked; });
+    st.valFilter = { sfx, qc: $('abs-val-qc') ? $('abs-val-qc').checked : true, sat: $('abs-val-sat') ? $('abs-val-sat').checked : true };
+  }
+  // -> {keep: Set, why: {sample: reason}}
+  function valSelection(w) {
+    const f = st.valFilter || { sfx: {}, qc: true, sat: true };
+    const why = {};
+    const qcW = new Set((w.qc || []).filter(x => x.sample && VAL_QC_WHOLE.has(x.code)).map(x => x.sample));
+    const sat = new Set(['chl_car', 'pbs'].flatMap(m => ((st.results[m] || {}).qc || []).filter(x => x.code === 'SATURATION' && x.sample).map(x => x.sample)));
+    sampleNames(w).forEach(n => {
+      const x = suffixOf(n);
+      if (x && f.sfx[x] === false) why[n] = `ends in ${x}`;
+      else if (f.qc && qcW.has(n)) why[n] = 'flagged spectrum';
+      else if (f.sat && sat.has(n)) why[n] = 'saturated extract';
+    });
+    return { keep: new Set(sampleNames(w).filter(n => !why[n])), why };
+  }
+
   async function runValidation() {
     const w = st.results.whole;
     if (!w) { showError('Load whole-cell spectra first.'); return; }
     if (!w.fitted) { showError('Run the deconvolution of the whole-cell spectra first (Deconvolution tab).'); return; }
     const m = methodOf(w);
-    const whole = {}; sampleNames(w).forEach(n => { const r = w.samples[n][m]; if (r) whole[n] = r.ratios; });
+    if (!$('abs-val-filter').innerHTML) renderValFilters();
+    const sel = valSelection(w);
+    const ex = Object.entries(sel.why);
+    $('abs-val-excluded').textContent = ex.length ? `Left out (${ex.length}): ` + ex.map(([n, r]) => `${n} (${r})`).join(', ') + '.' : 'All samples compared.';
+    const whole = {}; sampleNames(w).forEach(n => { const r = w.samples[n][m]; if (r && sel.keep.has(n)) whole[n] = r.ratios; });
+    if (!Object.keys(whole).length) { showError('No sample left to compare: relax the filters above the Compare button.'); return; }
     const cult = res => res ? Object.fromEntries(sampleNames(res).map(n => [n, res.samples[n].culture])) : {};
     const r = await fetch('/api/absorption_validate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ whole, chl_car: cult(st.results.chl_car), pbs: cult(st.results.pbs) }) });
@@ -1411,6 +1595,11 @@ const ABS = (() => {
   function renderValidation(j, w) {
     st.lastVal = [j, w];
     const box = $('abs-val-charts'); box.innerHTML = '';
+    $('abs-val-warn').innerHTML = !massBasis(w)
+      ? '<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>The whole cells were fitted with <strong>Generic bands</strong>: ' +
+        'their ratios are ratios of band areas, not of µg, so they cannot match extract (mass) ratios in scale (only the correlation r is meaningful). ' +
+        'Choose the <em>Synechocystis</em> reference spectra in the Deconvolution tab for mass ratios.</div>'
+      : `<div class="small text-muted mb-2">Whole cells: ${esc(methodLabel(methodOf(w), w))}, reference spectra ${esc(LIB_LABEL[w.library.name] || w.library.name)}.</div>`;
     Object.keys(st.charts).filter(k => k.startsWith('val')).forEach(destroy);
     RATIOS.forEach((k, i) => {
       const pr = j.pairs[k]; if (!pr || !pr.rows.length) return;
@@ -1450,6 +1639,7 @@ const ABS = (() => {
       st.mode = 'whole'; setMode('whole');
       busy(false);
       await fitAll();
+      renderValFilters();
       await runValidation();
     } catch (e) { showError(e.message); } finally { busy(false); btn.disabled = false; }
   }
@@ -1470,7 +1660,7 @@ const ABS = (() => {
     const stem = (Object.values(files)[0] || 'data').replace(/\.[^.]*$/, '');
     const whole = mode === 'whole';
     const methods = whole ? res.methods : [null];
-    const mlabel = m => METHOD_LABEL[m] || m;
+    const mlabel = m => methodLabel(m, res);
     const sheets = [];
     const ID = [{ key: 'Group', id: true, type: 'text' }, { key: 'Sample', id: true, type: 'text' }, { key: 'File', id: true, type: 'text' }];
     const VOL = { dilution: ['Dilution', ''], solvent_ml: ['Solvent volume', 'mL'], culture_ml: ['Culture volume', 'mL'], path_cm: ['Path length', 'cm'] };
@@ -1552,9 +1742,11 @@ const ABS = (() => {
       ['Grouping', hasGroups(mode) ? 'assigned by the user (Groups tab); others "Ungrouped"' : 'none (all "Ungrouped")'], ['Blank subtracted', res.blank || 'no']];
     if (whole) info.push(['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
       ['Library units', res.library.units], ['Fit range (nm)', `${s.range[0]}–${s.range[1]}`], ['Scattering baseline', s.baseline], ['Ratio basis', res.ratio_basis],
+      ['Pigments in the organism', (PIGM()[s.pigmentation] || {}).label || s.pigmentation], ['Pigments fitted', (res.pigments_model || []).map(p => LABELS[p] || p).join(', ')],
+      ['Gaussian model', s.band_mode === 'free' ? 'free bands' : 'pigment shapes (from the reference spectra)'],
       ['Gaussian constraints', s.freedom === 0 ? 'free' : `${s.freedom}× nominal`],
-      ['Gaussian bands', (s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ')],
-      ['Manually adjusted samples', Object.keys(st.adjBands).join(', ') || 'none']);
+      ['Gaussian bands', s.band_mode === 'free' ? pigmBands(s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ') : 'reference-spectrum templates'],
+      ['Manually adjusted samples', (s.band_mode === 'free' && Object.keys(st.adjBands).join(', ')) || 'none']);
     else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation]);
     return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
   }
@@ -1596,7 +1788,9 @@ const ABS = (() => {
       const j = JSON.parse(await file.text());
       if (j.tool !== 'cyanotools_absorption') throw new Error('Not an absorption session file.');
       const s = j.settings || {};
+      if (s.pigmentation) setPigmentation(s.pigmentation);
       if (s.library) $('abs-library').value = s.library;
+      if (s.band_mode) $('abs-band-mode').value = s.band_mode;
       if (s.method) setMethod(s.method);
       if (s.baseline) $('abs-baseline').value = s.baseline;
       if (s.range) { $('abs-range-lo').value = s.range[0]; $('abs-range-hi').value = s.range[1]; }
@@ -1633,7 +1827,14 @@ const ABS = (() => {
       if (b.dataset.method === $('abs-method').value) return;
       setMethod(b.dataset.method); markStale();
     }));
-    ['abs-library', 'abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline'].forEach(id => $(id).addEventListener('change', markStale));
+    ['abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline', 'abs-band-mode'].forEach(id => $(id).addEventListener('change', markStale));
+    $('abs-library').addEventListener('change', () => { markStale(); refreshReferencePreview(); });
+    document.querySelectorAll('#abs-pigm-btns .btn').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.pigm === $('abs-pigmentation').value) return;
+      setPigmentation(b.dataset.pigm); renderBatchBands(); markStale(); refreshReferencePreview();
+    }));
+    $('abs-fit-stop').addEventListener('click', stopFit);
+    $('abs-ref-norm').addEventListener('change', renderReferencePanel);
     $('abs-apply').addEventListener('click', () => rerun());
     $('abs-fit-all').addEventListener('click', () => fitAll());
     $('abs-band-add').addEventListener('click', () => { const pg = $('abs-band-pigment').value;
@@ -1709,7 +1910,7 @@ const ABS = (() => {
     $('abs-to-stats').addEventListener('click', sendToStatistics);
     $('abs-dl-json').addEventListener('click', saveSession);
     $('abs-load-json').addEventListener('change', e => e.target.files[0] && loadSession(e.target.files[0]));
-    setFormat('table'); onUploadModeChange(); setMethod($('abs-method').value || 'gaussian'); renderBatchBands();
+    setFormat('table'); onUploadModeChange(); setPigmentation($('abs-pigmentation').value || 'pbs'); setMethod($('abs-method').value || 'nnls'); renderBatchBands();
     st.mode = 'whole'; updateValidationStatus();
   }
   document.addEventListener('DOMContentLoaded', init);

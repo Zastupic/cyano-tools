@@ -300,6 +300,10 @@ def test_batch_fit_refit_all_and_adjust(abs_page):
     open_tab(page, "tab-pigments")
     assert page.locator("#abs-p-empty").is_visible()  # pigments wait for the deconvolution
     open_tab(page, "tab-fit")
+    # since 2026-12-24 the default is the reference-spectra fit; constraints and the band editor belong to
+    # (free) Gaussian bands, so choose that model first
+    page.locator("#abs-method-btns button[data-method='gaussian']").click()
+    page.select_option("#abs-band-mode", "free")
     page.locator("#abs-fit-all").click()
     page.wait_for_function("ABS._state.results.whole.fitted && !ABS._state.busy", timeout=120000)
     assert page.locator(".abs-thumb").count() == 33
@@ -515,4 +519,108 @@ def test_groups_tab_shows_group_results(abs_page):
     with page.expect_download() as dl:
         page.locator("#tab-groups .abs-fig[data-fig='gspectra'][data-fmt='svg']").click()
     assert b"<svg" in Path(dl.value.path()).read_bytes()[:400]
+    no_errors(page)
+
+
+# ---------------------------------------------------------------- 2026-12-24: reference spectra default, pigmentation, stop
+def test_reference_spectra_are_the_default_and_shown_with_sources(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    assert page.locator("#abs-method-btns button[data-method='nnls']").get_attribute("aria-pressed") == "true"
+    assert page.locator("#abs-pigm-btns button[data-pigm='pbs']").get_attribute("aria-pressed") == "true"
+    assert not page.locator("#abs-freedom").is_visible()           # Gaussian-only control
+    assert page.locator("#abs-ref-panel").is_visible()             # shown before the first fit
+    rows = page.locator("#abs-ref-table tbody tr")
+    assert rows.count() == 4                                       # Chl a, Car, PC, APC (no PE for cyanobacteria)
+    txt = page.locator("#abs-ref-table").text_content()
+    assert "calibrated" in txt and "Bennett" in txt and "Zavrel" in txt
+    assert page.locator("#abs-ref-table a[href^='https://doi.org/']").count() >= 3
+    fit_all(page)
+    res = page.evaluate("ABS._state.results.whole")
+    assert res["default_method"] == "nnls" and res["methods"] == ["nnls", "gaussian"]
+    assert res["pigments_model"] == ["Chl", "Car", "PC", "APC"]
+    s = res["samples"]["LL 1_1"]
+    assert set(s["nnls"]["components"]) == {"Chl", "Car", "PC", "APC"}
+    assert set(s["gaussian"]["shape_params"]) == {"Chl", "Car", "PC", "APC"}  # Gaussian = pigment shapes
+    open_tab(page, "tab-pigments")
+    note = page.locator("#abs-source-note").text_content()
+    assert "deconvolution" in note and "reference spectra" in note
+    opts = page.locator("#abs-param option").all_text_contents()
+    assert any(o.startswith("PC/Chl") for o in opts) and not any("Chl a/b" in o for o in opts)
+    no_errors(page)
+
+
+def test_pigmentation_green_uses_chl_b_and_the_green_library(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    page.locator("#abs-pigm-btns button[data-pigm='green']").click()
+    assert page.locator("#abs-library").input_value() == "green"
+    assert page.locator("#abs-library option[value='synechocystis']").is_disabled()
+    page.wait_for_function("document.querySelectorAll('#abs-ref-table tbody tr').length === 3", timeout=10000)
+    assert "Chl b" in page.locator("#abs-ref-table").text_content()
+    assert "approximate" in page.locator("#abs-ref-table").text_content()
+    fit_all(page)
+    res = page.evaluate("ABS._state.results.whole")
+    assert res["pigments_model"] == ["Chl", "Chlb", "Car"] and res["library"]["name"] == "green"
+    assert res["ratio_keys"] == ["Chl a/b", "Car/Chl"]
+    open_tab(page, "tab-pigments")
+    opts = page.locator("#abs-param option").all_text_contents()
+    assert any(o.startswith("Chl b") for o in opts) and not any(o.startswith("Phycocyanin") for o in opts)
+    # back to cyanobacteria with phycoerythrin: the PE spectrum joins the model
+    open_tab(page, "tab-fit")
+    page.locator("#abs-pigm-btns button[data-pigm='pbs_pe']").click()
+    assert page.locator("#abs-library").input_value() == "synechocystis"
+    fit_all(page)
+    assert page.evaluate("ABS._state.results.whole.pigments_model") == ["Chl", "Car", "PE", "PC", "APC"]
+    no_errors(page)
+
+
+def test_stop_keeps_the_samples_already_fitted(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    # the first fit request answers at once, later ones are held back so that Stop lands mid-batch
+    page.evaluate("""() => { const f = window.fetch; let n = 0;
+      window.fetch = (u, o) => {
+        if (!String(u).includes('absorption_analyze') || !(o && String(o.body).includes('"fit":true')) || n++ === 0) return f(u, o);
+        return new Promise((res, rej) => { const t = setTimeout(() => f(u, o).then(res, rej), 4000);
+          if (o.signal) o.signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('aborted', 'AbortError')); }); });
+      }; }""")
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("/^[1-9]\\d* \\/ 33/.test(document.getElementById('abs-fit-all').textContent.trim())", timeout=60000)
+    assert page.locator("#abs-fit-stop").is_visible()
+    page.locator("#abs-fit-stop").click()
+    page.wait_for_function("!ABS._state.busy", timeout=30000)
+    prog = page.locator("#abs-fit-progress").text_content()
+    assert prog.startswith("Stopped:") and "of 33" in prog
+    fitted = page.evaluate("Object.values(ABS._state.results.whole.samples).filter(s => s.nnls).length")
+    not_fitted = page.evaluate("ABS._state.notFitted.size")
+    assert 0 < fitted < 33 and fitted + not_fitted == 33
+    assert not page.locator("#abs-fit-stop").is_visible()
+    assert page.locator(".abs-thumb .badge-secondary").count() == not_fitted   # "not fitted"
+    assert "not fitted" in page.locator("#abs-fit-flagged").text_content()
+    no_errors(page)
+
+
+def test_validate_filters_and_generic_band_warning(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-validate")
+    page.locator("#abs-val-example").click()
+    page.wait_for_function("ABS._state.lastVal && !ABS._state.busy", timeout=180000)
+    assert page.locator(".abs-val-sfx").count() == 3                      # _1, _2, _3
+    excluded = page.locator("#abs-val-excluded").text_content()
+    # defaults: flagged whole-cell spectra and saturated extracts (all _3 methanol extracts) are left out
+    assert "HH 3_2 (flagged spectrum)" in excluded and "LL 1_3 (saturated extract)" in excluded
+    n_default = page.evaluate("ABS._state.lastVal[0].pairs['Car/Chl'].rows.length")
+    page.locator("label[for='abs-val-sat']").click()                       # include saturated extracts
+    page.wait_for_function(f"ABS._state.lastVal[0].pairs['Car/Chl'].rows.length > {n_default}", timeout=30000)
+    n_all = page.evaluate("ABS._state.lastVal[0].pairs['Car/Chl'].rows.length")
+    page.locator("label[for='abs-val-sfx-_3']").click()                    # leave out the _3 samples
+    page.wait_for_function(f"ABS._state.lastVal[0].pairs['Car/Chl'].rows.length < {n_all}", timeout=30000)
+    rows = page.evaluate("ABS._state.lastVal[0].pairs['Car/Chl'].rows.map(r => r.sample)")
+    assert rows and not any(r.endswith("_3") for r in rows)
+    assert "Generic bands" not in page.locator("#abs-val-warn").text_content()
     no_errors(page)
