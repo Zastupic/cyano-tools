@@ -23,14 +23,18 @@ pytestmark = pytest.mark.slowkin
 BASELINE = os.path.join(ROOT, 'tests', 'golden', 'slowkin_export_baseline.json')
 
 # old sheet → new sheet(s) holding the same numbers
+# The parameter sheets hold one row per sample (developer request 2026-12-24); the pulse
+# times and PAR of the old sheets are in Parameters_by_pulse.
+PB = 'Parameters_by_pulse'
 SHEET_MAP = {
-    'Ft': ['Ft'], 'Fm′': ['Fm'], 'Fv': ['Fv'], 'NPQ (Fm)': ['NPQ'], 'NPQ (Fm_max)': ['NPQ_Fmmax'],
-    'qN': ['qN'], 'qP': ['qP'], 'Y(II)': ['YII'], 'ETR': ['rETR'],
+    'Ft': ['Ft', PB], 'Fm′': ['Fm', PB], 'Fv': ['Fv', PB], 'NPQ (Fm)': ['NPQ', PB],
+    'NPQ (Fm_max)': ['NPQ_Fmmax', PB], 'qN': ['qN', PB], 'qP': ['qP', PB], 'Y(II)': ['YII', PB],
+    'ETR': ['rETR', PB],
     'Summary': ['Results'], 'State Transitions': ['State_transitions'],
 }
 RAW_SHEET = {'AquaPen': ['Raw_traces'],
              # MC-PAM parameter mode: the old raw sheet was the Ft values (Raw_traces dropped)
-             'MC-PAM': ['Ft']}
+             'MC-PAM': ['Ft', PB]}
 
 # Intended exceptions: (instrument, old sheet, value) → reason
 EXCEPTIONS = {

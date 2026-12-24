@@ -54,7 +54,8 @@ For every workbook:
 
 Tool-specific:
 - 01 slow kinetics: `Parameters_by_pulse`, filter Pulse = Lss -> all samples' Lss values in one
-  block. AquaPen qN / NPQ(Fm,max) now sit at their own pulses (screen fix).
+  block. AquaPen qN / NPQ(Fm,max) now sit at their own pulses (screen fix). Ft, Fm, Fv,
+  YII, NPQ, NPQ_Fmmax, qN, qP, rETR: one row per sample, one column per pulse.
 - 02 light curves: `Fit_parameters` (one row per sample), `Steps_long`, `ETR_fit_curve`
   (fitted model on a fine PAR grid), `Group_ETR` for a mean +/- SD chart.
 - 03 OJIP: single file and multi-curve (xlsx, CSV, ZIP `params_summary.xlsx`). `Parameters`

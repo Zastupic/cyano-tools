@@ -102,13 +102,12 @@ def test_qn_and_npq_fmmax_have_their_own_pulse_labels(client, aquapen_result):
     resp = client.post('/api/slow_kin_export', json=aquapen_result)
     assert resp.status_code == 200
     wb = openpyxl.load_workbook(io.BytesIO(resp.data))
-    # Phase 2 layout: one 'Pulse' column with the pulse names, shared by every parameter,
-    # instead of per-parameter 'Label' prefixes. qN and NPQ(Fm,max) rows are the same
-    # pulses, in the same order, as the Fm′ rows (no Fm labels, no shift).
+    # Pulse names (shared by every parameter) instead of per-parameter 'Label' prefixes.
+    # qN and NPQ(Fm,max) have the same pulses, in the same order, as Fm′ (no Fm labels, no
+    # shift). Since 2026-12-24 the pulses are the columns (one row per sample).
     for sheet in ('qN', 'NPQ_Fmmax', 'Fm'):
-        ws = wb[sheet]
-        assert ws['A1'].value == 'Pulse'
-        assert [ws.cell(r, 1).value for r in range(2, ws.max_row + 1)] == AQUAPEN_PULSES
+        hdr = [c.value for c in wb[sheet][1]]
+        assert hdr == ['Group', 'Sample', 'File'] + AQUAPEN_PULSES
 
 
 # ── Phase 2 layout ──────────────────────────────────────────────────────────────
@@ -188,8 +187,8 @@ def test_blank_versus_nd(export):
         dark = [r for r in rows if r['Pulse'] == 'Dark']
         assert all(r['NPQ'] is None and r['qP'] is None for r in dark)
         assert all(r['QC note'] is None for r in rows)
-        ws = wb['NPQ']
-        assert all(ws.cell(2, c).value is None for c in range(4, 4 + len(data['files'])))
+        _, npq = _rows(wb['NPQ'])
+        assert len(npq) == len(data['files']) and all(r['Dark'] is None for r in npq)
     else:
         missing = [r for r in rows if r['QC note']]
         assert missing, 'MC-PAM example has files with fewer pulses'
@@ -200,19 +199,25 @@ def test_blank_versus_nd(export):
         assert max(r['Time (s)'] for r in rows) < 960
 
 
-def test_wide_sheets_equal_long_table(export):
+def test_parameter_sheets_equal_long_table(export):
+    """One sheet per parameter, one row per sample (like Results and the light-curve
+    Parameters): Group | Sample | File | one column per pulse, in pulse order. Developer
+    request 2026-12-24 (was pulses as rows, samples as columns)."""
     instrument, data, wb, _ = export
     _, rows = _rows(wb['Parameters_by_pulse'])
     by = {(r['Pulse'], r['Sample']): r for r in rows}
-    n_pulses = len({r['Pulse'] for r in rows})
+    pulses = list(dict.fromkeys(r['Pulse'] for r in rows))
+    samples = list(dict.fromkeys((r['Group'], r['Sample']) for r in rows))
+    _, results = _rows(wb['Results']) if 'Results' in wb.sheetnames else (None, None)
     for key, (col, sheet) in PULSE.items():
-        hdr, wide = _rows(wb[sheet])
-        assert hdr[:3] == ['Pulse', 'Time (s)', 'PAR (µmol m⁻² s⁻¹)']    # same for both instruments
-        assert len(wide) == n_pulses
-        for w in wide:
-            for f in hdr[3:]:
-                assert w[f] == by[(w['Pulse'], f)][col]
-                assert w['Time (s)'] == by[(w['Pulse'], f)]['Time (s)']
+        hdr, table = _rows(wb[sheet])
+        assert hdr == ['Group', 'Sample', 'File'] + pulses        # same layout for both instruments
+        assert [(r['Group'], r['Sample']) for r in table] == samples
+        for r in table:
+            for p in pulses:
+                assert r[p] == by[(p, r['Sample'])][col]
+        if results:
+            assert [r['File'] for r in table] == [r['File'] for r in results]
 
 
 def _check_group_stats(stat_rows, src_rows, key_cols, params):
@@ -274,7 +279,9 @@ def test_group_plot_sheets_and_native_charts(export):
                 ref = next(x for x in by_pulse if x['Pulse'] == r['Pulse'] and x['Group'] == g)
                 assert r[f'{g} mean'] == ref[f'{col} mean'] and r[f'{g} SD'] == ref[f'{col} SD']
     charts = wb['Charts']._charts
-    assert len(charts) == 4
+    # group mean ± SD of NPQ and Y(II) on a true time axis; the per-sample charts were
+    # dropped with the sample-per-row parameter sheets (developer request 2026-12-24)
+    assert len(charts) == 2
 
 
 def test_state_transitions_equal_api(export):

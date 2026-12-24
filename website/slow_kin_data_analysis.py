@@ -1114,24 +1114,27 @@ def build_slowkin_spec(data):
             'params': [k for k, _, _ in PULSE_PARAMS], 'stats': ['n', 'mean', 'sd', 'sem'],
             'layout': 'columns', 'block_by': 'Pulse', 'freeze_cols': 5,
         })
-        # Plot-ready: one sheet per parameter, samples as columns
-        sample_cols = [{'key': f's{k}', 'label': f} for k, (_, f) in enumerate(ordered)]
-        by_pulse = {}
+        # One sheet per parameter, one row per sample, one column per pulse (like Results);
+        # pulse time and PAR are in Parameters_by_pulse / Group_by_pulse.
+        pulse_cols = [{'key': f'p{j}', 'label': str(pulse.get('label'))}
+                      for j, (_, pulse, _, _) in enumerate(kept)]
+        by_sample = {}
         for r in rows:
-            by_pulse.setdefault(r['Pulse'], {})[r['Sample']] = r
+            by_sample.setdefault(r['Sample'], {})[r['Pulse']] = r
         for key, label, unit in PULSE_PARAMS:
-            wide = []
-            for i, pulse, t_i, par in kept:
-                got = by_pulse.get(pulse.get('label'), {})
-                row = {'Pulse': pulse.get('label'), 'Time': t_i, 'PAR': par}
-                row.update({f's{k}': (got.get(f) or {}).get(key) for k, (_, f) in enumerate(ordered)})
-                wide.append(row)
+            table = []
+            for g, f in ordered:
+                got = by_sample.get(f, {})
+                row = {'Group': g, 'Sample': f, 'File': names.get(f, f)}
+                row.update({f'p{j}': (got.get(pulse.get('label')) or {}).get(key)
+                            for j, (_, pulse, _, _) in enumerate(kept)})
+                table.append(row)
             sheets.append({
                 'name': PULSE_SHEETS[key],
-                'description': f'{label}{" (" + unit + ")" if unit else ""} per pulse, one column per sample (plot-ready)',
-                'columns': ['Pulse', {'key': 'Time', 'label': 'Time', 'unit': 's'},
-                            {'key': 'PAR', 'label': 'PAR', 'unit': PAR_UNIT}] + sample_cols,
-                'rows': wide, 'freeze_cols': 1,
+                'description': f'{label}{" (" + unit + ")" if unit else ""}: one row per sample, '
+                               'one column per pulse (pulse time and PAR: Parameters_by_pulse)',
+                'columns': ['Group', 'Sample', 'File'] + pulse_cols,
+                'rows': table, 'freeze_cols': 3,
             })
 
     if data.get('has_summary') and summary:
@@ -1205,12 +1208,6 @@ def build_slowkin_spec(data):
                 'x': 'Time', 'y': [f'plot|{gi}|mean' for gi in range(len(groups_order))],
                 'y_err': [f'plot|{gi}|sd' for gi in range(len(groups_order))],
                 'x_title': 'Time (s)', 'y_title': label})
-        for key in ('npq', 'qy'):
-            label = dict((k, l) for k, l, _ in PULSE_PARAMS)[key]
-            charts.append({
-                'title': f'{label} per pulse, individual samples', 'type': 'scatter',
-                'source': PULSE_SHEETS[key], 'x': 'Time',
-                'y': [f's{k}' for k in range(len(ordered))], 'x_title': 'Time (s)', 'y_title': label})
         sheets.append({'name': 'Charts', 'kind': 'charts', 'charts': charts,
                        'description': 'Native Excel charts (they read the cells of the sheets above)'})
 
@@ -1230,8 +1227,10 @@ def build_slowkin_spec(data):
                            'qN = (Fm − Fm′)/(Fm − F0); qP = (Fm′ − Ft)/(Fm′ − F0); rETR = Y(II) × PAR. '
                            'AquaPen NPQ, qP and Y(II) are the instrument values.'],
             ['PAR', 'PAR per sample and pulse (MC-PAM: from the file; AquaPen: the actinic intensity '
-                    'in the light phase, 0 in the dark). In plot-ready sheets PAR is blank where samples '
-                    'differ; group sheets show the PAR of the first sample of the group.'],
+                    'in the light phase, 0 in the dark), in Parameters_by_pulse; group sheets show the '
+                    'PAR of the first sample of the group.'],
+            ['Parameter sheets', 'Ft, Fm, Fv, YII, NPQ, NPQ_Fmmax, qN, qP, rETR: one row per sample, '
+                                 'one column per pulse (pulse time and PAR in Parameters_by_pulse).'],
         ]
     return {
         'tool': 'slowkin',
