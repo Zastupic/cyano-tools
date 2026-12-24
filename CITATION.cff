@@ -5,7 +5,8 @@ abstract: >-
   CyanoTools is a free, open-access, browser-based platform for processing and
   analysing data from cyanobacteria, microalgae and higher plants. It covers PAM
   fluorometry (rapid light curves, OJIP transients, Kautsky kinetics, sigma(II)),
-  fluorescence spectroscopy and excitation-emission matrices, membrane inlet mass
+  fluorescence spectroscopy and excitation-emission matrices, absorption spectra
+  and pigment deconvolution, membrane inlet mass
   spectrometry, microscopy image analysis (cell counting, cell size, morphology,
   pigment profiles), photobioreactor growth analysis, genome-scale metabolic
   modelling, statistics and wet-lab calculators. Raw instrument files go in,
@@ -40,6 +41,7 @@ keywords:
   - PAM fluorometry
   - OJIP
   - JIP-test
+  - absorption spectroscopy
   - mass spectrometry
   - microscopy image analysis
   - metabolic modelling

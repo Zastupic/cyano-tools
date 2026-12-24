@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <!-- SEO Meta Tags -->
     <title>{% block title %}CyanoTools – Free Photosynthesis & Biological Data Analysis{% endblock %}</title>
-    <meta name="description" content="{% block description %}Free, browser-based tools for photosynthesis research: OJIP & PAM fluorescence analysis, rapid light curves, EEM spectroscopy, MIMS, microscopy image analysis, cell counting, statistical analysis, and metabolic modelling. For plants, algae, cyanobacteria, and microbes. No registration required.{% endblock %}">
-    <meta name="keywords" content="{% block keywords %}CyanoTools, photosynthesis analysis, chlorophyll fluorescence, OJIP curves, JIP-test, PAM fluorometry, rapid light curves, Kautsky kinetics, sigma PSII, absorption cross-section, EEM fluorescence, excitation emission matrix, MIMS, membrane inlet mass spectrometry, flux balance analysis, FBA, cell counting, microscopy image analysis, pigment profiles, statistical analysis, bioreactor data analysis, wet-lab calculators, algae research, plant physiology tools, cyanobacteria, microalgae, phytoplankton, microbiology data analysis, free online scientific tools{% endblock %}">
+    <meta name="description" content="{% block description %}Free, browser-based tools for photosynthesis research: OJIP & PAM fluorescence analysis, rapid light curves, EEM and absorption spectroscopy, MIMS, microscopy image analysis, cell counting, statistical analysis, and metabolic modelling. For plants, algae, cyanobacteria, and microbes. No registration required.{% endblock %}">
+    <meta name="keywords" content="{% block keywords %}CyanoTools, photosynthesis analysis, chlorophyll fluorescence, OJIP curves, JIP-test, PAM fluorometry, rapid light curves, Kautsky kinetics, sigma PSII, absorption cross-section, EEM fluorescence, excitation emission matrix, absorption spectra, pigment deconvolution, MIMS, membrane inlet mass spectrometry, flux balance analysis, FBA, cell counting, microscopy image analysis, pigment profiles, statistical analysis, bioreactor data analysis, wet-lab calculators, algae research, plant physiology tools, cyanobacteria, microalgae, phytoplankton, microbiology data analysis, free online scientific tools{% endblock %}">
     <meta name="author" content="Department of Adaptive Biotechnologies, CzechGlobe">
     <meta name="robots" content="index, follow">
     <meta name="referrer" content="strict-origin-when-cross-origin">
@@ -130,8 +130,8 @@
       "applicationSubCategory": "Photosynthesis Research & Biological Data Analysis",
       "url": "https://www.cyano.tools{{ request.path }}",
       "description": {{ self.description()|tojson }},
-      "keywords": "OJIP, JIP-test, PAM fluorometry, chlorophyll fluorescence, rapid light curves, Kautsky kinetics, EEM spectroscopy, MIMS, cell counting, microscopy image analysis, statistical analysis, flux balance analysis, photosynthesis, plants, algae, cyanobacteria, microalgae, phytoplankton",
-      "featureList": "OJIP curve analysis, PAM fluorometry, Rapid light curves, Kautsky slow kinetics, Sigma(II) absorption cross-section, EEM fluorescence spectroscopy, MIMS mass spectrometry, Cell counting, Microscopy image analysis, Statistical analysis (ANOVA), Metabolic modelling (FBA), Lab calculators, Photobioreactor data analysis",
+      "keywords": "OJIP, JIP-test, PAM fluorometry, chlorophyll fluorescence, rapid light curves, Kautsky kinetics, EEM spectroscopy, absorption spectroscopy, MIMS, cell counting, microscopy image analysis, statistical analysis, flux balance analysis, photosynthesis, plants, algae, cyanobacteria, microalgae, phytoplankton",
+      "featureList": "OJIP curve analysis, PAM fluorometry, Rapid light curves, Kautsky slow kinetics, Sigma(II) absorption cross-section, EEM fluorescence spectroscopy, Absorption spectra and pigment deconvolution, MIMS mass spectrometry, Cell counting, Microscopy image analysis, Statistical analysis (ANOVA), Metabolic modelling (FBA), Lab calculators, Photobioreactor data analysis",
       "isAccessibleForFree": true,
       "offers": {
         "@type": "Offer",
@@ -197,8 +197,12 @@
                                     </li>
                                 </ul>
                             </li>
-                            <li class="nav-item">
-                                <a class="nav-link" href="/EEM">Spectroscopy</a>
+                            <li class="nav-item dropdown">
+                                <a class="nav-link dropdown-toggle" href="#" id="SpectroscopyDropdown" data-toggle="dropdown">Spectroscopy</a>
+                                <ul class="dropdown-menu">
+                                    <li><a class="dropdown-item" href="/EEM">Fluorescence spectra &amp; EEM</a></li>
+                                    <li><a class="dropdown-item" href="/absorption">Absorption spectra &amp; pigments</a></li>
+                                </ul>
                             </li>
                             <li class="nav-item">
                                 <a class="nav-link" href="/MIMS">MIMS</a>

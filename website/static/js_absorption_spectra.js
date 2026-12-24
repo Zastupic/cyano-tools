@@ -1,0 +1,1718 @@
+/* Absorption Spectra & Pigments – client logic.
+ * Server: /api/absorption_process (multipart), /api/absorption_analyze (JSON re-run),
+ *         /api/absorption_spectra_view (Spectra tab), /api/absorption_figure (PNG/SVG),
+ *         /api/absorption_validate (JSON). CSRF header added by the fetch wrapper in base.html.
+ * Charts: Chart.js 4.4.7 (+ chartjs-chart-error-bars). Export: spec in the CyanoTools export
+ * format (.claude/docs/export_format.md), built by the shared builder via CyanoExport (js_export_common.js).
+ */
+'use strict';
+const ABS = (() => {
+  // pigment colours: domain convention, validated (dataviz validate_palette.js, light surface)
+  const COLORS = { Chl: '#2e8b57', Car: '#c98a00', PC: '#3b7dd8', APC: '#a0399b', PE: '#d6455d' };
+  const LABELS = { Chl: 'Chl a', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin' };
+  // categorical slots (fixed order, never cycled); more groups -> neutral lines
+  const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+  const NEUTRAL = '#8a94a0';
+  // composite encoding for > 8 groups named "<condition> <phase>": hue = condition, dash/marker = phase
+  const DASHES = [[], [6, 3], [2, 2], [8, 3, 2, 3]];
+  const MARKERS = ['circle', 'triangle', 'rect', 'rectRot'];
+  const RATIOS = ['Car/Chl', 'PC/Chl', 'APC/PC', 'PBS/Chl'];
+  const MODE_HINT = {
+    auto: 'Recognised from the band positions (red chlorophyll maximum at 670–705 nm: whole cells; at 655–670 nm: '
+      + 'methanol extract; maximum at 600–640 nm: PBS extract). You can change it after the analysis.',
+    whole: 'Spectra of cell suspensions, ideally measured with an integrating sphere, about 400–750 nm. '
+      + 'The spectra are split into pigment contributions.',
+    chl_car: 'Methanol extracts: chlorophyll a from A665 and carotenoids from A470, turbidity corrected at A720.',
+    pbs: 'Aqueous phycobiliprotein extracts: phycocyanin from A615 and allophycocyanin from A652, turbidity corrected at A720.',
+  };
+  const FORMAT_HINT = {
+    table: 'Wavelength (nm) in the first column, one column per sample with its name in the header row. '
+      + 'Excel, CSV or text; several files can be combined. See “Input format” above.',
+    shimadzu: 'UVProbe text export (“Wavelength nm.”, “Abs.”), one file per sample; the sample name is taken from the '
+      + 'title line or the file name. This reader has not been checked on a real export file yet: please report problems.',
+    paste: 'Copy the block from your spreadsheet (wavelength column plus sample columns, including the header row) and paste it below.',
+  };
+  const MODE_LABEL = { whole: 'Whole cells', chl_car: 'Methanol extract (Chl, Car)', pbs: 'PBS extract (PC, APC)' };
+  const METHOD_LABEL = { gaussian: 'Gaussian', nnls: 'Reference unmixing' };
+  const ND = 'n.d.';
+
+  const st = {
+    mode: 'whole', files: [], results: {}, spectra: {}, include: {}, groups: {}, sampleSettings: {},
+    charts: {}, busy: false, view: {}, viewSeq: 0,
+    bands: null, adjBands: {}, fitSel: null, fitStale: false, gOrder: 1, hiddenSeries: {},
+    figStyle: null, displayTouched: false, lastVal: null, gview: {}, gSeq: 0, gNorm: 'none',
+  };
+  // results of a fit are flagged for review below this R² (whole-cell fits are typically > 0.99)
+  const R2_FLAG = 0.97;
+  const FIT_QC = new Set(['FIT_FAILED', 'METHOD_DISAGREEMENT']);
+  const clone = x => JSON.parse(JSON.stringify(x));
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const isNum = v => typeof v === 'number' && isFinite(v);
+  // display only: |v| < 1e-9 is a numerical zero (e.g. an unused APC band, 4e-16) and is shown as 0; exports keep the value
+  const fmt = (v, d = 3) => isNum(v) ? (Math.abs(v) < 1e-9 ? '0' : Math.abs(v) >= 1000 ? v.toFixed(0) : Number(v.toPrecision(d + 1)).toString()) : '—';
+
+  // ──────────────────────────────────────────────────────────── statistics (sample SD, n−1)
+  function groupStats(values) {
+    const v = values.filter(isNum);
+    const n = v.length;
+    if (!n) return { n: 0, mean: NaN, sd: NaN, sem: NaN };
+    const mean = v.reduce((a, b) => a + b, 0) / n;
+    const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+    return { n, mean, sd, sem: n > 1 ? sd / Math.sqrt(n) : 0, cv: mean ? 100 * sd / mean : NaN };
+  }
+
+  // ──────────────────────────────────────────────────────────── settings
+  // grouping: 'none' - the page never groups on its own; groups travel as metadata.group (Groups tab)
+  function settings() {
+    return {
+      library: $('abs-library').value, method: $('abs-method').value, baseline: $('abs-baseline').value,
+      range: [parseFloat($('abs-range-lo').value), parseFloat($('abs-range-hi').value)],
+      grouping: 'none', blank: $('abs-blank').value || null,
+      turbidity: $('abs-turbidity').value, include_pe: $('abs-include-pe').checked,
+      freedom: parseInt($('abs-freedom').value, 10), bands: st.bands,
+    };
+  }
+
+  // measurement type chosen for the next upload (step 3); 'auto' = detected by the server
+  function uploadMode() { return $('abs-mode-select').value; }
+  function onUploadModeChange() {
+    const m = uploadMode();
+    $('abs-mode-hint').textContent = MODE_HINT[m];
+    $('abs-example-link').href = window.ABS_EXAMPLES[m === 'auto' ? 'whole' : m];
+  }
+  function setFormat(fmt) {
+    $('abs-format').value = fmt;
+    $('abs-format-hint').textContent = FORMAT_HINT[fmt];
+    $('abs-files-step').style.display = fmt === 'paste' ? 'none' : '';
+    $('abs-paste-step').style.display = fmt === 'paste' ? '' : 'none';
+    $('abs-files-label').innerHTML = '<span class="badge badge-primary mr-1">2</span> ' +
+      (fmt === 'shimadzu' ? 'Select the exported .txt files (one per sample)' : 'Select files (.xlsx, .xls, .csv, .txt)');
+    document.querySelectorAll('.abs-tile').forEach(t => t.classList.toggle('selected', t.dataset.format === fmt));
+    updateAnalyzeBtn();
+  }
+
+  function setMethod(m) {
+    $('abs-method').value = m;
+    document.querySelectorAll('#abs-method-btns .btn').forEach(b => {
+      const on = b.dataset.method === m;
+      b.classList.toggle('btn-primary', on); b.classList.toggle('btn-outline-primary', !on);
+      b.setAttribute('aria-pressed', on);
+    });
+    syncGaussOnly();
+  }
+
+  // settings bar: loaded datasets first; an unloaded type re-analyses the current spectra as that type
+  function fillModeBar(mode) {
+    $('abs-mode-bar').innerHTML = Object.keys(MODE_LABEL).map(m => {
+      const sp = st.spectra[m];
+      const tail = sp ? ` (${Object.keys(sp.samples).length} samples)` : ' – analyse these spectra as';
+      return `<option value="${m}">${esc(MODE_LABEL[m] + tail)}</option>`;
+    }).join('');
+    $('abs-mode-bar').value = mode;
+  }
+
+  async function reanalyseAs(mode) {
+    const from = st.mode;
+    if (!st.spectra[from] || from === mode) return;
+    st.spectra[mode] = st.spectra[from]; st.include[mode] = st.include[from];
+    st.groups[mode] = st.groups[from] || {}; st.sampleSettings[mode] = {};
+    delete st.spectra[from]; delete st.results[from]; delete st.include[from]; delete st.groups[from]; delete st.sampleSettings[from];
+    st.mode = mode;
+    await rerun(mode);
+    setMode(mode);
+  }
+
+  function renderMismatch(res) {
+    const c = res.measurement_check || {};
+    const box = $('abs-mismatch');
+    if (!c.mismatch || !c.guess) { box.style.setProperty('display', 'none', 'important'); return; }
+    $('abs-mismatch-text').innerHTML = `<i class="fa fa-exclamation-triangle mr-1"></i>These spectra look like <strong>${esc(MODE_LABEL[c.guess])}</strong> ` +
+      `(${Math.round(100 * c.share)} % of samples, from the band positions), but were analysed as <strong>${esc(MODE_LABEL[st.mode])}</strong>.`;
+    $('abs-mismatch-btn').textContent = `Analyse as ${MODE_LABEL[c.guess]}`;
+    $('abs-mismatch-btn').dataset.mode = c.guess;
+    box.style.setProperty('display', 'flex', 'important');
+  }
+
+  function setMode(mode) {
+    st.mode = mode;
+    fillModeBar(mode);
+    document.querySelectorAll('.abs-extract-only').forEach(el => { el.style.display = mode === 'whole' ? 'none' : ''; });
+    $('abs-pe-wrap').style.display = mode === 'pbs' ? '' : 'none';
+    if (st.results[mode]) render(mode);
+    else $('abs-results').style.display = Object.keys(st.results).length ? '' : 'none';
+    if (Object.keys(st.results).length && !st.results[mode]) {
+      $('abs-summary').className = 'alert alert-secondary mb-3 py-2';
+      $('abs-summary').textContent = `No ${MODE_LABEL[mode]} data analysed yet. Results of other modes are kept for the Validate tab.`;
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────── upload
+  function setFiles(list) {
+    st.files = Array.from(list || []);
+    $('abs-file-label').textContent = st.files.length ? `${st.files.length} file(s): ${st.files.map(f => f.name).join(', ')}` : 'No files selected';
+    updateAnalyzeBtn();
+  }
+  function updateAnalyzeBtn() {
+    const paste = $('abs-format').value === 'paste';
+    $('abs-analyze').disabled = st.busy || (paste ? !$('abs-paste').value.trim() : !st.files.length);
+  }
+
+  function showError(msg) { const e = $('abs-error'); e.textContent = msg || ''; e.style.display = msg ? '' : 'none'; }
+  function busy(on, msg) {
+    st.busy = on; $('abs-spinner').style.display = on ? '' : 'none';
+    $('abs-busy-msg').textContent = on ? (msg || 'Analysing…') : '';
+    ['abs-apply', 'abs-rerun', 'abs-mode-bar', 'abs-fit-all', 'abs-adj-refit', 'abs-val-run', 'abs-g-assign'].forEach(id => { if ($(id)) $(id).disabled = on; });
+    document.querySelectorAll('#abs-method-btns .btn').forEach(b => { b.disabled = on; });
+    updateAnalyzeBtn();
+  }
+  // whole-cell fits take ~0.2 s per spectrum (Gaussian band selection dominates)
+  const FIT_MSG = 'Fitting the spectra… whole-cell deconvolution takes a few seconds (about 6 s for 30 spectra).';
+  const LOAD_MSG = 'Reading the spectra…';
+
+  async function postForm(mode, files, text) {
+    const fd = new FormData();
+    files.forEach(f => fd.append('files', f, f.name));
+    if (text) fd.append('text', text);
+    fd.append('mode', mode);
+    fd.append('fit', 'false');
+    fd.append('settings', JSON.stringify(settings()));
+    const r = await fetch('/api/absorption_process', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({ error: r.status === 429 ? RATE_MSG : `Server error (${r.status})` }));
+    if (!r.ok || j.status !== 'ok') throw new Error(j.error || `Server error (${r.status})`);
+    return j;
+  }
+
+  async function analyze() {
+    const paste = $('abs-format').value === 'paste';
+    const m = uploadMode();
+    showError(''); busy(true, LOAD_MSG);
+    try {
+      const res = await postForm(m, paste ? [] : st.files, paste ? $('abs-paste').value : '');
+      acceptUpload(res);
+    } catch (e) { showError(e.message); } finally { busy(false); }
+  }
+
+  // a fresh upload is stored under the type the server analysed it as (auto-detection included)
+  function acceptUpload(res) {
+    const mode = res.mode;
+    st.mode = mode;
+    accept(mode, res, true);
+    setMode(mode);
+  }
+
+  function accept(mode, res, fresh) {
+    st.results[mode] = res;
+    if (res.spectra) st.spectra[mode] = res.spectra;
+    if (fresh) {
+      st.include[mode] = new Set(Object.keys(st.spectra[mode].samples));
+      st.groups[mode] = {};
+      st.sampleSettings[mode] = {};
+      if (mode === 'whole') { st.adjBands = {}; st.fitSel = null; st.fitStale = false; }
+    }
+    if (mode === st.mode) { render(mode); fillModeBar(mode); }
+    updateValidationStatus();
+  }
+
+  // spectra + include list as posted back to the server (group edits travel as metadata.group)
+  function specBody(mode) {
+    const sp = st.spectra[mode];
+    const meta = JSON.parse(JSON.stringify(sp.metadata || {}));
+    Object.entries(st.groups[mode] || {}).forEach(([n, g]) => { (meta[n] = meta[n] || {}).group = g; });
+    return { mode, settings: settings(), include: Array.from(st.include[mode] || []), spectra: { ...sp, metadata: meta } };
+  }
+
+  const RATE_MSG = 'Too many requests in one minute (server limit): please wait a moment and try again.';
+  async function postJSON(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({ error: r.status === 429 ? RATE_MSG : `Server error (${r.status})` }));
+    if (!r.ok || j.status !== 'ok') throw new Error(j.error || `Server error (${r.status})`);
+    return j;
+  }
+
+  async function rerun(mode = st.mode) {
+    if (!st.spectra[mode]) return;
+    showError(''); busy(true, 'Analysing…');
+    try {
+      const j = await postJSON('/api/absorption_analyze', { ...specBody(mode), fit: false, sample_settings: st.sampleSettings[mode] || {} });
+      if (mode === 'whole' && st.results.whole && st.results.whole.fitted) st.fitStale = true;
+      accept(mode, j, false);
+    } catch (e) { showError(e.message); } finally { busy(false); }
+  }
+
+  async function fetchExample(mode) {
+    const url = window.ABS_EXAMPLES[mode];
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('Could not load the example file.');
+    const blob = await resp.blob();
+    return new File([blob], url.split('/').pop(), { type: blob.type });
+  }
+
+  async function loadExampleData(btn) {
+    if (btn) btn.disabled = true;
+    const m = uploadMode() === 'auto' ? 'whole' : uploadMode();
+    showError(''); busy(true, LOAD_MSG);
+    try {
+      setFormat('table');
+      const file = await fetchExample(m);
+      const dt = new DataTransfer(); dt.items.add(file); $('abs-files').files = dt.files;
+      setFiles(dt.files);
+      const res = await postForm(m, [file], '');
+      acceptUpload(res);
+    } catch (e) { showError(e.message); } finally { busy(false); if (btn) btn.disabled = false; }
+  }
+
+  // ──────────────────────────────────────────────────────────── per-sample values
+  function methodOf(res) { return res.default_method || (res.methods || ['nnls'])[0]; }
+  function massBasis(res) { return res.ratio_basis === 'mass'; }
+
+  function params(mode, res) {
+    if (mode === 'whole') {
+      const mass = massBasis(res);
+      const p = ['Chl', 'Car', 'PC', 'APC'].map(k => ({
+        key: `${mass ? 'conc' : 'area'}:${k}`, label: mass ? `${LABELS[k]}` : `${LABELS[k]} area`,
+        unit: mass ? 'µg mL⁻¹' : 'A·nm', color: COLORS[k],
+      }));
+      if (Object.values(res.samples).some(s => Object.values(s).some(m => (m.pigments.PE || {}).area > 0)))
+        p.push({ key: `${mass ? 'conc' : 'area'}:PE`, label: mass ? LABELS.PE : 'Phycoerythrin area', unit: mass ? 'µg mL⁻¹' : 'A·nm', color: COLORS.PE });
+      RATIOS.forEach(r => p.push({ key: `ratio:${r}`, label: r, unit: mass ? 'µg µg⁻¹' : 'area ratio' }));
+      p.push({ key: 'fit:r2', label: 'R²', unit: '' });
+      return p;
+    }
+    if (mode === 'chl_car') return [
+      { key: 'culture:Chl a', label: 'Chl a', unit: 'µg mL⁻¹ culture', color: COLORS.Chl },
+      { key: 'culture:Car', label: 'Carotenoids', unit: 'µg mL⁻¹ culture', color: COLORS.Car },
+      { key: 'val:Car/Chl', label: 'Car/Chl', unit: 'µg µg⁻¹' },
+      { key: 'val:Chl a', label: 'Chl a (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.Chl },
+      { key: 'val:Car', label: 'Carotenoids (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.Car },
+    ];
+    const p = [
+      { key: 'culture:PC', label: 'Phycocyanin', unit: 'µg mL⁻¹ culture', color: COLORS.PC },
+      { key: 'culture:APC', label: 'Allophycocyanin', unit: 'µg mL⁻¹ culture', color: COLORS.APC },
+      { key: 'culture:PBS', label: 'PC + APC', unit: 'µg mL⁻¹ culture' },
+      { key: 'val:APC/PC', label: 'APC/PC', unit: 'µg µg⁻¹' },
+      { key: 'val:PC', label: 'Phycocyanin (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.PC },
+      { key: 'val:APC', label: 'Allophycocyanin (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.APC },
+    ];
+    if ((res.settings || {}).include_pe) p.splice(2, 0, { key: 'culture:PE', label: 'Phycoerythrin', unit: 'µg mL⁻¹ culture', color: COLORS.PE });
+    return p;
+  }
+
+  function value(mode, res, name, key, method) {
+    const s = res.samples[name];
+    if (!s) return NaN;
+    const [kind, k] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    if (mode === 'whole') {
+      const r = s[method || methodOf(res)];
+      if (!r) return NaN;
+      if (kind === 'conc') return (r.pigments[k] || {}).conc;
+      if (kind === 'area') return (r.pigments[k] || {}).area;
+      if (kind === 'ratio') return r.ratios[k];
+      if (kind === 'fit') return r.fit[k];
+      return NaN;
+    }
+    if (kind === 'culture') return (s.culture || {})[k];
+    return s[k];
+  }
+
+  function sampleNames(res) { return Object.keys(res.samples); }
+  // explicit groups only (Groups tab); '' = ungrouped. A plotting "unit" is a group, or an ungrouped sample.
+  function groupOf(mode, res, n) { return (st.groups[mode] || {})[n] || ''; }
+  function unitOf(mode, res, n) { return groupOf(mode, res, n) || n; }
+  function hasGroups(mode) { return Object.values(st.groups[mode] || {}).some(Boolean); }
+  function qcNote(res, n) {
+    return (res.qc || []).filter(f => f.sample === n && f.severity !== 'info').map(f => f.code).join(', ');
+  }
+
+  // ──────────────────────────────────────────────────────────── render
+  function render(mode) {
+    const res = st.results[mode];
+    $('abs-results').style.display = '';
+    const n = sampleNames(res).length;
+    const nErr = (res.qc || []).filter(f => f.severity === 'error').length;
+    const nWarn = (res.qc || []).filter(f => f.severity === 'warning').length;
+    $('abs-summary').className = `alert ${nErr ? 'alert-warning' : 'alert-success'} mb-3 py-2`;
+    let lib = '';
+    if (mode === 'whole') lib = ` · library: ${res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm`;
+    const c = res.measurement_check || {};
+    const how = c.auto ? (c.guess ? ' (type detected automatically)' : ' (type could not be detected; analysed as whole cells, change it below if wrong)') : '';
+    $('abs-summary').innerHTML = `<strong>${esc(MODE_LABEL[mode])}</strong>${esc(how)}: ${n} sample(s) analysed${esc(lib)}. ` +
+      `QC: ${nErr} error(s), ${nWarn} warning(s).`;
+    renderMismatch(res);
+    document.querySelectorAll('.abs-whole-only').forEach(el => { el.style.display = mode === 'whole' ? '' : 'none'; });
+    document.querySelectorAll('.abs-extract-only').forEach(el => { el.style.display = mode === 'whole' ? 'none' : ''; });
+    fillBlankSelect(mode);
+    renderRaw(mode); renderQC(res); renderSampleTable(mode); renderGroupsTab(mode);
+    if (mode === 'whole') renderDeconvolution();
+    renderParamSelect(mode); renderPigments(mode);
+    $('abs-validation-note').textContent = '';
+    delete st.view[mode]; destroy('view');
+    fillReferenceSelect(mode);
+    if (isActive('tab-spectra')) scheduleView(0);
+    // a whole-cell-only tab left open while switching to an extract mode: fall back to Data & QC
+    if (mode !== 'whole' && isActive('tab-fit') && window.jQuery) jQuery('a[href="#tab-data"]').tab('show');
+  }
+
+  function fillBlankSelect(mode) {
+    const sp = st.spectra[mode]; const sel = $('abs-blank');
+    const cur = (st.results[mode].settings || {}).blank || '';
+    const blanks = Object.keys(sp.blanks || {});
+    sel.innerHTML = '<option value="">Do not subtract</option>' + blanks.map(b => `<option>${esc(b)}</option>`).join('');
+    sel.value = blanks.includes(cur) ? cur : '';
+  }
+
+  function destroy(id) { if (st.charts[id]) { st.charts[id].destroy(); delete st.charts[id]; } }
+
+  function baseOptions(xTitle, yTitle) {
+    return {
+      responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
+      interaction: { mode: 'nearest', intersect: false, axis: 'x' },
+      plugins: { legend: { labels: { boxWidth: 12, font: { size: 11 } } },
+                 tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt(c.parsed.y, 4)}` } } },
+      scales: {
+        x: { type: 'linear', title: { display: true, text: xTitle }, grid: { color: '#eef0f2' } },
+        y: { title: { display: true, text: yTitle }, grid: { color: '#eef0f2' }, grace: '5%' },
+      },
+      elements: { point: { radius: 0, hitRadius: 6 }, line: { borderWidth: 1.5 } },
+    };
+  }
+
+  // legend glyphs as short lines that keep each dataset's colour and dash (Chart.js takes point-style
+  // legend items from the point element, which has no dash)
+  // x axis exactly on the data (Chart.js otherwise rounds out to the next tick, e.g. 400-800)
+  function xExtent(opt, wl) { if (wl && wl.length) { opt.scales.x.min = wl[0]; opt.scales.x.max = wl[wl.length - 1]; } }
+  // normalised spectra: room above 1 so the maximum does not touch the frame (data above 1.2 still fits)
+  function normalisedY(opt) { opt.scales.y.suggestedMax = 1.2; opt.scales.y.grace = 0; }
+
+  // scrollable side legend (light-curve / 77 K buildScrollLegend): click = hide/show a sample with its SD band;
+  // hidden samples stay hidden across redraws (st.hiddenSeries[canvasId])
+  function scrollLegend(key, canvasId) {
+    const chart = st.charts[key]; const el = $(canvasId + '-legend'); if (!chart || !el) return;
+    const hidden = (st.hiddenSeries[canvasId] = st.hiddenSeries[canvasId] || new Set());
+    const rows = []; let cur = null;
+    chart.data.datasets.forEach((d, i) => {
+      if (!d._band) { cur = { label: d.label, color: d.borderColor, idx: [i] }; rows.push(cur); } else if (cur && d.label !== 'zero') cur.idx.push(i);
+    });
+    const apply = r => r.idx.forEach(i => { chart.getDatasetMeta(i).hidden = hidden.has(r.label); });
+    rows.forEach(apply); chart.update('none');
+    el.innerHTML = `<div class="abs-ll-head"><a href="#" data-all="1">all</a> · <a href="#" data-all="0">none</a></div>`;
+    rows.forEach(r => {
+      const row = document.createElement('div');
+      row.className = 'abs-ll-row' + (hidden.has(r.label) ? ' abs-ll-hidden' : ''); row.title = r.label + ' (click to hide / show)';
+      row.innerHTML = `<span class="abs-ll-box" style="background:${r.color}"></span><span class="abs-ll-txt">${esc(r.label)}</span>`;
+      row.addEventListener('click', () => {
+        hidden.has(r.label) ? hidden.delete(r.label) : hidden.add(r.label);
+        row.classList.toggle('abs-ll-hidden', hidden.has(r.label)); apply(r); chart.update('none');
+      });
+      el.appendChild(row);
+    });
+    el.querySelectorAll('[data-all]').forEach(a => a.addEventListener('click', e => {
+      e.preventDefault(); const show = a.dataset.all === '1';
+      rows.forEach(r => { show ? hidden.delete(r.label) : hidden.add(r.label); apply(r); });
+      el.querySelectorAll('.abs-ll-row').forEach(x => x.classList.toggle('abs-ll-hidden', !show)); chart.update('none');
+    }));
+  }
+
+  function lineLegend(opt) {
+    const gen = Chart.defaults.plugins.legend.labels.generateLabels;
+    Object.assign(opt.plugins.legend.labels, {
+      usePointStyle: true, pointStyle: 'line', pointStyleWidth: 26,
+      generateLabels: chart => gen(chart).map(it => {
+        const d = chart.data.datasets[it.datasetIndex] || {};
+        return { ...it, lineDash: d.borderDash || [], strokeStyle: d.borderColor, lineWidth: 2 };
+      }),
+    });
+  }
+
+  function renderRaw(mode) {
+    const sp = st.spectra[mode]; const res = st.results[mode];
+    const norm = $('abs-raw-norm').checked;
+    const names = Object.keys(sp.samples);
+    const ds = names.map(n => {
+      const y = sp.samples[n]; const mx = Math.max(...y.filter(isNum));
+      const sty = sampleStyle(mode, n);
+      return {
+        label: n, data: sp.wavelength.map((w, i) => ({ x: w, y: isNum(y[i]) ? (norm ? y[i] / mx : y[i]) : null })),
+        borderColor: sty.color, backgroundColor: sty.color, borderDash: DASHES[sty.dash], borderWidth: st.figStyle.line_width,
+        hidden: !(st.include[mode] || new Set(names)).has(n),
+      };
+    });
+    destroy('raw');
+    const opt = baseOptions('Wavelength (nm)', norm ? 'Absorbance (normalised)' : 'Absorbance');
+    opt.plugins.legend.display = false;  // side legend (scrollLegend)
+    $('abs-raw-note').textContent = `${names.length} spectra · click a name in the legend to hide / show it` +
+      (hasGroups(mode) ? ' · samples of a group share its colour in lighter and darker shades' : '');
+    lineLegend(opt); xExtent(opt, sp.wavelength);
+    // grace pads both ends: keep the bottom at 0 unless a spectrum really goes below it
+    if (Math.min(...ds.flatMap(d => d.data.map(p => p.y)).filter(isNum)) >= 0) opt.scales.y.min = 0;
+    if (norm) normalisedY(opt);
+    opt.interaction = { mode: 'nearest', intersect: false };
+    opt.plugins.tooltip.callbacks.label = c => { const g = groupOf(mode, res, c.dataset.label);
+      return `${c.dataset.label}${g ? ' (' + g + ')' : ''}: ${fmt(c.parsed.y, 4)} at ${c.parsed.x} nm`; };
+    st.charts.raw = new Chart($('abs-raw-chart'), { type: 'line', data: { datasets: ds }, options: opt });
+    scrollLegend('raw', 'abs-raw-chart');
+  }
+
+  function renderQC(res) {
+    const qc = res.qc || [];
+    if (!qc.length) { $('abs-qc').innerHTML = '<p class="text-muted">No findings.</p>'; return; }
+    const icon = { error: 'fa-times-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+    $('abs-qc').innerHTML = '<ul class="list-unstyled mb-0">' + qc.map(f =>
+      `<li class="qc-${esc(f.severity)} mb-1"><i class="fa ${icon[f.severity] || 'fa-info-circle'} mr-1" aria-hidden="true"></i>` +
+      `<span class="sr-only">${esc(f.severity)}: </span>${esc(f.message)} <code class="small text-muted" title="Finding code (also in the QC sheet of the export)">${esc(f.code)}</code></li>`).join('') + '</ul>';
+  }
+
+  function renderSampleTable(mode) {
+    const res = st.results[mode]; const sp = st.spectra[mode];
+    const names = Object.keys(sp.samples);
+    const inc = st.include[mode];
+    const ext = mode !== 'whole';
+    const SS = { dilution: ['Dilution', 'How many times the extract was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column.'],
+      solvent_ml: ['Solvent (mL)', 'Volume of methanol or buffer the pellet was extracted into.'],
+      culture_ml: ['Culture (mL)', 'Volume of culture that was harvested for the extraction.'],
+      path_cm: ['Path (cm)', 'Optical path length of the cuvette.'] };
+    let h = '<thead><tr><th title="Include in the analysis"><input type="checkbox" id="abs-inc-all" aria-label="Include all" checked></th>' +
+      '<th>Sample</th><th title="File the spectrum was read from">File</th>' +
+      '<th title="Set in the Groups tab">Group</th>';
+    if (ext) h += Object.values(SS).map(([l, t]) => `<th title="${esc(t)}">${esc(l)} <i class="fa fa-question-circle-o text-muted" aria-hidden="true"></i></th>`).join('');
+    h += '<th title="Quality findings for this sample (details in the list above)">QC</th></tr>';
+    if (ext) h += '<tr class="table-light"><td></td><td colspan="3" class="small text-muted text-right">Set for all samples:</td>' +
+      Object.keys(SS).map(k => `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss-all" data-k="${k}" style="width:5.5rem" placeholder="all" aria-label="${esc(SS[k][0])} for all samples"></td>`).join('') + '<td></td></tr>';
+    h += '</thead><tbody>';
+    names.forEach(n => {
+      const s = (res.samples[n] || {}).settings || {};
+      const ss = (st.sampleSettings[mode] || {})[n] || {};
+      const v = k => ss[k] ?? s[k] ?? ((sp.metadata[n] || {})[k]) ?? 1;
+      h += `<tr data-name="${esc(n)}"><td><input type="checkbox" class="abs-inc" ${inc.has(n) ? 'checked' : ''} aria-label="Include ${esc(n)}"></td>` +
+        `<td>${esc(n)}</td><td class="text-muted">${esc((sp.files || {})[n] || '')}</td>` +
+        `<td>${groupOf(mode, res, n) ? `<span class="badge badge-info">${esc(groupOf(mode, res, n))}</span>` : '<span class="text-muted">—</span>'}</td>`;
+      if (ext) Object.keys(SS).forEach(k => {
+        h += `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss" data-k="${k}" style="width:5.5rem" value="${esc(v(k))}" aria-label="${k} of ${esc(n)}"></td>`;
+      });
+      h += `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
+    });
+    $('abs-sample-table').innerHTML = h + '</tbody>';
+    $('abs-sample-table').querySelectorAll('tr[data-name]').forEach(tr => {
+      const n = tr.dataset.name;
+      tr.querySelector('.abs-inc').addEventListener('change', e => { e.target.checked ? inc.add(n) : inc.delete(n); if (isActive('tab-spectra')) scheduleView(400); });
+      tr.querySelectorAll('.abs-ss').forEach(inp => inp.addEventListener('change', e => {
+        const x = parseFloat(e.target.value);
+        if (isFinite(x) && x > 0) ((st.sampleSettings[mode] = st.sampleSettings[mode] || {})[n] = st.sampleSettings[mode][n] || {})[inp.dataset.k] = x;
+      }));
+    });
+    $('abs-sample-table').querySelectorAll('.abs-ss-all').forEach(inp => inp.addEventListener('change', e => {
+      const x = parseFloat(e.target.value);
+      if (!(isFinite(x) && x > 0)) return;
+      $('abs-sample-table').querySelectorAll(`tr[data-name] .abs-ss[data-k="${inp.dataset.k}"]`).forEach(cell => {
+        cell.value = x; cell.dispatchEvent(new Event('change'));
+      });
+      e.target.value = '';
+    }));
+    $('abs-inc-all').addEventListener('change', e => {
+      $('abs-sample-table').querySelectorAll('.abs-inc').forEach(cb => { cb.checked = e.target.checked; cb.dispatchEvent(new Event('change')); });
+    });
+  }
+
+  // ──────────────────────────────────────────────────────────── deconvolution tab
+  function renderFitControls(res) {
+    const sel = $('abs-fit-sample'); const cur = sel.value;
+    const names = sampleNames(res);
+    sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+    sel.value = names.includes(cur) ? cur : names[0];
+    const ms = $('abs-fit-method'); const mcur = ms.value;
+    ms.innerHTML = res.methods.map(m => `<option value="${m}">${METHOD_LABEL[m] || m}</option>`).join('');
+    ms.value = res.methods.includes(mcur) ? mcur : methodOf(res);
+    const ref = res.reference;
+    $('abs-ref-banner').innerHTML = `<i class="fa fa-book mr-1"></i>Reference library <strong>${esc(ref.name)}</strong> v${esc(ref.version)} ` +
+      `(${ref.units === 'mass_specific' ? 'mass-specific, (µg mL⁻¹)⁻¹ cm⁻¹' : 'unit area'}). ${esc(ref.description)}`;
+    renderFit(); renderReference(ref);
+  }
+
+  function renderFit() {
+    const res = st.results.whole; if (!res) return;
+    const n = $('abs-fit-sample').value; const m = $('abs-fit-method').value;
+    const r = (res.samples[n] || {})[m];
+    st.fitSel = n;
+    document.querySelectorAll('.abs-thumb').forEach(t => t.classList.toggle('active', t.dataset.name === n));
+    renderAdjust(n, m);
+    destroy('fit'); destroy('resid');
+    if (!r) { $('abs-fit-stats').textContent = 'No fit for this sample.'; $('abs-fit-table').innerHTML = ''; return; }
+    const wl = res.wavelength;
+    const pts = y => wl.map((w, i) => ({ x: w, y: y[i] }));
+    const base = r.baseline;
+    const ds = [];
+    // stacked pigment contributions on top of the baseline (2px white gap between fills)
+    let acc = base.slice();
+    const comps = Object.entries(r.components);
+    comps.forEach(([k, y]) => {
+      const pig = k.split('_')[0];
+      const lower = acc.slice(); acc = acc.map((a, i) => a + y[i]);
+      ds.push({ label: `${LABELS[pig] || pig}${k.includes('_') ? ' ' + k.split('_')[1] + ' nm' : ''}`, data: pts(acc),
+        borderColor: '#fff', borderWidth: 1, backgroundColor: (COLORS[pig] || NEUTRAL) + 'b3',
+        fill: ds.length ? '-1' : { value: 0 }, order: 3, _lower: lower });
+    });
+    if (comps.length) ds[0].fill = 'origin';
+    ds.unshift({ label: 'Scattering baseline', data: pts(base), borderColor: NEUTRAL, borderDash: [4, 3], borderWidth: 1.5, order: 2 });
+    ds.unshift({ label: 'Fit', data: pts(r.fitted), borderColor: '#1d1d1f', borderDash: [6, 3], borderWidth: 2, order: 1 });
+    ds.unshift({ label: 'Measured', data: pts(r.observed), borderColor: '#1d1d1f', borderWidth: 2, order: 0 });
+    // baseline-anchored stack: first component fills down to the baseline
+    if (comps.length) ds[3].fill = 2;
+    const opt = baseOptions('Wavelength (nm)', 'Absorbance');
+    xExtent(opt, wl); opt.scales.y.beginAtZero = true;
+    opt.plugins.tooltip.callbacks.label = c => {
+      const d = c.dataset;
+      if (d._lower) return `${d.label}: ${fmt(c.parsed.y - d._lower[c.dataIndex], 4)}`;
+      return `${d.label}: ${fmt(c.parsed.y, 4)}`;
+    };
+    st.charts.fit = new Chart($('abs-fit-chart'), { type: 'line', data: { datasets: ds }, options: opt });
+    const ro = baseOptions('Wavelength (nm)', 'Residual');
+    ro.plugins.legend.display = false; xExtent(ro, wl);
+    const rmax = Math.max(1e-4, ...r.residual.filter(isNum).map(Math.abs)) * 1.15;  // symmetric about 0
+    ro.scales.y.min = -rmax; ro.scales.y.max = rmax; ro.scales.y.grace = 0;
+    st.charts.resid = new Chart($('abs-resid-chart'), { type: 'line', data: { datasets: [
+      { label: 'Residual', data: pts(r.residual), borderColor: '#c0392b', borderWidth: 1.5 },
+      { label: 'zero', data: [{ x: wl[0], y: 0 }, { x: wl[wl.length - 1], y: 0 }], borderColor: '#adb5bd', borderWidth: 1 }] }, options: ro });
+    const f = r.fit;
+    const bp = r.baseline_params;
+    $('abs-fit-stats').textContent = `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
+      (bp.a500 !== undefined ? ` · scattering a500 ${fmt(bp.a500, 3)}, b ${fmt(bp.b, 3)}` : '');
+    const mass = r.ratio_basis === 'mass';
+    let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th>µg mL⁻¹ (1 cm)</th>' : '') +
+      '<th>Area (A·nm)</th><th>Share</th></tr></thead><tbody>';
+    Object.entries(r.pigments).forEach(([p, v]) => {
+      if (!(v.area > 0) && !(v.conc > 0)) return;
+      t += `<tr><td><span class="abs-legend-dot" style="background:${COLORS[p]}"></span>${esc(LABELS[p] || p)}</td>` +
+        (mass ? `<td>${fmt(v.conc)}</td>` : '') + `<td>${fmt(v.area)}</td><td>${fmt(100 * v.share, 2)} %</td></tr>`;
+    });
+    t += '</tbody></table><table class="table table-sm abs-table"><tbody>' +
+      Object.entries(r.ratios).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${fmt(v)}</td></tr>`).join('') + '</tbody></table>';
+    if (r.bands && r.bands.length) {
+      t += '<table class="table table-sm abs-table"><thead><tr><th>Band</th><th>Centre (nm)</th><th>FWHM (nm)</th><th>Area</th></tr></thead><tbody>' +
+        r.bands.map(b => `<tr><td>${esc(b.name)}</td><td>${fmt(b.centre, 4)}</td><td>${fmt(b.fwhm, 3)}</td><td>${fmt(b.area)}</td></tr>`).join('') + '</tbody></table>';
+    }
+    if (r.warnings && r.warnings.length) t += '<div class="small qc-warning">' + r.warnings.map(w => esc(w.message)).join('<br>') + '</div>';
+    $('abs-fit-table').innerHTML = t;
+  }
+
+  function renderReference(ref) {
+    destroy('ref');
+    const ds = Object.entries(ref.spectra).map(([p, y]) => ({ label: LABELS[p] || p, data: ref.wavelength.map((w, i) => ({ x: w, y: y[i] })),
+      borderColor: COLORS[p] || NEUTRAL, borderWidth: 2 }));
+    const opt = baseOptions('Wavelength (nm)', ref.units === 'mass_specific' ? 'Specific absorbance ((µg mL⁻¹)⁻¹ cm⁻¹)' : 'Unit-area spectrum (nm⁻¹)');
+    const wl = (st.results.whole || {}).wavelength;  // same x range as the fit above
+    xExtent(opt, wl && wl.length ? wl : ref.wavelength);
+    lineLegend(opt);
+    st.charts.ref = new Chart($('abs-ref-chart'), { type: 'line', data: { datasets: ds }, options: opt });
+  }
+
+  // ──────────────────────────────────────────────────────────── groups tab (explicit, as in the 77 K / OJIP tools)
+  function renderGroupsTab(mode) {
+    const res = st.results[mode]; if (!res) return;
+    const sp = st.spectra[mode];
+    const names = sampleNames(res).slice().sort((a, b) => st.gOrder * natural(a, b));
+    let h = '<thead class="thead-light"><tr><th style="width:2rem"><input type="checkbox" id="abs-g-all" aria-label="Select all"></th>' +
+      '<th>Sample</th><th>File</th><th>Group</th><th style="width:2rem"></th></tr></thead><tbody>';
+    names.forEach(n => {
+      const g = groupOf(mode, res, n);
+      h += `<tr data-name="${esc(n)}"><td><input type="checkbox" class="abs-g-check" aria-label="Select ${esc(n)}"></td><td>${esc(n)}</td>` +
+        `<td class="text-muted">${esc((sp.files || {})[n] || '')}</td>` +
+        `<td>${g ? `<span class="badge badge-info">${esc(g)}</span>` : '<span class="text-muted">—</span>'}</td>` +
+        `<td>${g ? `<button class="btn btn-sm p-0 px-1 btn-outline-danger abs-g-remove" title="Remove from group" aria-label="Remove ${esc(n)} from its group"><i class="fa fa-times"></i></button>` : ''}</td></tr>`;
+    });
+    $('abs-g-table').innerHTML = h + '</tbody>';
+    $('abs-g-all').addEventListener('change', e => document.querySelectorAll('.abs-g-check').forEach(c => { c.checked = e.target.checked; }));
+    $('abs-g-table').querySelectorAll('.abs-g-remove').forEach(b => b.addEventListener('click', () => {
+      delete st.groups[mode][b.closest('tr').dataset.name]; groupsChanged();
+    }));
+    const tally = {};
+    Object.values(st.groups[mode] || {}).filter(Boolean).forEach(g => { tally[g] = (tally[g] || 0) + 1; });
+    const gs = Object.keys(tally).sort(natural);
+    const nUn = names.filter(n => !groupOf(mode, res, n)).length;
+    renderGroupResults(mode);
+    $('abs-g-summary').innerHTML = gs.length
+      ? `<strong>${gs.length} group(s):</strong> ` + gs.map(g => `<span class="badge badge-secondary mr-1">${esc(g)} (n = ${tally[g]})</span>`).join('') +
+        (nUn ? ` <span class="small text-muted">· ${nUn} sample(s) ungrouped</span>` : '') +
+        (gs.some(g => tally[g] < 2) ? '<div class="small text-muted mt-1">A group with one sample has no SD.</div>' : '')
+      : '<small class="text-muted">No groups yet: every sample is shown on its own. Select samples and assign a group name, or use Auto-detect.</small>';
+    const sg = res.suggested_groups || {};
+    const rule = { first_number: 'dropping the replicate number (LL 1_2 → LL _2)', trailing: 'dropping the trailing number (WT_rep2 → WT)', none: '' }[sg.mode];
+    $('abs-g-auto-hint').textContent = rule ? `Auto-detect proposes groups by ${rule}.` : 'Auto-detect found no replicate pattern in the sample names.';
+  }
+
+  // ── group results in the Groups tab (OJIP / light curves): spectra mean ± SD, parameter bars, table ──
+  function groupUnits(mode) { return groupsOrdered(mode, st.results[mode]).filter(u => u[2]); }
+  function renderGroupResults(mode) {
+    const res = st.results[mode]; if (!res) return;
+    const units = groupUnits(mode);
+    $('abs-g-results').style.display = units.length ? '' : 'none';
+    $('abs-g-results-empty').style.display = units.length ? 'none' : '';
+    if (!units.length) { destroy('gspec'); Object.keys(st.charts).filter(k => k.startsWith('gp:')).forEach(destroy); return; }
+    const small = units.filter(u => u[1].length < 2).length;
+    $('abs-g-res-note').textContent = `${units.length} group(s)` + (units.length < 2 ? ' · assign a second group to compare' : '') +
+      (small ? ` · ${small} group(s) with one sample (no SD)` : '');
+    renderGroupParams(mode, units);
+    if (isActive('tab-groups')) refreshGroupSpectra(mode);
+  }
+
+  function renderGroupParams(mode, units) {
+    const res = st.results[mode];
+    const box = $('abs-g-params');
+    Object.keys(st.charts).filter(k => k.startsWith('gp:')).forEach(destroy);
+    const empty = mode === 'whole' && !res.fitted;
+    $('abs-g-params-empty').style.display = empty ? '' : 'none';
+    $('abs-g-params-empty').innerHTML = empty ? '<i class="fa fa-info-circle mr-1"></i>Pigments and ratios appear after the deconvolution: ' +
+      '<a href="#tab-fit" class="abs-goto" data-tab="#abs-fit-link">Deconvolution tab</a> → Fit all samples.' : '';
+    if (empty) { box.innerHTML = ''; $('abs-g-stats-table').innerHTML = ''; return; }
+    const ps = params(mode, res).filter(p => !p.key.startsWith('fit:'));
+    const colors = units.map(([g]) => groupStyle(mode, g).color);
+    box.innerHTML = ps.map((p, i) => `<div class="col-md-6 col-lg-4 mb-3"><div class="d-flex align-items-center small">
+        <strong>${esc(p.label)}</strong>${p.unit ? `<span class="text-muted ml-1">(${esc(p.unit)})</span>` : ''}
+        <span class="ml-auto text-nowrap"><button class="btn btn-sm btn-outline-secondary py-0 abs-fig" data-fig="gparam" data-key="${esc(p.key)}" data-fmt="png">PNG</button>
+        <button class="btn btn-sm btn-outline-secondary py-0 abs-fig" data-fig="gparam" data-key="${esc(p.key)}" data-fmt="svg">SVG</button></span></div>
+        <div class="abs-gp-chart"><canvas id="abs-gp-${i}" aria-label="${esc(p.label)} per group, mean and standard deviation" role="img"></canvas></div></div>`).join('');
+    ps.forEach((p, i) => {
+      const stats = units.map(([g, ns]) => ({ g, ns, ...groupStats(ns.map(n => value(mode, res, n, p.key))) }));
+      barChart('gp:' + p.key, $('abs-gp-' + i), mode, p, stats, colors, $('abs-g-points').checked);
+    });
+    box.querySelectorAll('.abs-fig').forEach(b => b.addEventListener('click', () => downloadFigure(b)));
+    $('abs-g-stats-table').innerHTML = groupTableHTML(mode, ps, units);
+  }
+
+  // group spectra: the same server averaging as the Spectra tab (average_replicates), no other corrections
+  async function refreshGroupSpectra(mode) {
+    const units = groupUnits(mode); if (!units.length) return;
+    const norm = st.gNorm || 'none'; const indiv = $('abs-g-indiv').checked;
+    const key = JSON.stringify([st.groups[mode], [...(st.include[mode] || [])], norm, indiv, $('abs-blank').value, st.sampleSettings[mode]]);
+    const cached = st.gview[mode];
+    if (cached && cached.key === key) { drawGroupSpectra(mode, cached.j); return; }
+    const seq = ++st.gSeq;
+    $('abs-g-spec-note').textContent = 'Updating…';
+    const vo = { scattering: 'none', smoothing: 0, normalise: norm, normalise_nm: 680, derivative: 0, deriv_window: 15, average: true, reference: null };
+    try {
+      const j = await postJSON('/api/absorption_spectra_view', { ...specBody(mode), view: vo });
+      if (indiv) j.replicates = (await postJSON('/api/absorption_spectra_view', { ...specBody(mode), view: { ...vo, average: false } })).curves;
+      if (seq !== st.gSeq || mode !== st.mode) return;
+      st.gview[mode] = { key, j };
+      drawGroupSpectra(mode, j);
+    } catch (e) { if (seq === st.gSeq) { $('abs-g-spec-note').textContent = e.message; destroy('gspec'); } }
+  }
+  function drawGroupSpectra(mode, j) {
+    const only = new Set(groupUnits(mode).map(u => u[0]));
+    const ds = curveDatasets(mode, j, only);
+    destroy('gspec');
+    st.charts.gspec = new Chart($('abs-g-spec-chart'), { type: 'line', data: { datasets: ds }, options: curveOptions(j, ds) });
+    scrollLegend('gspec', 'abs-g-spec-chart');
+    $('abs-g-spec-note').textContent = `${only.size} group mean(s) ± SD` + (j.replicates ? ', replicates drawn thin' : '') +
+      ({ none: '', max: ' · each spectrum normalised to its maximum before averaging', chl_peak: ' · each spectrum normalised to its Chl a red peak before averaging' }[j.view.normalise] || '') +
+      (j.blank ? ` · blank ${j.blank} subtracted` : '') + ' · more corrections (scattering, derivatives, difference spectra) in the Spectra tab';
+  }
+
+  function assignSelected() {
+    const mode = st.mode; const name = $('abs-g-name').value.trim().slice(0, 60);
+    const sel = [...document.querySelectorAll('.abs-g-check:checked')].map(c => c.closest('tr').dataset.name);
+    if (!name) { showError('Enter a group name first.'); return; }
+    if (!sel.length) { showError('Select at least one sample (tick its box).'); return; }
+    showError('');
+    st.groups[mode] = st.groups[mode] || {};
+    sel.forEach(n => { st.groups[mode][n] = name; });
+    $('abs-g-name').value = '';
+    groupsChanged();
+  }
+
+  function autoGroups() {
+    const mode = st.mode; const res = st.results[mode];
+    const sg = (res.suggested_groups || {}).groups || {};
+    st.groups[mode] = {};
+    sampleNames(res).forEach(n => { if (sg[n] && sg[n] !== n) st.groups[mode][n] = sg[n]; });
+    groupsChanged();
+  }
+
+  // groups feed the plots, the tables, the export and the replicate QC
+  function groupsChanged() {
+    const mode = st.mode; const res = st.results[mode];
+    renderGroupsTab(mode); renderSampleTable(mode); renderRaw(mode); renderPigments(mode);
+    fillReferenceSelect(mode); delete st.view[mode];
+    if (isActive('tab-spectra')) scheduleView(0);
+    if (mode === 'whole' && res.fitted) renderFitSummary();
+    refreshQC(mode);
+  }
+
+  // replicate QC (REPLICATE_MISMATCH, OUTLIER_REPLICATE) depends on the groups: recompute without refitting
+  async function refreshQC(mode) {
+    if (!st.spectra[mode]) return;
+    try {
+      const j = await postJSON('/api/absorption_analyze', { ...specBody(mode), fit: false, sample_settings: st.sampleSettings[mode] || {} });
+      const res = st.results[mode];
+      const fitQc = (res.qc || []).filter(f => FIT_QC.has(f.code));
+      res.qc = [...(j.qc || []).filter(f => !FIT_QC.has(f.code)), ...fitQc];
+      if (mode === st.mode) { renderQC(res); renderSampleTable(mode); }
+    } catch (e) { /* QC refresh is best effort; the groups are already applied */ }
+  }
+
+  // ──────────────────────────────────────────────────────────── deconvolution step (whole cells)
+  const BAND_START = { Chl: 680, Car: 480, PC: 620, APC: 650, PE: 565 };
+  function batchBands() { if (!st.bands) st.bands = clone(window.ABS_DEFAULT_BANDS || []); return st.bands; }
+  function gaussianOn() { return $('abs-method').value !== 'nnls'; }
+  // class, not style.display: several of these rows are Bootstrap .d-flex (display:flex !important)
+  function syncGaussOnly() { document.querySelectorAll('.abs-gauss-only').forEach(el => el.classList.toggle('abs-hide', !gaussianOn())); }
+
+  // band chips: pigment · centre · μ lock · σ lock · remove (77 K tool pattern)
+  function bandChips(box, bands, onChange) {
+    box.innerHTML = '';
+    bands.forEach((b, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'abs-band';
+      chip.title = `${LABELS[b.pigment] || b.pigment} band, start ${b.centre} nm, FWHM ${b.fwhm} nm` + (b.optional ? ' (kept only if it improves the fit, BIC)' : '');
+      chip.innerHTML = `<span class="dot" style="background:${COLORS[b.pigment] || NEUTRAL}"></span>` +
+        `<small class="text-muted">${esc(b.pigment)}${b.optional ? '?' : ''}</small>` +
+        `<input type="number" step="1" min="350" max="800" value="${esc(Math.round(b.centre))}" aria-label="${esc(b.pigment)} band centre (nm)">` +
+        `<button type="button" class="lk${b.lock_centre ? ' on' : ''}" style="color:${b.lock_centre ? '#999' : '#27ae60'}" title="${b.lock_centre ? 'Centre locked (click to free)' : 'Centre varies (click to lock)'}">μ</button>` +
+        `<button type="button" class="lk${b.lock_width ? ' on' : ''}" style="color:${b.lock_width ? '#999' : '#2e86c1'}" title="${b.lock_width ? 'Width locked (click to free)' : 'Width varies (click to lock)'}">σ</button>` +
+        `<button type="button" class="lk text-danger" title="Remove band" aria-label="Remove ${esc(b.pigment)} band"><i class="fa fa-times"></i></button>`;
+      const [inp] = chip.getElementsByTagName('input');
+      const [mu, sg, rm] = chip.getElementsByTagName('button');
+      inp.addEventListener('change', () => { const x = parseFloat(inp.value); if (isFinite(x)) { b.centre = x; onChange(); } });
+      mu.addEventListener('click', () => { b.lock_centre = !b.lock_centre; onChange(true); });
+      sg.addEventListener('click', () => { b.lock_width = !b.lock_width; onChange(true); });
+      rm.addEventListener('click', () => { if (bands.length > 1) { bands.splice(i, 1); onChange(true); } });
+      box.appendChild(chip);
+    });
+  }
+  function renderBatchBands() { bandChips($('abs-bands'), batchBands(), redraw => { if (redraw) renderBatchBands(); markStale(); }); }
+
+  function markStale() {
+    const res = st.results.whole;
+    syncGaussOnly();
+    if (res && res.fitted) { st.fitStale = true; renderFitSummary(); }
+  }
+
+  // review flag = fit quality only (as in the 77 K tool); a band at its constraint limit is common at 1x and is shown apart
+  function flagOf(r) {
+    if (!r) return 'failed';
+    return r.fit.r2 >= R2_FLAG ? 'ok' : 'check';
+  }
+  function atLimit(r) { return !!r && (r.warnings || []).some(w => w.code === 'BOUND_HIT'); }
+
+  function renderDeconvolution() {
+    const res = st.results.whole; if (!res) return;
+    syncGaussOnly();
+    $('abs-fit-empty').style.display = res.fitted ? 'none' : '';
+    $('abs-fit-results').style.display = res.fitted ? '' : 'none';
+    if (!res.fitted) { $('abs-fit-progress').textContent = ''; return; }
+    renderFitSummary();
+    renderFitControls(res);
+    if (isActive('tab-fit')) drawThumbs(); else buildThumbs();
+  }
+
+  // chunked batch fit (progress per chunk); adjusted samples keep their own bands
+  async function fitAll() {
+    const res = st.results.whole; if (!res || st.busy) return;
+    const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
+    if (!names.length) { showError('No samples selected.'); return; }
+    showError(''); busy(true, FIT_MSG);
+    const btn = $('abs-fit-all'); const prog = $('abs-fit-progress');
+    const plain = names.filter(n => !st.adjBands[n]), adjusted = names.filter(n => st.adjBands[n]);
+    // at most 4 requests per batch (progress in quarters): /api/absorption_analyze allows 60 per minute,
+    // so a user can refit ~15 times a minute while trying constraints
+    const size = Math.max(2, Math.ceil(plain.length / 4));
+    const jobs = [];
+    for (let i = 0; i < plain.length; i += size) jobs.push({ include: plain.slice(i, i + size), bands: null });
+    adjusted.forEach(n => jobs.push({ include: [n], bands: st.adjBands[n] }));
+    let done = 0;
+    try {
+      for (const job of jobs) {
+        btn.innerHTML = `<i class="fa fa-spinner fa-spin mr-1"></i>${done} / ${names.length}`;
+        prog.textContent = job.include.join(', ');
+        await fitChunk(job.include, job.bands);
+        done += job.include.length;
+      }
+      res.fitted = true; st.fitStale = false;
+      const nf = names.filter(n => flagOf((res.samples[n] || {})[methodOf(res)]) !== 'ok').length;
+      prog.textContent = `Done: ${names.length} fitted${nf ? `, ${nf} to check` : ''}.`;
+    } catch (e) { showError(`Deconvolution stopped: ${e.message}`); prog.textContent = ''; }
+    finally {
+      btn.innerHTML = '<i class="fa fa-play-circle mr-1"></i>Refit all samples';
+      busy(false);
+      render('whole'); updateValidationStatus();
+    }
+  }
+
+  async function fitChunk(include, bands) {
+    const body = { ...specBody('whole'), include, fit: true };
+    if (bands) body.settings = { ...body.settings, bands };
+    const j = await postJSON('/api/absorption_analyze', body);
+    const res = st.results.whole;
+    include.forEach(n => { if (j.samples[n]) res.samples[n] = j.samples[n]; else res.samples[n] = {}; });
+    ['methods', 'default_method', 'wavelength', 'library', 'ratio_basis', 'reference'].forEach(k => { res[k] = j[k]; });
+    res.settings = { ...j.settings, bands: st.bands };
+    const these = new Set(include);
+    res.qc = [...(res.qc || []).filter(f => !(FIT_QC.has(f.code) && these.has(f.sample))),
+              ...(j.qc || []).filter(f => FIT_QC.has(f.code) && these.has(f.sample))];
+    return j;
+  }
+
+  async function refitSample(n) {
+    const res = st.results.whole; if (!res || !n || st.busy) return;
+    showError(''); busy(true, `Refitting ${n}…`);
+    $('abs-adj-msg').textContent = 'Fitting…';
+    try {
+      await fitChunk([n], st.adjBands[n] || null);
+      $('abs-adj-msg').textContent = st.adjBands[n] ? 'Refitted with the bands of this sample.' : 'Refitted with the batch bands.';
+    } catch (e) { showError(e.message); $('abs-adj-msg').textContent = ''; }
+    finally { busy(false); renderFitSummary(); renderFit(); drawThumbs(); renderParamSelect('whole'); renderPigments('whole'); }
+  }
+
+  function renderAdjust(n, m) {
+    const box = $('abs-adj-bands'); if (!box) return;
+    const own = st.adjBands[n];
+    const bands = own || clone(batchBands());
+    bandChips(box, bands, () => { st.adjBands[n] = bands; renderAdjust(n, m); $('abs-adj-msg').textContent = 'Changed: click Refit this sample.'; });
+    $('abs-adj-reset').style.display = own ? '' : 'none';
+    if (!own) $('abs-adj-msg').textContent = 'Uses the batch bands.';
+  }
+
+  function renderFitSummary() {
+    const res = st.results.whole; if (!res || !res.fitted) return;
+    const m = methodOf(res);
+    const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
+    const rows = names.map(n => ({ n, r: (res.samples[n] || {})[m], flag: flagOf((res.samples[n] || {})[m]) }));
+    const bad = rows.filter(x => x.flag !== 'ok');
+    let alert = '';
+    if (st.fitStale) alert += '<div class="alert alert-info py-2 small mb-2"><i class="fa fa-refresh mr-1"></i>Settings changed since the last fit: click <strong>Refit all samples</strong> to apply them.</div>';
+    if (bad.length) alert += `<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>${bad.length} sample(s) to check ` +
+      `(R² below ${R2_FLAG} or a failed fit): ${bad.map(x => esc(x.n)).join(', ')}. Click <strong>Adjust</strong> to review.</div>`;
+    const lim = rows.filter(x => atLimit(x.r)).length;
+    if (lim) alert += `<div class="small text-muted mb-2"><i class="fa fa-info-circle mr-1"></i>${lim} of ${rows.length} fits have a band centre or width at its ` +
+      'constraint limit (marked <em>at limit</em>). This is common with the 1× constraints and harmless when R² is high; if a fit looks poor, ' +
+      'move that band in the chips or choose relaxed constraints, then refit.</div>';
+    $('abs-fit-flagged').innerHTML = alert;
+    $('abs-fit-details-count').textContent = `(${names.length} fitted with ${METHOD_LABEL[m] || m}${bad.length ? ', ' + bad.length + ' to check' : ''})`;
+    const badge = r => !r ? '<span class="badge badge-danger">failed</span>'
+      : `<span class="badge ${r.fit.r2 >= R2_FLAG ? 'badge-success' : 'badge-warning text-dark'}">${fmt(r.fit.r2, 4)}</span>`;
+    const status = { ok: '<span class="badge badge-success"><i class="fa fa-check"></i> OK</span>',
+      check: '<span class="badge badge-warning text-dark"><i class="fa fa-exclamation-triangle"></i> Check fit</span>',
+      failed: '<span class="badge badge-danger">failed</span>' };
+    let h = '<thead class="thead-light"><tr><th>Sample</th><th>Group</th><th title="Coefficient of determination of the fit">R²</th><th title="Root-mean-square residual (absorbance)">RMSE</th>' +
+      (m === 'gaussian' ? '<th>Band centres (nm)</th>' : '') + '<th>Status</th><th></th></tr></thead><tbody>';
+    rows.forEach(({ n, r, flag }) => {
+      h += `<tr data-name="${esc(n)}"><td>${esc(n)}</td><td>${esc(groupOf('whole', res, n)) || '<span class="text-muted">—</span>'}</td><td>${badge(r)}</td><td>${r ? fmt(r.fit.rmse, 3) : ''}</td>` +
+        (m === 'gaussian' ? `<td class="small">${r ? (r.bands || []).map(b => `<span class="text-muted">${esc(b.pigment)}</span> ${Math.round(b.centre)}`).join(' · ') : ''}</td>` : '') +
+        `<td>${status[flag]}${atLimit(r) ? ' <span class="badge badge-light border" title="A band centre or width sits at its constraint limit">at limit</span>' : ''}${st.adjBands[n] ? ' <span class="badge badge-info" title="Fitted with its own bands">adjusted</span>' : ''}</td>` +
+        `<td><button class="btn btn-sm btn-outline-secondary py-0 px-1 abs-adjust-btn">Adjust</button></td></tr>`;
+    });
+    $('abs-fit-table-all').innerHTML = h + '</tbody>';
+    $('abs-fit-table-all').querySelectorAll('.abs-adjust-btn').forEach(b => b.addEventListener('click', () => showSample(b.closest('tr').dataset.name)));
+  }
+
+  function showSample(n) {
+    $('abs-fit-sample').value = n; renderFit();
+    $('abs-fit-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function buildThumbs() {
+    const res = st.results.whole;
+    const names = sampleNames(res).filter(n => (st.include.whole || new Set()).has(n));
+    const m = methodOf(res);
+    $('abs-fit-thumbs').innerHTML = names.map(n => {
+      const r = (res.samples[n] || {})[m]; const f = flagOf(r);
+      const cls = f === 'ok' ? 'badge-success' : f === 'failed' ? 'badge-danger' : 'badge-warning text-dark';  // same colours as the table
+      return `<div class="col-6 col-md-4 col-lg-3 mb-2"><div class="card abs-thumb${n === st.fitSel ? ' active' : ''}" data-name="${esc(n)}" role="button" tabindex="0" title="Inspect or adjust ${esc(n)}">` +
+        `<div class="small text-truncate">${esc(n)} <span class="badge ${cls}" style="font-size:.65rem">${r ? 'R² ' + fmt(r.fit.r2, 4) : 'failed'}</span></div>` +
+        `<canvas width="260" height="120" aria-label="Fit of ${esc(n)}" role="img"></canvas></div></div>`;
+    }).join('');
+    $('abs-fit-thumbs').querySelectorAll('.abs-thumb').forEach(t => {
+      t.addEventListener('click', () => showSample(t.dataset.name));
+      t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showSample(t.dataset.name); } });
+    });
+  }
+
+  // small canvases (not Chart.js: dozens of charts would be slow): measured, fit, pigment contributions
+  function drawThumbs() {
+    const res = st.results.whole; if (!res || !res.fitted) return;
+    buildThumbs();
+    const m = methodOf(res); const wl = res.wavelength;
+    const common = $('abs-thumb-common').checked;
+    const all = sampleNames(res).map(n => (res.samples[n] || {})[m]).filter(Boolean);
+    const gmax = Math.max(...all.map(r => Math.max(...r.observed.filter(isNum))));
+    document.querySelectorAll('.abs-thumb').forEach(t => {
+      const r = (res.samples[t.dataset.name] || {})[m]; if (!r) return;
+      const cv = t.querySelector('canvas'); const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height, pad = 4;
+      const ymax = (common ? gmax : Math.max(...r.observed.filter(isNum))) * 1.1 || 1;
+      const X = i => pad + (W - 2 * pad) * (wl[i] - wl[0]) / (wl[wl.length - 1] - wl[0]);
+      const Y = v => H - pad - (H - 2 * pad) * Math.max(0, v) / ymax;
+      ctx.clearRect(0, 0, W, H);
+      const line = (y, color, width, dash) => { ctx.beginPath(); ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = width;
+        y.forEach((v, i) => { if (!isNum(v)) return; i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); }); ctx.stroke(); };
+      Object.entries(r.components).forEach(([k, y]) => line(y.map((v, i) => v + r.baseline[i]), COLORS[k.split('_')[0]] || NEUTRAL, 1.2));
+      line(r.baseline, NEUTRAL, 1, [3, 2]);
+      line(r.observed, '#1d1d1f', 1.6);
+      line(r.fitted, '#d6455d', 1.2, [4, 2]);
+    });
+  }
+
+  // ──────────────────────────────────────────────────────────── pigments tab
+  function renderParamSelect(mode) {
+    const res = st.results[mode]; const sel = $('abs-param'); const cur = sel.value;
+    const ps = params(mode, res);
+    sel.innerHTML = ps.map(p => `<option value="${esc(p.key)}">${esc(p.label)}${p.unit ? ' (' + esc(p.unit) + ')' : ''}</option>`).join('');
+    sel.value = ps.some(p => p.key === cur) ? cur : ps[0].key;
+    const note = mode === 'whole'
+      ? (massBasis(res) ? 'Concentrations are µg mL⁻¹ of the measured suspension for a 1 cm path (multiply by your dilution factor for the culture). Ratios are mass ratios.'
+                        : 'Parametric library: amounts are band areas (absorbance × nm) and ratios are area ratios, comparable between samples but not mass ratios.')
+      : `Equation: ${res.equation}`;
+    $('abs-units-note').textContent = note;
+  }
+
+  const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  // assigned groups first (sorted), then every ungrouped sample on its own: [[label, [samples], isGroup]]
+  function groupsOrdered(mode, res) {
+    const out = new Map(); const single = [];
+    sampleNames(res).forEach(n => { const g = groupOf(mode, res, n);
+      if (!g) { single.push(n); return; }
+      if (!out.has(g)) out.set(g, []); out.get(g).push(n); });
+    return [...[...out.entries()].sort((a, b) => natural(a[0], b[0])).map(([g, ns]) => [g, ns, true]),
+            ...single.sort(natural).map(n => [n, [n], false])];
+  }
+  // export rows: ungrouped samples are summarised as "Ungrouped" (export standard)
+  function exportGroups(mode, res) {
+    const out = new Map();
+    sampleNames(res).forEach(n => { const g = groupOf(mode, res, n) || 'Ungrouped'; if (!out.has(g)) out.set(g, []); out.get(g).push(n); });
+    return [...out.entries()].sort((a, b) => (a[0] === 'Ungrouped') - (b[0] === 'Ungrouped') || natural(a[0], b[0]));
+  }
+
+  // group mean ± SD of the selected parameter: one function for the chart and its figure
+  function pigmentStats(mode) {
+    const res = st.results[mode];
+    const ps = params(mode, res); const key = $('abs-param').value;
+    const p = ps.find(x => x.key === key) || ps[0];
+    const groups = groupsOrdered(mode, res);
+    const stats = groups.map(([g, ns]) => ({ g, ns, ...groupStats(ns.map(n => value(mode, res, n, p.key))) }));
+    return { ps, p, groups, stats };
+  }
+
+  // bars = mean ± SD (groupStats: sample SD, n - 1), dots = replicates; one colour per bar
+  function barChart(key, canvas, mode, p, stats, colors, points, label) {
+    const res = st.results[mode];
+    destroy(key);
+    const ds = [{ type: 'barWithErrorBars', label: label || `${p.label} mean ± SD`,
+      data: stats.map(s => ({ y: s.mean, yMin: s.mean - s.sd, yMax: s.mean + s.sd })),
+      backgroundColor: colors.map(c => c + '99'), borderColor: colors, borderWidth: 1, borderRadius: 4, borderSkipped: 'bottom',
+      errorBarColor: '#1d1d1f', errorBarWhiskerColor: '#1d1d1f' }];
+    if (points) {
+      ds.push({ type: 'scatter', label: 'Replicates', data: stats.flatMap((s, i) => s.ns.map(n => ({ x: i, y: value(mode, res, n, p.key), name: n })).filter(d => isNum(d.y))),
+        backgroundColor: '#1d1d1f', borderColor: '#fff', borderWidth: 2, pointRadius: 4.5, xAxisID: 'xs' });
+    }
+    st.charts[key] = new Chart(canvas, {
+      type: 'barWithErrorBars', data: { labels: stats.map(s => s.g), datasets: ds },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: !!label, labels: { boxWidth: 12 } },
+          tooltip: { callbacks: { label: c => c.dataset.type === 'scatter' ? `${c.raw.name}: ${fmt(c.raw.y)}` :
+            `${stats[c.dataIndex].g}: ${fmt(stats[c.dataIndex].mean)} ± ${fmt(stats[c.dataIndex].sd)} (n = ${stats[c.dataIndex].n})` } } },
+        scales: { x: { grid: { display: false } },
+                  xs: { type: 'linear', display: false, min: -0.5, max: stats.length - 0.5, offset: false },
+                  y: { beginAtZero: true, grace: '10%', title: { display: true, text: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}` }, grid: { color: '#eef0f2' } } } },
+    });
+  }
+
+  // mean ± SD table of the assigned groups (Pigments tab and Groups tab)
+  function groupTableHTML(mode, ps, groups) {
+    const res = st.results[mode];
+    let gt = '<thead><tr><th>Group</th><th>n</th>' + ps.map(x => `<th>${esc(x.label)} mean ± SD${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit) + '</span>' : ''}</th>`).join('') + '</tr></thead><tbody>';
+    groups.filter(x => x[2]).forEach(([g, ns]) => {
+      gt += `<tr><td>${esc(g)}</td><td>${ns.length}</td>` + ps.map(x => { const s = groupStats(ns.map(n => value(mode, res, n, x.key))); return `<td>${fmt(s.mean)} ± ${fmt(s.sd)}</td>`; }).join('') + '</tr>';
+    });
+    return gt + '</tbody>';
+  }
+
+  function renderPigments(mode) {
+    const res = st.results[mode]; if (!res) return;
+    const empty = mode === 'whole' && !res.fitted;
+    $('abs-p-empty').style.display = empty ? '' : 'none';
+    $('abs-p-empty').innerHTML = empty ? '<i class="fa fa-info-circle mr-1"></i>No pigments yet: run the deconvolution in the ' +
+      '<a href="#tab-fit" class="abs-goto" data-tab="#abs-fit-link">Deconvolution</a> tab first.' : '';
+    ['abs-pig-controls', 'abs-pig-body'].forEach(id => { $(id).style.display = empty ? 'none' : ''; });
+    if (empty) { destroy('grp'); $('abs-p-validation').textContent = ''; return; }
+    const { ps, p, groups, stats } = pigmentStats(mode);
+    const ratio = p.key.startsWith('ratio:') ? p.key.slice(6) : null;
+    const conf = mode === 'whole' && ratio ? confidence(res, ratio) : null;
+    $('abs-p-validation').textContent = conf ? `Agreement with extracts for ${ratio}: ${conf.label}. ${conf.title}` : '';
+    const grouped = groups.some(x => x[2]);
+    const color = p.color || '#3b7dd8';
+    barChart('grp', $('abs-group-chart'), mode, p, stats, stats.map(() => color), $('abs-show-points').checked,
+      grouped ? `${p.label} mean ± SD (single samples: value)` : p.label);
+    // tables
+    const names = sampleNames(res);
+    const m = mode === 'whole' ? methodOf(res) : null;
+    let h = '<thead><tr><th title="Set in the Groups tab">Group</th><th>Sample</th>' + ps.map(x => `<th>${esc(x.label)}${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit) + '</span>' : ''}</th>`).join('') + '<th>QC</th></tr></thead><tbody>';
+    groups.forEach(([g, ns, isG]) => ns.forEach(n => {
+      h += `<tr><td>${isG ? esc(g) : '<span class="text-muted">—</span>'}</td><td>${esc(n)}</td>` + ps.map(x => `<td>${fmt(value(mode, res, n, x.key, m))}</td>`).join('') + `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
+    }));
+    $('abs-result-table').innerHTML = h + '</tbody>';
+    $('abs-group-table').innerHTML = grouped ? groupTableHTML(mode, ps, groups) : '';
+    void names;
+  }
+
+  function isActive(paneId) { const el = $(paneId); return !!el && el.classList.contains('active'); }
+
+  // Style follows the group (entity), in the fixed order of all groups of the result, so filters and
+  // difference spectra never repaint the survivors. ≤ 8 groups: one hue each. More groups named
+  // "<condition> <phase>" with ≤ 8 conditions and ≤ 4 phases: hue by condition, dash/marker by phase.
+  // Otherwise neutral (use the legend to pick groups).
+  // ── series colours: same scheme as OJIP / light curves (sampleColor, groupColor, subGroupColor) ──
+  // default: <= 7 series -> the fixed group hues, more -> hues spread over 0-320 deg; samples of a group
+  // share its hue in lighter/darker shades. Other schemes = the OJIP publication palettes.
+  // Always #rrggbb (the figure endpoint accepts only hex).
+  const GROUP_HUES = [210, 30, 120, 270, 60, 180, 330];
+  const SCHEMES = {
+    colorblind: ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#000000'],
+    paired: ['#1f77b4', '#aec7e8', '#ff7f0e', '#ffbb78', '#2ca02c', '#98df8a', '#d62728', '#ff9896'],
+    grayscale: ['#111111', '#444444', '#777777', '#aaaaaa', '#cccccc'],
+  };
+  function hslHex(h, sat, l) {
+    sat /= 100; l /= 100;
+    const k = n => (n + h / 30) % 12, a = sat * Math.min(l, 1 - l);
+    const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))).toString(16).padStart(2, '0');
+    return `#${f(0)}${f(8)}${f(4)}`;
+  }
+  function shadeHex(hex, t) {  // t in [-1, 1]: < 0 darker, > 0 towards white
+    const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return '#' + c.map(v => Math.round(t > 0 ? v + (255 - v) * t : v * (1 + t)).toString(16).padStart(2, '0')).join('');
+  }
+  function colourScheme() { return ($('abs-colours') || {}).value || 'default'; }
+  function colourMap(mode) {
+    const res = st.results[mode]; const units = res ? groupsOrdered(mode, res) : [];
+    // curves not in the results (e.g. the blank) still get their own hue: never fall back to grey
+    const known = new Set(units.flatMap(u => u[1]));
+    Object.keys((st.spectra[mode] || {}).samples || {}).forEach(n => { if (!known.has(n)) units.push([n, [n], false]); });
+    const scheme = SCHEMES[colourScheme()]; const n = units.length;
+    const unit = {}, sample = {};
+    units.forEach(([label, ns, isGroup], i) => {
+      let base, shade;
+      if (scheme) {
+        base = scheme[i % scheme.length];
+        shade = (j, k) => k < 2 ? base : shadeHex(base, -0.35 + 0.7 * j / (k - 1));
+      } else {
+        const h = n <= GROUP_HUES.length ? GROUP_HUES[i] : Math.round(i / Math.max(n, 1) * 320);
+        base = hslHex(h, isGroup ? 65 : 70, 42);
+        shade = (j, k) => k < 2 ? base : hslHex(h, 65, Math.round(28 + j / (k - 1) * 32));
+      }
+      unit[label] = base;
+      ns.forEach((s, j) => { sample[s] = isGroup ? shade(j, ns.length) : base; });
+    });
+    return { unit, sample };
+  }
+  function groupStyle(mode, g) { return { color: colourMap(mode).unit[g] || NEUTRAL, dash: 0 }; }
+  function sampleStyle(mode, n) { return { color: colourMap(mode).sample[n] || NEUTRAL, dash: 0 }; }
+
+  // ──────────────────────────────────────────────────────────── spectra tab
+  function viewOptions() {
+    return {
+      scattering: $('abs-v-scatter').value, smoothing: parseInt($('abs-v-smooth').value, 10) || 0,
+      normalise: $('abs-v-norm').value, normalise_nm: parseFloat($('abs-v-nm').value),
+      derivative: parseInt($('abs-v-deriv').value, 10) || 0, deriv_window: parseInt($('abs-v-win').value, 10) || 15,
+      average: $('abs-v-display').value !== 'individual' && hasGroups(st.mode), reference: $('abs-v-ref').value || null,
+    };
+  }
+
+  function fillReferenceSelect(mode) {
+    const res = st.results[mode]; const sel = $('abs-v-ref'); const cur = sel.value;
+    const can = hasGroups(mode);
+    $('abs-v-display').querySelectorAll('option:not([value=individual])').forEach(o => { o.disabled = !can; });
+    if (!can) $('abs-v-display').value = 'individual';
+    else if (!st.displayTouched) $('abs-v-display').value = 'mean';
+    $('abs-v-display').title = can ? 'Means ± SD of the groups set in the Groups tab' : 'Assign groups in the Groups tab to show group means';
+    const avg = can && $('abs-v-display').value !== 'individual';
+    const opts = avg ? groupsOrdered(mode, res).map(([g]) => g)
+                     : Object.keys(st.spectra[mode].samples).filter(n => (st.include[mode] || new Set()).has(n));
+    sel.innerHTML = `<option value="">— none —</option>` + opts.map(o => `<option>${esc(o)}</option>`).join('');
+    sel.value = opts.includes(cur) ? cur : '';
+  }
+
+  let viewTimer = null;
+  function scheduleView(delay = 250) { clearTimeout(viewTimer); viewTimer = setTimeout(refreshView, delay); }
+
+  async function refreshView() {
+    const mode = st.mode; if (!st.results[mode]) return;
+    $('abs-v-nm-wrap').style.display = $('abs-v-norm').value === 'wavelength' ? '' : 'none';
+    $('abs-v-win-wrap').style.display = $('abs-v-deriv').value !== '0' ? '' : 'none';
+    const seq = ++st.viewSeq;
+    $('abs-v-note').textContent = 'Updating…';
+    try {
+      const vo = viewOptions();
+      const j = await postJSON('/api/absorption_spectra_view', { ...specBody(mode), view: vo });
+      if (vo.average && $('abs-v-display').value === 'both') {
+        const ind = await postJSON('/api/absorption_spectra_view', { ...specBody(mode), view: { ...vo, average: false, reference: null } });
+        j.replicates = j.reference ? null : ind.curves;  // replicates are not shown on difference spectra
+      }
+      if (seq !== st.viewSeq || mode !== st.mode) return;  // a newer request superseded this one
+      renderView(mode, j);
+    } catch (e) { if (seq === st.viewSeq) { $('abs-v-note').textContent = e.message; destroy('view'); delete st.view[mode]; } }
+  }
+
+  // datasets for a spectra-view response: curve, its replicates (thin, toggled with it) and its SD band.
+  // only: optional Set of curve labels to draw (Groups tab: groups only)
+  function curveDatasets(mode, j, only) {
+    const res = st.results[mode];
+    const wl = j.wavelength; const names = Object.keys(j.curves).filter(n => !only || only.has(n));
+    const ds = [];
+    names.forEach(n => {
+      const y = j.curves[n];
+      const sty = j.view.average ? groupStyle(mode, n) : sampleStyle(mode, n); const c = sty.color;
+      const lw = st.figStyle.line_width;
+      ds.push({ label: n, data: wl.map((w, i) => ({ x: w, y: y[i] })), borderColor: c, backgroundColor: c, borderWidth: lw + 0.2, borderDash: DASHES[sty.dash] });
+      // "Means ± SD + replicates": the group's samples, thin and faint, toggled with the mean in the legend
+      if (j.replicates && j.view.average) (groupsOrdered(mode, res).find(u => u[0] === n && u[2]) || [0, []])[1].forEach(r => {
+        if (j.replicates[r]) ds.push({ label: r, _band: true, _rep: true, data: wl.map((w, i) => ({ x: w, y: j.replicates[r][i] })),
+          borderColor: sampleStyle(mode, r).color + '8c', borderWidth: Math.max(0.5, lw * 0.5), pointRadius: 0 });
+      });
+      const sd = j.sd[n];
+      if (sd && sd.some(v => v > 0)) {
+        ds.push({ label: n + ' +SD', _band: true, data: wl.map((w, i) => ({ x: w, y: y[i] + sd[i] })), borderWidth: 0, pointRadius: 0 });
+        ds.push({ label: n + ' −SD', _band: true, data: wl.map((w, i) => ({ x: w, y: y[i] - sd[i] })), borderWidth: 0, pointRadius: 0,
+                  fill: '-1', backgroundColor: c + sdHex() });
+      }
+    });
+    if (j.view.derivative || j.reference) ds.push({ label: 'zero', _band: true, data: [{ x: wl[0], y: 0 }, { x: wl[wl.length - 1], y: 0 }], borderColor: '#adb5bd', borderWidth: 1 });
+    return ds;
+  }
+  function curveOptions(j, ds) {
+    const wl = j.wavelength;
+    const opt = baseOptions('Wavelength (nm)', j.y_label);
+    opt.plugins.legend.display = false;  // side legend (scrollLegend)
+    lineLegend(opt); xExtent(opt, wl);
+    // grace pads both ends: keep 0 as the bottom for non-negative spectra (not derivatives / differences)
+    if (!j.view.derivative && !j.reference && Math.min(...ds.filter(d => !d._band || d._rep).flatMap(d => d.data.map(p => p.y)).filter(isNum)) >= 0) opt.scales.y.min = 0;
+    if (isNormalisedView(j)) normalisedY(opt);
+    opt.plugins.legend.labels.filter = item => !ds[item.datasetIndex]._band;
+    opt.plugins.tooltip.filter = item => !item.dataset._band;
+    opt.plugins.tooltip.callbacks.label = c => {
+      const sd = (j.sd[c.dataset.label] || [])[c.dataIndex];
+      return `${c.dataset.label}: ${fmt(c.parsed.y, 4)}${isNum(sd) && sd > 0 ? ' ± ' + fmt(sd, 3) : ''}`;
+    };
+    return opt;
+  }
+
+  function renderView(mode, j) {
+    st.view[mode] = j;
+    const res = st.results[mode];
+    const names = Object.keys(j.curves);
+    const ds = curveDatasets(mode, j);
+    destroy('view');
+    st.charts.view = new Chart($('abs-v-chart'), { type: 'line', data: { datasets: ds }, options: curveOptions(j, ds) });
+    scrollLegend('view', 'abs-v-chart');
+    // the averaging step is already said by the caption below
+    const steps = (j.log || []).filter(l => !/average/.test(l.step)).map(l => l.step.replace('_', ' ')).join(' → ');
+    const nUn = j.view.average ? groupsOrdered(mode, res).filter(u => !u[2] && names.includes(u[0])).length : 0;
+    const nm = j.view.average ? `${names.length - nUn} group means ± SD` + (nUn ? ` and ${nUn} ungrouped sample(s)` : '') + (j.replicates ? ', replicates drawn thin' : '')
+      : `${names.length} spectra`;
+    $('abs-v-note').innerHTML = esc(`${nm}${steps ? ' · ' + steps : ''}${j.reference ? ' · minus ' + j.reference : ''}${j.blank ? ' · blank ' + j.blank + ' subtracted' : ''}`) +
+''
+  }
+
+  function isNormalisedView(j) { return j.view.normalise !== 'none' && !j.view.derivative && !j.reference; }
+
+  // confidence of a whole-cell ratio: agreement with extracts for the method shown (library build report)
+  function confidence(res, ratio) {
+    const ref = res.reference || {};
+    const m = methodOf(res);
+    const v = (((ref.validation_by_method || {})[m]) || (m === 'nnls' ? ref.validation : null) || {})[ratio];
+    if (!v) return { label: 'not validated', title: 'No validation against extracts for this reference and method.' };
+    const label = v.r_min >= 0.9 ? 'good' : v.r_min >= 0.5 ? 'moderate' : 'low';
+    const how = v.basis === 'cross-validated' ? 'Cross-validated against extracts (calibrated on one growth phase, tested on the other)'
+      : 'Checked against extracts of the same cultures (in-sample)';
+    const r = v.r_min === v.r_max ? fmt(v.r_min, 2) : `${fmt(v.r_min, 2)}–${fmt(v.r_max, 2)}`;
+    return { label, title: `${METHOD_LABEL[m] || m}: ${how}: r = ${r} (n = ${v.n}).` };
+  }
+
+  // ──────────────────────────────────────────────────────────── publication figures (server, matplotlib)
+  // curves figure = what the chart shows (same colours, replicates thin); only: Set of curve labels to keep
+  function curvesFigure(mode, j, only) {
+    const res = st.results[mode];
+    const names = Object.keys(j.curves).filter(n => !only || only.has(n));
+    const reps = j.replicates && j.view.average ? names.flatMap(n => ((groupsOrdered(mode, res).find(u => u[0] === n && u[2]) || [0, []])[1])
+      .filter(r => j.replicates[r]).map(r => ({ label: '', y: j.replicates[r], sd: null, color: sampleStyle(mode, r).color, dash: 0, thin: true }))) : [];
+    return { kind: 'curves', wavelength: j.wavelength, y_label: j.y_label, zero_line: !!(j.view.derivative || j.reference),
+      y_max: isNormalisedView(j) ? 1.2 : null,
+      // replicates under the means only while the figure stays within the server's 200-curve limit
+      curves: [...(names.length + reps.length <= 200 ? reps : []),
+        ...names.map(n => { const sty = j.view.average ? groupStyle(mode, n) : sampleStyle(mode, n);
+          return { label: n, y: j.curves[n], sd: j.sd[n] || null, color: sty.color, dash: sty.dash }; })] };
+  }
+
+  function figureBody(kind, btn) {
+    const mode = st.mode; const res = st.results[mode];
+    if (kind === 'gspectra') {
+      const g = st.gview[mode]; if (!g) throw new Error('No group spectra yet: assign groups first.');
+      return curvesFigure(mode, g.j, new Set(groupUnits(mode).map(u => u[0])));
+    }
+    if (kind === 'gparam') {
+      const p = params(mode, res).find(x => x.key === btn.dataset.key); const units = groupUnits(mode);
+      const stats = units.map(([g, ns]) => ({ g, ns, ...groupStats(ns.map(n => value(mode, res, n, p.key))) }));
+      return { kind: 'groups', labels: stats.map(s => s.g), means: stats.map(s => s.mean), sds: stats.map(s => s.sd),
+        points: $('abs-g-points').checked ? stats.map(s => s.ns.map(n => value(mode, res, n, p.key)).filter(isNum)) : [],
+        y_label: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}`, colors: units.map(([g]) => groupStyle(mode, g).color) };
+    }
+    if (kind === 'spectra') {
+      const j = st.view[mode]; if (!j) throw new Error('Open the Spectra tab first.');
+      return curvesFigure(mode, j);
+    }
+    if (kind === 'deconvolution') {
+      const n = $('abs-fit-sample').value; const m = $('abs-fit-method').value; const r = ((res || {}).samples[n] || {})[m];
+      if (!r) throw new Error('No fit for this sample: run the deconvolution first.');
+      return { kind: 'deconvolution', title: n, result: { wavelength: res.wavelength, method: m, fit: { r2: r.fit.r2 },
+        observed: r.observed, fitted: r.fitted, residual: r.residual, baseline: r.baseline, components: r.components } };
+    }
+    const { p, stats } = pigmentStats(mode);
+    return { kind: 'groups', labels: stats.map(s => s.g), means: stats.map(s => s.mean), sds: stats.map(s => s.sd),
+      points: $('abs-show-points').checked ? stats.map(s => s.ns.map(n => value(mode, res, n, p.key)).filter(isNum)) : [],
+      y_label: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}`, color: p.color || '#3b7dd8' };
+  }
+
+  async function downloadFigure(btn) {
+    const kind = btn.dataset.fig, fmt = btn.dataset.fmt;
+    btn.disabled = true; showError('');
+    try {
+      const body = { ...figureBody(kind, btn), format: fmt, style: st.figStyle };
+      const r = await fetch('/api/absorption_figure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `Server error (${r.status})`); }
+      const blob = await r.blob();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = `absorption_${kind}_${stamp()}.${fmt}`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { showError(e.message); } finally { btn.disabled = false; }
+  }
+
+  // methods paragraph from the current settings: Excel "Methods" sheet and the Methods-text modal
+  function methodsLines(mode) {
+    const res = st.results[mode]; const whole = mode === 'whole'; const s = res.settings || {};
+    const nG = new Set(Object.values(st.groups[mode] || {}).filter(Boolean)).size;
+    const groups = nG ? `Replicates were assigned to ${nG} group(s); values are given as mean ± SD (sample SD, n − 1).` : '';
+    if (whole) {
+      const gauss = res.methods.includes('gaussian');
+      const free = s.freedom === 0 ? 'without position or width constraints' : `with band centres within ±${5 * (s.freedom || 1)} nm of their start values`;
+      const adj = Object.keys(st.adjBands).filter(n => res.samples[n]);
+      return [
+        `Whole-cell absorption spectra were deconvolved with ${res.methods.map(m => m === 'nnls' ? 'non-negative least-squares unmixing with in vivo reference spectra of the single pigments' : 'Gaussian band decomposition').join(' and ')} between ${s.range[0]} and ${s.range[1]} nm, with a ${s.baseline === 'power_law' ? 'power-law scattering baseline a·(λ/500)^−b fitted jointly' : s.baseline + ' baseline'}.`,
+        gauss ? `Gaussian bands (${(s.bands || window.ABS_DEFAULT_BANDS || []).map(x => `${x.pigment} ${Math.round(x.centre)} nm`).join(', ')}) were fitted ${free}; optional bands were kept only when they improved the Bayesian information criterion.` +
+          (adj.length ? ` The bands of ${adj.length} sample(s) (${adj.join(', ')}) were adjusted manually.` : '') : '',
+        `Reference library: ${res.library.name} v${res.library.version} (${res.library.units}). ${res.library.description}`,
+        massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
+        groups,
+        'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption), built on the cyanospectra library (T. Danišová).',
+      ].filter(Boolean);
+    }
+    return [
+      `Pigments were calculated with: ${res.equation}`,
+      `Turbidity correction: ${s.turbidity === 'none' ? 'none' : 'absorbance at ' + s.turbidity + ' nm subtracted'}.`,
+      'Culture concentration = extract concentration × dilution × solvent volume / culture volume / path length.',
+      groups,
+      'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption).',
+    ].filter(Boolean);
+  }
+
+  function showMethods() {
+    const mode = st.mode; if (!st.results[mode]) { showError('Analyse some spectra first.'); return; }
+    if (mode === 'whole' && !st.results.whole.fitted) { showError('Run the deconvolution first (Deconvolution tab).'); return; }
+    $('abs-methods-text').value = methodsLines(mode).join('\n\n');
+    if (window.jQuery) jQuery('#abs-methods-modal').modal('show');
+  }
+
+  // copy a results table as TSV (paste into Excel); "Copied!" feedback as in the OJIP / 77 K tools
+  async function copyText(text, btn) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    if (btn) { const h = btn.innerHTML; btn.innerHTML = '<i class="fa fa-check mr-1"></i>Copied!'; setTimeout(() => { btn.innerHTML = h; }, 1500); }
+  }
+  function tableTSV(id) {
+    return [...$(id).querySelectorAll('tr')].map(tr => [...tr.children].filter(c => !c.querySelector('button'))
+      .map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t')).filter(l => l.trim()).join('\n');
+  }
+
+  // ──────────────────────────────────────────────────────────── figure style (all PNG / SVG figures)
+  const FIG_DEFAULTS = { width_mm: 120, aspect: 1.5, dpi: 300, legend: 'best', font: 'sans', font_size: 9, line_width: 1.3, sd_alpha: 0.18, grid: false };
+  const FS_IDS = { width_mm: 'abs-fs-width', aspect: 'abs-fs-aspect', dpi: 'abs-fs-dpi', legend: 'abs-fs-legend', font: 'abs-fs-font',
+    font_size: 'abs-fs-size', line_width: 'abs-fs-lw', grid: 'abs-fs-grid' };
+  function loadFigStyle() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('abs_fig_style') || '{}') || {}; } catch (e) { saved = {}; }
+    st.figStyle = { ...FIG_DEFAULTS };
+    Object.keys(FIG_DEFAULTS).forEach(k => { if (k in saved) st.figStyle[k] = saved[k]; });
+    syncFigStyleDom();
+  }
+  function syncFigStyleDom() {
+    const f = st.figStyle;
+    Object.entries(FS_IDS).forEach(([k, id]) => { const el = $(id); if (el.type === 'checkbox') el.checked = !!f[k]; else el.value = String(f[k]); });
+    $('abs-fs-sd').value = Math.round(f.sd_alpha * 100);
+    $('abs-fs-lw-val').textContent = `(${f.line_width})`; $('abs-fs-sd-val').textContent = `(${Math.round(f.sd_alpha * 100)} %)`;
+    const custom = Object.keys(FIG_DEFAULTS).some(k => String(f[k]) !== String(FIG_DEFAULTS[k]));
+    document.querySelectorAll('.abs-fig-custom').forEach(b => { b.style.display = custom ? '' : 'none'; });
+  }
+  function readFigStyle() {
+    const f = st.figStyle;
+    Object.entries(FS_IDS).forEach(([k, id]) => {
+      const el = $(id);
+      f[k] = el.type === 'checkbox' ? el.checked : (typeof FIG_DEFAULTS[k] === 'number' ? parseFloat(el.value) : el.value);
+    });
+    f.sd_alpha = parseFloat($('abs-fs-sd').value) / 100;
+    try { localStorage.setItem('abs_fig_style', JSON.stringify(f)); } catch (e) { /* private mode */ }
+    syncFigStyleDom(); repaintSeries();
+  }
+  // line width and SD opacity also apply on screen
+  function repaintSeries() {
+    const mode = st.mode; if (!st.results[mode]) return;
+    renderRaw(mode); if (st.view[mode]) renderView(mode, st.view[mode]);
+    if (st.lastVal) renderValidation(...st.lastVal);
+    renderGroupResults(mode);
+  }
+  const sdHex = () => Math.round(Math.max(0, Math.min(0.6, st.figStyle.sd_alpha)) * 255).toString(16).padStart(2, '0');
+
+  // ──────────────────────────────────────────────────────────── validation
+  function updateValidationStatus() {
+    const ok = '<i class="fa fa-check text-success mr-1" aria-hidden="true"></i>', no = '<i class="fa fa-circle-o text-muted mr-1" aria-hidden="true"></i>';
+    ['whole', 'chl_car', 'pbs'].forEach(m => {
+      const r = st.results[m]; const n = r ? sampleNames(r).length : 0;
+      let t = r ? `${ok}${n} samples loaded` : `${no}not loaded`;
+      if (m === 'whole' && r) t = r.fitted ? `${ok}${n} samples, deconvolved` : `${no}${n} samples, deconvolution not run yet`;
+      if (m !== 'whole' && r) t += ` · <a href="#" class="abs-val-show" data-mode="${m}">show / edit volumes</a>`;
+      if ($('abs-val-st-' + m)) $('abs-val-st-' + m).innerHTML = t;
+    });
+    document.querySelectorAll('.abs-val-show').forEach(a => { a.onclick = e => { e.preventDefault(); setMode(a.dataset.mode);
+      if (window.jQuery) jQuery('a[href="#tab-data"]').tab('show'); }; });
+  }
+
+  // extract files loaded from the Validate tab: analysed as that type; the dataset shown does not change
+  async function loadValidationFiles(mode, files) {
+    if (!files.length) return;
+    showError(''); busy(true, LOAD_MSG);
+    try {
+      const res = await postForm(mode, Array.from(files), '');
+      accept(mode, res, true);
+      fillModeBar(st.mode);
+      const c = res.measurement_check || {};
+      if (c.mismatch && c.guess) showError(`These files look like ${MODE_LABEL[c.guess]}, not ${MODE_LABEL[mode]}: please check them.`);
+    } catch (e) { showError(e.message); } finally { busy(false); updateValidationStatus(); }
+  }
+
+  async function runValidation() {
+    const w = st.results.whole;
+    if (!w) { showError('Load whole-cell spectra first.'); return; }
+    if (!w.fitted) { showError('Run the deconvolution of the whole-cell spectra first (Deconvolution tab).'); return; }
+    const m = methodOf(w);
+    const whole = {}; sampleNames(w).forEach(n => { const r = w.samples[n][m]; if (r) whole[n] = r.ratios; });
+    const cult = res => res ? Object.fromEntries(sampleNames(res).map(n => [n, res.samples[n].culture])) : {};
+    const r = await fetch('/api/absorption_validate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ whole, chl_car: cult(st.results.chl_car), pbs: cult(st.results.pbs) }) });
+    const j = await r.json().catch(() => ({ error: r.status === 429 ? RATE_MSG : `Server error (${r.status})` }));
+    if (!r.ok || j.status !== 'ok') { showError(j.error || 'Validation failed'); return; }
+    renderValidation(j, w);
+  }
+
+  function renderValidation(j, w) {
+    st.lastVal = [j, w];
+    const box = $('abs-val-charts'); box.innerHTML = '';
+    Object.keys(st.charts).filter(k => k.startsWith('val')).forEach(destroy);
+    RATIOS.forEach((k, i) => {
+      const pr = j.pairs[k]; if (!pr || !pr.rows.length) return;
+      const col = document.createElement('div'); col.className = 'col-lg-6 mb-3';
+      const s = pr.stats || {};
+      col.innerHTML = `<strong>${esc(k)}</strong> <span class="small text-muted">n = ${pr.rows.length}` +
+        (s.pearson_r !== undefined && s.pearson_r !== null ? ` · r = ${fmt(s.pearson_r, 3)}` : '') +
+        (s.median_ratio ? ` · median whole-cell / extract = ${fmt(s.median_ratio, 3)}` : '') + '</span>' +
+        `<div class="abs-chart" style="height:300px"><canvas id="abs-val-${i}" role="img" aria-label="${esc(k)}: whole cells versus extracts"></canvas></div>`;
+      box.appendChild(col);
+      const xs = pr.rows.map(r => r.extract), ys = pr.rows.map(r => r.whole);
+      const lo0 = Math.min(...xs, ...ys), hi0 = Math.max(...xs, ...ys), pad = 0.06 * (hi0 - lo0 || 1);
+      const lo = Math.max(0, lo0 - pad), hi = hi0 + pad;  // same range on both axes: the 1:1 line is the diagonal
+      const groups = [...new Set(pr.rows.map(r => unitOf('whole', w, r.sample)))];
+      const ds = groups.map(g => { const sty = groupStyle('whole', g); return { type: 'scatter', label: g,
+        data: pr.rows.filter(r => unitOf('whole', w, r.sample) === g).map(r => ({ x: r.extract, y: r.whole, name: r.sample })),
+        backgroundColor: sty.color, pointStyle: MARKERS[sty.dash], borderColor: '#fff', borderWidth: 2, pointRadius: 5.5 }; });
+      ds.push({ type: 'line', label: '1:1', data: [{ x: lo, y: lo }, { x: hi, y: hi }], borderColor: '#adb5bd', borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 });
+      st.charts[`val${i}`] = new Chart($(`abs-val-${i}`), { type: 'scatter', data: { datasets: ds }, options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: groups.length <= 12, labels: { boxWidth: 10, font: { size: 10 } } },
+          tooltip: { callbacks: { label: c => c.raw.name ? `${c.raw.name}: extract ${fmt(c.raw.x)}, whole cells ${fmt(c.raw.y)}` : '1:1' } } },
+        scales: { x: { min: lo, max: hi, title: { display: true, text: `${k} extract` }, grid: { color: '#eef0f2' } },
+                  y: { min: lo, max: hi, title: { display: true, text: `${k} whole cells` }, grid: { color: '#eef0f2' } } } } });
+    });
+    if (!box.children.length) box.innerHTML = '<p class="text-muted col">No samples matched by name.</p>';
+  }
+
+  async function validationExample(btn) {
+    btn.disabled = true; showError(''); busy(true, FIT_MSG);
+    try {
+      for (const m of ['whole', 'chl_car', 'pbs']) {
+        const f = await fetchExample(m);
+        const res = await postForm(m, [f], '');
+        accept(m, res, true);
+      }
+      st.mode = 'whole'; setMode('whole');
+      busy(false);
+      await fitAll();
+      await runValidation();
+    } catch (e) { showError(e.message); } finally { busy(false); btn.disabled = false; }
+  }
+
+  // ──────────────────────────────────────────────────────────── export
+  function stamp() {
+    const d = new Date(), p = x => String(x).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+  // Export spec in the CyanoTools standard (.claude/docs/export_format.md), built server-side by
+  // the shared builder (website/xlsx_export.py via CyanoExport). Group statistics are computed by
+  // the builder's group_stats (one implementation for every tool's export).
+  function buildExportSpec(mode) {
+    const res = st.results[mode]; const sp = st.spectra[mode];
+    const ps = params(mode, res);
+    const groups = exportGroups(mode, res);
+    const files = sp.files || {};
+    const stem = (Object.values(files)[0] || 'data').replace(/\.[^.]*$/, '');
+    const whole = mode === 'whole';
+    const methods = whole ? res.methods : [null];
+    const mlabel = m => METHOD_LABEL[m] || m;
+    const sheets = [];
+    const ID = [{ key: 'Group', id: true, type: 'text' }, { key: 'Sample', id: true, type: 'text' }, { key: 'File', id: true, type: 'text' }];
+    const VOL = { dilution: ['Dilution', ''], solvent_ml: ['Solvent volume', 'mL'], culture_ml: ['Culture volume', 'mL'], path_cm: ['Path length', 'cm'] };
+    // Results: one row per sample (× method for whole cells)
+    const resCols = [...ID];
+    if (whole) resCols.push({ key: 'Method', type: 'text' });
+    else Object.entries(VOL).forEach(([k, [label, unit]]) => resCols.push({ key: k, label, unit }));
+    ps.forEach(p => resCols.push({ key: p.key, label: p.label, unit: p.unit }));
+    if (whole) resCols.push({ key: 'rmse', label: 'RMSE' }, { key: 'a500', label: 'Scattering a500' }, { key: 'b', label: 'Scattering exponent b' });
+    resCols.push({ key: 'qc', label: 'QC note', type: 'text' });
+    const rows = [];
+    groups.forEach(([g, ns]) => ns.forEach(n => methods.forEach(m => {
+      const row = { Group: g, Sample: n, File: files[n] || null };
+      if (whole) {
+        const r = res.samples[n][m];
+        row.Method = mlabel(m);
+        ps.forEach(p => { row[p.key] = r ? value(mode, res, n, p.key, m) : NaN; });
+        row.rmse = r ? r.fit.rmse : NaN; row.a500 = r ? r.baseline_params.a500 : NaN; row.b = r ? r.baseline_params.b : NaN;
+      } else {
+        const s = res.samples[n].settings || {};
+        Object.keys(VOL).forEach(k => { row[k] = s[k]; });
+        ps.forEach(p => { row[p.key] = value(mode, res, n, p.key); });
+      }
+      row.qc = qcNote(res, n) || null;
+      rows.push(row);
+    })));
+    sheets.push({ name: 'Results', description: 'One row per sample' + (whole ? ' and method' : ''), columns: resCols, rows });
+    // long tables
+    const longRows = [];
+    rows.forEach(r => ps.forEach(p => longRows.push({ Group: r.Group, Sample: r.Sample, File: r.File, Method: r.Method || null, Parameter: p.label, Unit: p.unit || null, Value: r[p.key] })));
+    sheets.push({ name: 'Results_long', description: 'Results as a long table (for pivots)', block_by: 'Sample',
+      columns: [...ID, { key: 'Method', type: 'text' }, { key: 'Parameter', type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'Value' }], rows: longRows });
+    const m0 = whole ? methodOf(res) : null;
+    if (whole) {
+      const fr = []; const wl = res.wavelength;
+      const compKeys = [...new Set(sampleNames(res).flatMap(n => Object.keys((res.samples[n][m0] || {}).components || {})))];
+      groups.forEach(([g, ns]) => ns.forEach(n => { const r = res.samples[n][m0]; if (!r) return;
+        wl.forEach((w, i) => { const row = { Group: g, Sample: n, File: files[n] || null, wl: w, obs: r.observed[i], fit: r.fitted[i], res: r.residual[i], base: r.baseline[i] };
+          compKeys.forEach(k => { row['c:' + k] = (r.components[k] || [])[i] ?? null; }); fr.push(row); }); }));
+      sheets.push({ name: 'Fit_curves_long', description: `Measured, fitted, residual, scattering baseline and pigment contributions (${mlabel(m0)})`, block_by: 'Sample',
+        columns: [...ID, { key: 'wl', label: 'Wavelength', unit: 'nm' }, { key: 'obs', label: 'Measured' }, { key: 'fit', label: 'Fitted' }, { key: 'res', label: 'Residual' },
+          { key: 'base', label: 'Scattering baseline' },
+          ...compKeys.map(k => ({ key: 'c:' + k, label: (LABELS[k.split('_')[0]] || k) + (k.includes('_') ? ' ' + k.split('_')[1] + ' nm' : '') }))], rows: fr });
+      if (res.methods.includes('gaussian')) {
+        const br = [];
+        groups.forEach(([g, ns]) => ns.forEach(n => ((res.samples[n].gaussian || {}).bands || []).forEach(b => br.push({ Group: g, Sample: n, File: files[n] || null, ...b }))));
+        sheets.push({ name: 'Gaussian_bands', description: 'Fitted Gaussian bands', block_by: 'Sample', columns: [...ID,
+          { key: 'name', label: 'Band', type: 'text' }, { key: 'pigment', label: 'Pigment', type: 'text' }, { key: 'centre', label: 'Centre', unit: 'nm' }, { key: 'fwhm', label: 'FWHM', unit: 'nm' },
+          { key: 'height', label: 'Height' }, { key: 'area', label: 'Area', unit: 'A·nm' }, { key: 'share', label: 'Share of total area' }], rows: br });
+      }
+    }
+    // input spectra of the analysed samples: long (source of the group spectra) and wide (plot-ready)
+    const names = groups.flatMap(([, ns]) => ns).filter(n => sp.samples[n]);
+    const sl = [];
+    groups.forEach(([g, ns]) => ns.forEach(n => { const y = sp.samples[n]; if (!y) return;
+      sp.wavelength.forEach((w, i) => sl.push({ Group: g, Sample: n, File: files[n] || null, wl: w, A: y[i] ?? NaN })); }));
+    sheets.push({ name: 'Spectra_long', description: 'Input spectra (1 nm grid, before blank subtraction), long', block_by: 'Sample',
+      columns: [...ID, { key: 'wl', label: 'Wavelength', unit: 'nm' }, { key: 'A', label: 'Absorbance' }], rows: sl });
+    sheets.push({ name: 'Spectra', description: 'Input spectra, one column per sample (plot-ready)',
+      columns: [{ key: 'wl', label: 'Wavelength', unit: 'nm' }, ...names.map(n => ({ key: 's:' + n, label: n }))],
+      rows: sp.wavelength.map((w, i) => Object.fromEntries([['wl', w], ...names.map(n => ['s:' + n, sp.samples[n][i] ?? NaN])])) });
+    sheets.push({ name: 'Group_spectra', kind: 'group_stats', source: 'Spectra_long', group: 'Group', by: ['wl'], params: ['A'],
+      stats: ['mean', 'sd'], layout: 'plot', description: 'Group mean and SD spectra (plot-ready: all means, then all SDs)' });
+    // group statistics of the results (per method for whole cells)
+    const gp = ps.map(p => p.key);
+    const by = whole ? ['Method'] : [];
+    sheets.push({ name: 'Group_summary', kind: 'group_stats', source: 'Results', group: 'Group', by, params: gp,
+      stats: ['n', 'mean', 'sd', 'sem'], layout: 'columns', description: 'Group n, mean, SD, SEM of every result' + (whole ? ' (per method)' : '') });
+    sheets.push({ name: 'Group_long', kind: 'group_stats', source: 'Results', group: 'Group', by, params: gp,
+      stats: ['n', 'mean', 'sd', 'sem', 'cv'], layout: 'long', description: 'Group statistics as a long table (for pivots)' });
+    const groupOfSample = Object.fromEntries(groups.flatMap(([g, ns]) => ns.map(n => [n, g])));
+    sheets.push({ name: 'QC', description: 'Quality-control findings', columns: [{ key: 'Group', id: true, type: 'text' }, { key: 'Sample', id: true, type: 'text' },
+      { key: 'Code', type: 'text' }, { key: 'Severity', type: 'text' }, { key: 'Message', type: 'text' }],
+      rows: (res.qc || []).map(f => ({ Group: f.sample ? (groupOfSample[f.sample] || null) : null, Sample: f.sample || null, Code: f.code, Severity: f.severity, Message: f.message })) });
+    const methodsText = methodsLines(mode);
+    sheets.push({ name: 'Methods', kind: 'text', description: 'Methods text', lines: methodsText });
+    const s = res.settings || {};
+    const info = [['Mode', MODE_LABEL[mode]], ['Files', [...new Set(Object.values(files))].join(', ')], ['Samples', sampleNames(res).length],
+      ['Grouping', hasGroups(mode) ? 'assigned by the user (Groups tab); others "Ungrouped"' : 'none (all "Ungrouped")'], ['Blank subtracted', res.blank || 'no']];
+    if (whole) info.push(['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
+      ['Library units', res.library.units], ['Fit range (nm)', `${s.range[0]}–${s.range[1]}`], ['Scattering baseline', s.baseline], ['Ratio basis', res.ratio_basis],
+      ['Gaussian constraints', s.freedom === 0 ? 'free' : `${s.freedom}× nominal`],
+      ['Gaussian bands', (s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ')],
+      ['Manually adjusted samples', Object.keys(st.adjBands).join(', ') || 'none']);
+    else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation]);
+    return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
+  }
+
+  async function downloadXlsx() {
+    const mode = st.mode; if (!st.results[mode]) return;
+    if (mode === 'whole' && !st.results.whole.fitted) { $('abs-export-msg').textContent = 'Run the deconvolution first (Deconvolution tab).'; return; }
+    const btn = $('abs-dl-xlsx'); btn.disabled = true;
+    $('abs-export-msg').textContent = 'Building workbook…';
+    try {
+      const name = await window.CyanoExport.download(buildExportSpec(mode));
+      $('abs-export-msg').textContent = `Saved ${name}.`;
+    } catch (e) { $('abs-export-msg').textContent = `Export failed: ${e.message}`; } finally { btn.disabled = false; }
+  }
+
+  function sendToStatistics() {
+    const mode = st.mode; const res = st.results[mode]; if (!res) return;
+    if (mode === 'whole' && !res.fitted) { $('abs-export-msg').textContent = 'Run the deconvolution first (Deconvolution tab).'; return; }
+    const ps = params(mode, res).filter(p => !p.key.startsWith('fit:'));
+    const m = mode === 'whole' ? methodOf(res) : null;
+    const tsvCell = v => isNum(v) ? String(v) : '';
+    const lines = [['Group', 'Sample', ...ps.map(p => p.unit ? `${p.label} (${p.unit})` : p.label)].join('\t')];
+    exportGroups(mode, res).forEach(([g, ns]) => ns.forEach(n => lines.push([g, n, ...ps.map(p => tsvCell(value(mode, res, n, p.key, m)))].join('\t'))));
+    sessionStorage.setItem('ojip_export', JSON.stringify({ tsv: lines.join('\n'), source: `CyanoTools Absorption Spectra — ${MODE_LABEL[mode]}` }));
+    window.open('/statistics', '_blank');
+  }
+
+  function saveSession() {
+    const out = { tool: 'cyanotools_absorption', version: 2, mode: st.mode, settings: settings(), spectra: st.spectra,
+      include: Object.fromEntries(Object.entries(st.include).map(([k, v]) => [k, [...v]])), groups: st.groups, sample_settings: st.sampleSettings,
+      adjusted_bands: st.adjBands, fitted: !!(st.results.whole && st.results.whole.fitted) };
+    const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `absorption_session_${stamp()}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function loadSession(file) {
+    try {
+      const j = JSON.parse(await file.text());
+      if (j.tool !== 'cyanotools_absorption') throw new Error('Not an absorption session file.');
+      const s = j.settings || {};
+      if (s.library) $('abs-library').value = s.library;
+      if (s.method) setMethod(s.method);
+      if (s.baseline) $('abs-baseline').value = s.baseline;
+      if (s.range) { $('abs-range-lo').value = s.range[0]; $('abs-range-hi').value = s.range[1]; }
+      if (s.turbidity) $('abs-turbidity').value = s.turbidity;
+      if (s.freedom !== undefined) $('abs-freedom').value = String(s.freedom);
+      st.bands = s.bands || null; renderBatchBands();
+      st.spectra = j.spectra || {}; st.groups = j.groups || {}; st.sampleSettings = j.sample_settings || {};
+      st.adjBands = j.adjusted_bands || {};
+      st.include = Object.fromEntries(Object.entries(j.include || {}).map(([k, v]) => [k, new Set(v)]));
+      st.results = {};
+      for (const m of Object.keys(st.spectra)) { st.mode = m; await rerun(m); }
+      if (!st.spectra[j.mode]) j.mode = Object.keys(st.spectra)[0];
+      setMode(j.mode || 'whole');
+      if (j.fitted && st.spectra.whole) { const keep = st.mode; st.mode = 'whole'; await fitAll(); if (keep !== 'whole') setMode(keep); }
+    } catch (e) { showError(e.message); }
+  }
+
+  // ──────────────────────────────────────────────────────────── wiring
+  function init() {
+    if (!document.getElementById('abs-mode-select')) return;
+    $('abs-mode-select').addEventListener('change', onUploadModeChange);
+    $('abs-format').addEventListener('change', e => setFormat(e.target.value));
+    document.querySelectorAll('.abs-tile').forEach(t => t.addEventListener('click', e => {
+      if (t.dataset.format !== 'shimadzu') e.preventDefault();  // the Shimadzu tile also opens the manufacturer's page
+      setFormat(t.dataset.format);
+      if (t.dataset.format === 'table' && window.jQuery) jQuery('#cFormat').collapse('show');
+    }));
+    $('abs-mode-bar').addEventListener('change', e => {
+      const m = e.target.value;
+      if (st.spectra[m]) setMode(m); else reanalyseAs(m);
+    });
+    $('abs-mismatch-btn').addEventListener('click', e => reanalyseAs(e.currentTarget.dataset.mode));
+    document.querySelectorAll('#abs-method-btns .btn').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.method === $('abs-method').value) return;
+      setMethod(b.dataset.method); markStale();
+    }));
+    ['abs-library', 'abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline'].forEach(id => $(id).addEventListener('change', markStale));
+    $('abs-apply').addEventListener('click', () => rerun());
+    $('abs-fit-all').addEventListener('click', () => fitAll());
+    $('abs-band-add').addEventListener('click', () => { const pg = $('abs-band-pigment').value;
+      batchBands().push({ pigment: pg, centre: BAND_START[pg], fwhm: 25, optional: false, lock_centre: false, lock_width: false });
+      renderBatchBands(); markStale(); });
+    $('abs-band-reset').addEventListener('click', () => { st.bands = null; renderBatchBands(); markStale(); });
+    $('abs-adj-refit').addEventListener('click', () => refitSample(st.fitSel));
+    $('abs-adj-reset').addEventListener('click', () => { delete st.adjBands[st.fitSel]; refitSample(st.fitSel); });
+    $('abs-thumb-common').addEventListener('change', drawThumbs);
+    // groups tab
+    // colour scheme: remembered per browser; repaints every series plot (pigment colours are fixed)
+    try { const c = localStorage.getItem('abs_colours'); if (c && $('abs-colours').querySelector(`option[value="${c}"]`)) $('abs-colours').value = c; } catch (e) { /* private mode */ }
+    $('abs-colours').addEventListener('change', () => {
+      try { localStorage.setItem('abs_colours', $('abs-colours').value); } catch (e) { /* private mode */ }
+      const mode = st.mode; if (!st.results[mode]) return;
+      repaintSeries();
+    });
+    // figure style modal, methods text, copy-table buttons
+    loadFigStyle();
+    document.querySelectorAll('.abs-figstyle-btn').forEach(b => b.addEventListener('click', () => { if (window.jQuery) jQuery('#abs-figstyle-modal').modal('show'); }));
+    document.querySelectorAll('#abs-figstyle-modal input, #abs-figstyle-modal select').forEach(el => el.addEventListener(el.type === 'range' ? 'input' : 'change', readFigStyle));
+    $('abs-fs-reset').addEventListener('click', () => { st.figStyle = { ...FIG_DEFAULTS }; try { localStorage.removeItem('abs_fig_style'); } catch (e) { /* */ } syncFigStyleDom(); repaintSeries(); });
+    $('abs-methods-btn').addEventListener('click', showMethods);
+    $('abs-methods-copy').addEventListener('click', e => copyText($('abs-methods-text').value, e.currentTarget));
+    document.querySelectorAll('.abs-copy').forEach(b => b.addEventListener('click', () => copyText(tableTSV(b.dataset.table), b)));
+    $('abs-g-assign').addEventListener('click', assignSelected);
+    $('abs-g-to-stats').addEventListener('click', sendToStatistics);
+    $('abs-g-indiv').addEventListener('change', () => refreshGroupSpectra(st.mode));
+    $('abs-g-points').addEventListener('change', () => renderGroupResults(st.mode));
+    document.querySelectorAll('#abs-g-norm-btns .btn').forEach(b => b.addEventListener('click', () => {
+      st.gNorm = b.dataset.norm;
+      document.querySelectorAll('#abs-g-norm-btns .btn').forEach(x => { const on = x === b; x.classList.toggle('btn-primary', on); x.classList.toggle('btn-outline-primary', !on); });
+      refreshGroupSpectra(st.mode);
+    }));
+    $('abs-g-auto').addEventListener('click', autoGroups);
+    $('abs-g-clear').addEventListener('click', () => { st.groups[st.mode] = {}; groupsChanged(); });
+    $('abs-g-sort-az').addEventListener('click', () => { st.gOrder = 1; renderGroupsTab(st.mode); });
+    $('abs-g-sort-za').addEventListener('click', () => { st.gOrder = -1; renderGroupsTab(st.mode); });
+    $('abs-g-name').addEventListener('keydown', e => { if (e.key === 'Enter') assignSelected(); });
+    document.querySelectorAll('.abs-val-file').forEach(inp => inp.addEventListener('change', () => { loadValidationFiles(inp.dataset.mode, inp.files); inp.value = ''; }));
+    document.addEventListener('click', e => { const a = e.target.closest('.abs-goto'); if (a && window.jQuery) { e.preventDefault(); jQuery(a.dataset.tab).tab('show'); } });
+    const drop = $('abs-drop'), inp = $('abs-files');
+    drop.addEventListener('click', () => inp.click());
+    drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inp.click(); } });
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('dragover'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('dragover'); setFiles(e.dataTransfer.files); });
+    inp.addEventListener('change', () => setFiles(inp.files));
+    $('abs-paste').addEventListener('input', updateAnalyzeBtn);
+    $('abs-analyze').addEventListener('click', analyze);
+    $('abs-rerun').addEventListener('click', () => rerun());
+    $('abs-raw-norm').addEventListener('change', () => st.results[st.mode] && renderRaw(st.mode));
+    $('abs-fit-sample').addEventListener('change', renderFit);
+    $('abs-fit-method').addEventListener('change', renderFit);
+    const step = d => { const s = $('abs-fit-sample'); const i = s.selectedIndex + d; if (i >= 0 && i < s.options.length) { s.selectedIndex = i; renderFit(); } };
+    $('abs-fit-prev').addEventListener('click', () => step(-1));
+    $('abs-fit-next').addEventListener('click', () => step(1));
+    $('abs-param').addEventListener('change', () => renderPigments(st.mode));
+    $('abs-show-points').addEventListener('change', () => renderPigments(st.mode));
+    document.querySelectorAll('.abs-v').forEach(el => el.addEventListener('change', () => {
+      if (el.id === 'abs-v-display') { st.displayTouched = true; fillReferenceSelect(st.mode); }
+      scheduleView();
+    }));
+    document.querySelectorAll('.abs-fig').forEach(b => b.addEventListener('click', () => downloadFigure(b)));
+    if (window.jQuery) {
+      jQuery('#abs-spectra-link').on('shown.bs.tab', () => { if (!st.view[st.mode]) scheduleView(0); });
+      jQuery('#abs-fit-link').on('shown.bs.tab', () => { if (st.results.whole && st.results.whole.fitted) drawThumbs(); });
+      jQuery('#abs-groups-link').on('shown.bs.tab', () => { if (st.results[st.mode]) refreshGroupSpectra(st.mode); });
+    }
+    $('abs-val-run').addEventListener('click', runValidation);
+    $('abs-val-example').addEventListener('click', e => validationExample(e.currentTarget));
+    $('abs-dl-xlsx').addEventListener('click', downloadXlsx);
+    $('abs-to-stats').addEventListener('click', sendToStatistics);
+    $('abs-dl-json').addEventListener('click', saveSession);
+    $('abs-load-json').addEventListener('change', e => e.target.files[0] && loadSession(e.target.files[0]));
+    setFormat('table'); onUploadModeChange(); setMethod($('abs-method').value || 'gaussian'); renderBatchBands();
+    st.mode = 'whole'; updateValidationStatus();
+  }
+  document.addEventListener('DOMContentLoaded', init);
+
+  return { loadExampleData, groupStats, buildExportSpec, fitAll, _state: st };
+})();

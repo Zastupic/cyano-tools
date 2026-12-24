@@ -1,0 +1,982 @@
+"""Absorption Spectra & Pigments tool.
+
+Whole-cell spectra -> pigment concentrations / ratios (cyanospectra NNLS + Gaussian deconvolution);
+methanol and PBS extracts -> Chl a, carotenoids, PC, APC (fixed-wavelength equations, ``extracts``);
+validation of whole-cell fits against extracts.
+
+Privacy: uploads are parsed in memory and never written to disk; nothing is stored.
+All endpoints are stateless. CSRF tokens come from the fetch wrapper in base.html.
+"""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import math
+import os
+import re
+
+import numpy as np
+from flask import Blueprint, jsonify, redirect, render_template, request, send_file, url_for
+
+from . import limiter
+from . import cyanospectra as cs
+from .cyanospectra import extracts
+
+absorption_bp = Blueprint("absorption_spectra", __name__)
+
+# --------------------------------------------------------------------------- limits & whitelists
+ALLOWED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".txt", ".tsv", ".dat", ".asc"}
+MAX_FILES = 40
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_TEXT_CHARS = 5_000_000
+MAX_SAMPLES = 200
+MAX_POINTS = 3000
+MAX_UNC_N = 50
+MAX_UNC_WORK = 3000          # samples x draws per request
+MODES = ("whole", "chl_car", "pbs")
+LIBRARIES = ("synechocystis", "parametric")
+METHODS = ("gaussian", "nnls", "both")
+# what each choice runs (first = the method shown by default). Gaussian is the default (developer
+# decision 2026-12-23); NNLS always runs alongside as the cross-check (METHOD_DISAGREEMENT) and
+# because it is the method the reference library was calibrated and cross-validated with.
+METHOD_RUNS = {"gaussian": ["gaussian", "nnls"], "nnls": ["nnls"], "both": ["gaussian", "nnls"]}
+BASELINES = ("power_law", "offset", "none")
+SCATTERING = ("none", "power_law", "offset_750")
+GROUP_MODES = ("auto", "first_number", "trailing", "none")
+TURBIDITY = {"720": 720.0, "750": 750.0, "none": None}
+WL_LIMITS = (300.0, 900.0)
+# expected Chl a red maximum (nm): in vivo cyanobacteria / methanol extract
+WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
+METHANOL_CHL_PEAK = (660.0, 670.0)
+# validated default fit range (docs/absorption_spectra.md: 400-450 nm degrades Car/Chl)
+DEFAULT_RANGE = (450.0, 750.0)
+DEFAULTS = {"library": "synechocystis", "method": "gaussian", "baseline": "power_law", "scattering": "none",
+            "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
+            "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5,
+            "freedom": 1, "bands": None}
+# Gaussian constraint level (Deconvolution tab, as in the 77 K tool): k x the nominal limits
+# (centre +-5 nm, FWHM x0.6-1.6); 0 = free. -> (max_shift nm, (fwhm low, high factor))
+FREEDOM = {1: (5.0, (0.6, 1.6)), 2: (10.0, (0.36, 2.56)), 3: (15.0, (0.216, 4.1)), 5: (25.0, (0.1, 5.0)),
+           0: (60.0, (0.1, 5.0))}
+MAX_BANDS = 16
+BAND_LIMITS = {"centre": (350.0, 800.0), "fwhm": (4.0, 150.0)}
+_NAME_RE = re.compile(r"[^\w\s.,()+\-/#:%µ]", re.UNICODE)
+
+
+class InputError(ValueError):
+    """Bad user input: reported as 400 with the message."""
+
+
+# --------------------------------------------------------------------------- helpers
+def _clean_name(s: str, limit: int = 80) -> str:
+    s = _NAME_RE.sub("", str(s)).strip()
+    return s[:limit] or "sample"
+
+
+def _num(v, lo, hi, default):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(x):
+        return default
+    return min(max(x, lo), hi)
+
+
+def clean_settings(raw) -> dict:
+    """Whitelist + clamp every setting. Unknown keys are dropped."""
+    raw = raw if isinstance(raw, dict) else {}
+    s = dict(DEFAULTS)
+    for key, allowed in (("library", LIBRARIES), ("method", METHODS), ("baseline", BASELINES),
+                         ("scattering", SCATTERING), ("grouping", GROUP_MODES)):
+        if raw.get(key) in allowed:
+            s[key] = raw[key]
+    if str(raw.get("turbidity")) in TURBIDITY:
+        s["turbidity"] = str(raw.get("turbidity"))
+    rng = raw.get("range")
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        lo = _num(rng[0], *WL_LIMITS, DEFAULT_RANGE[0])
+        hi = _num(rng[1], *WL_LIMITS, DEFAULT_RANGE[1])
+        if hi - lo >= 150:
+            s["range"] = [lo, hi]
+    w = int(_num(raw.get("smoothing"), 0, 51, 0))
+    s["smoothing"] = 0 if w < 5 else (w | 1)
+    s["uncertainty_n"] = int(_num(raw.get("uncertainty_n"), 0, MAX_UNC_N, 0))
+    s["include_pe"] = bool(raw.get("include_pe"))
+    s["saturation"] = _num(raw.get("saturation"), 0.5, 4.0, 1.5)
+    try:
+        f = int(raw.get("freedom", 1))
+    except (TypeError, ValueError):
+        f = 1
+    s["freedom"] = f if f in FREEDOM else 1
+    s["bands"] = clean_bands(raw.get("bands"))
+    if isinstance(raw.get("blank"), str) and raw["blank"].strip():
+        s["blank"] = _clean_name(raw["blank"])
+    return s
+
+
+def default_bands() -> list:
+    """Nominal in vivo Gaussian bands for the band editor (Deconvolution tab)."""
+    return [{"name": b["name"], "pigment": b["pigment"], "centre": b["centre"], "fwhm": b["fwhm"],
+             "optional": b["name"] in cs.pigments.OPTIONAL_BANDS, "lock_centre": False, "lock_width": False}
+            for b in cs.pigments.nominal_bands()]
+
+
+def clean_bands(raw):
+    """User band list -> library band dicts, or None (= nominal bands). Whitelisted and clamped:
+    pigment from PIGMENTS, centre/FWHM within BAND_LIMITS, at most MAX_BANDS, names regenerated."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out, seen = [], set()
+    for b in raw[:MAX_BANDS]:
+        if not isinstance(b, dict) or b.get("pigment") not in cs.pigments.PIGMENTS:
+            continue
+        c = _num(b.get("centre"), *BAND_LIMITS["centre"], None)
+        f = _num(b.get("fwhm"), *BAND_LIMITS["fwhm"], None)
+        if c is None or f is None:
+            continue
+        name = cs.pigments.band_name(b["pigment"], c)
+        while name in seen:
+            name += "b"
+        seen.add(name)
+        d = {"name": name, "pigment": b["pigment"], "centre": c, "fwhm": f, "rel_height": 1.0,
+             "optional": bool(b.get("optional"))}
+        if b.get("lock_centre"):
+            d["max_shift"] = 0.0
+        if b.get("lock_width"):
+            d["fwhm_range"] = (1.0, 1.0)
+        out.append(d)
+    if not out:
+        raise InputError("no valid band left: give each band a pigment, a centre and a width")
+    return sorted(out, key=lambda x: x["centre"])
+
+
+def _sample_settings(raw) -> dict:
+    """Per-sample extract settings {name: {dilution, solvent_ml, culture_ml, path_cm}}, clamped."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, v in list(raw.items())[:MAX_SAMPLES]:
+        if not isinstance(v, dict):
+            continue
+        d = {}
+        for k, lo, hi in (("dilution", 1e-3, 1e4), ("solvent_ml", 1e-3, 1e4), ("culture_ml", 1e-3, 1e4),
+                          ("path_cm", 0.01, 10.0)):
+            if k in v:
+                x = _num(v[k], lo, hi, None)
+                if x is not None:
+                    d[k] = x
+        out[_clean_name(name)] = d
+    return out
+
+
+def _r(a, digits=6):
+    """Round an array/number to ``digits`` significant digits for a slim JSON payload."""
+    if a is None:
+        return None
+    if isinstance(a, (list, tuple, np.ndarray)):
+        arr = np.asarray(a, float)
+        out = []
+        for x in arr.tolist():
+            out.append(float(f"{x:.{digits}g}") if math.isfinite(x) else None)
+        return out
+    try:
+        x = float(a)
+    except (TypeError, ValueError):
+        return a
+    return float(f"{x:.{digits}g}") if math.isfinite(x) else None
+
+
+# --------------------------------------------------------------------------- parsing (uploads)
+def _parse_upload(name: str, raw: bytes) -> dict:
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in ALLOWED_EXT:
+        raise InputError(f"{name}: unsupported file type (use .xlsx, .xls, .csv, .txt, .tsv)")
+    if len(raw) > MAX_FILE_BYTES:
+        raise InputError(f"{name}: file larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
+    if ext in (".xlsx", ".xls", ".xlsm") and not cs.parsing.is_excel_bytes(raw):
+        raise InputError(f"{name}: not a valid Excel file")
+    sp = cs.parse_table(raw)            # bytes only: never a path
+    stem = _clean_name(os.path.splitext(name)[0])
+    # one generic column (e.g. Shimadzu 'Abs.' without a title): name it after the file
+    if len(sp["samples"]) == 1:
+        (only,) = sp["samples"]
+        if re.fullmatch(r"Sample_\d+", only):
+            sp["samples"] = {stem: sp["samples"][only]}
+            if only in sp.get("metadata", {}):
+                sp["metadata"] = {stem: sp["metadata"][only]}
+    for f in sp.get("source", {}).get("findings", []):
+        f["file"] = stem
+    sp["files"] = {n: stem for n in sp["samples"]}
+    return sp
+
+
+def parse_request_spectra() -> dict:
+    """Spectra from multipart files and/or pasted text, merged onto one grid."""
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    text = request.form.get("text", "")
+    if not files and not text.strip():
+        raise InputError("Upload at least one file or paste data.")
+    if len(files) > MAX_FILES:
+        raise InputError(f"At most {MAX_FILES} files per request.")
+    parsed, file_of = [], {}
+    for f in files:
+        name = os.path.basename(f.filename)
+        try:
+            sp = _parse_upload(name, f.read())
+        except InputError:
+            raise
+        except ValueError as e:
+            raise InputError(f"{_clean_name(name)}: {e}")
+        parsed.append(sp)
+    if text.strip():
+        if len(text) > MAX_TEXT_CHARS:
+            raise InputError("Pasted text is too long.")
+        try:
+            sp = cs.parse_pasted(text)
+        except ValueError as e:
+            raise InputError(f"Pasted data: {e}")
+        sp["files"] = {n: "pasted" for n in sp["samples"]}
+        parsed.append(sp)
+    for sp in parsed:
+        for n, fn in sp.get("files", {}).items():
+            file_of.setdefault(n, fn)
+    try:
+        merged = cs.merge_spectra(parsed)
+    except ValueError as e:
+        raise InputError(str(e))
+    merged["files"] = {n: file_of.get(n, file_of.get(re.sub(r"_\d+$", "", n), "")) for n in merged["samples"]}
+    return merged
+
+
+def _validate_spectra_json(obj) -> dict:
+    """Spectra posted back by the browser: {wavelength: [...], samples: {name: [...]}, metadata?, files?}."""
+    if not isinstance(obj, dict):
+        raise InputError("spectra missing")
+    wl = obj.get("wavelength")
+    samples = obj.get("samples")
+    if not isinstance(wl, list) or not isinstance(samples, dict) or not samples:
+        raise InputError("spectra must have 'wavelength' and 'samples'")
+    if len(wl) > MAX_POINTS or len(wl) < 10:
+        raise InputError(f"wavelength grid must have 10-{MAX_POINTS} points")
+    if len(samples) > MAX_SAMPLES:
+        raise InputError(f"at most {MAX_SAMPLES} samples")
+    try:
+        w = np.asarray(wl, float)
+    except (TypeError, ValueError):
+        raise InputError("wavelength must be numeric")
+    if not np.all(np.isfinite(w)) or np.any(np.diff(w) <= 0):
+        raise InputError("wavelength must be finite and increasing")
+    out = {}
+    for name, y in samples.items():
+        if not isinstance(y, list) or len(y) != len(wl):
+            raise InputError(f"sample '{_clean_name(name)}' has the wrong length")
+        try:
+            arr = np.asarray([np.nan if v is None else v for v in y], float)
+        except (TypeError, ValueError):
+            raise InputError(f"sample '{_clean_name(name)}' must be numeric")
+        out[_clean_name(name)] = arr
+    meta = {}
+    for name, m in (obj.get("metadata") or {}).items():
+        if isinstance(m, dict) and _clean_name(name) in out:
+            meta[_clean_name(name)] = {str(k)[:40]: (v if isinstance(v, (int, float, str, type(None))) else str(v))
+                                       for k, v in list(m.items())[:20]}
+    blanks = {}
+    for name, y in (obj.get("blanks") or {}).items():
+        if isinstance(y, list) and len(y) == len(wl):
+            try:
+                blanks[_clean_name(name)] = np.asarray([np.nan if v is None else v for v in y], float)
+            except (TypeError, ValueError):
+                continue
+    files = {_clean_name(k): _clean_name(v) for k, v in (obj.get("files") or {}).items() if isinstance(v, str)}
+    return {"wavelength": w, "samples": out, "metadata": meta, "blanks": blanks, "files": files,
+            "source": {"findings": [f for f in (obj.get("findings") or []) if isinstance(f, dict)][:500]}}
+
+
+def spectra_payload(sp: dict) -> dict:
+    """Parsed spectra for the browser (it posts them back for re-analysis)."""
+    return {"wavelength": _r(sp["wavelength"], 7), "samples": {n: _r(y) for n, y in sp["samples"].items()},
+            "blanks": {n: _r(y) for n, y in (sp.get("blanks") or {}).items()},
+            "metadata": sp.get("metadata") or {}, "files": sp.get("files") or {},
+            "findings": cs._utils.to_jsonable((sp.get("source") or {}).get("findings", []))}
+
+
+# --------------------------------------------------------------------------- analysis
+def _groups(names, meta, mode):
+    if mode == "auto":
+        mode = cs.suggest_group_mode(names)
+    out = {}
+    for n in names:
+        g = (meta.get(n) or {}).get("group")
+        out[n] = str(g) if g not in (None, "") else cs.group_of(n, mode)
+    return out, mode
+
+
+def _apply_blank(sp, blank):
+    if not blank:
+        return sp, None
+    b = (sp.get("blanks") or {}).get(blank)
+    if b is None:
+        b = sp["samples"].get(blank)
+    if b is None:
+        raise InputError(f"blank '{blank}' not found")
+    samples = {n: y - b for n, y in sp["samples"].items() if n != blank}
+    return {**sp, "samples": samples}, blank
+
+
+def suggested_groups(names) -> dict:
+    """Groups the "Auto-detect groups" button offers (never applied without the user)."""
+    groups, mode = _groups(names, {}, "auto")
+    return {"groups": groups, "mode": mode}
+
+
+def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
+    """Whole cells without fitting: data QC, groups, measurement check. Deconvolution is its own step
+    (Deconvolution tab -> /api/absorption_analyze with fit: true), as in the 77 K tool."""
+    sp, used_blank = _apply_blank(sp, settings["blank"])
+    names = [n for n in sp["samples"] if include is None or n in include]
+    if not names:
+        raise InputError("no samples selected")
+    groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
+    sub = {"wavelength": sp["wavelength"], "samples": {n: sp["samples"][n] for n in names},
+           "source": sp.get("source") or {}}
+    qc = cs.run_qc(sub, groups=groups, saturation=settings["saturation"], chl_peak_range=WHOLE_CELL_CHL_PEAK)
+    lo, hi = settings["range"]
+    wl = sp["wavelength"]
+    grid = wl[(wl >= lo) & (wl <= hi)]
+    lib = cs.get_library(settings["library"])
+    return {"mode": "whole", "fitted": False, "wavelength": _r(grid, 7), "samples": {n: {} for n in names},
+            "methods": [], "default_method": METHOD_RUNS[settings["method"]][0],
+            "qc": cs._utils.to_jsonable(qc), "qc_has_errors": cs.has_errors(qc), "groups": groups, "group_mode": mode,
+            "library": {"name": settings["library"], "version": lib.version, "units": lib.units,
+                        "description": lib.description},
+            "ratio_basis": "mass" if lib.mass_specific else "area", "preprocessing_log": [],
+            "files": sp.get("files") or {}, "blank": used_blank, "settings": settings,
+            "reference": reference_payload(settings["library"])}
+
+
+def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
+    sp, used_blank = _apply_blank(sp, settings["blank"])
+    names = [n for n in sp["samples"] if include is None or n in include]
+    if not names:
+        raise InputError("no samples selected")
+    S = {n: sp["samples"][n] for n in names}
+    groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
+    pre = {}
+    if settings["scattering"] != "none":
+        pre["scattering"] = settings["scattering"]
+    if settings["smoothing"]:
+        pre["smoothing"] = {"window": settings["smoothing"], "polyorder": 3}
+    lo, hi = settings["range"]
+    wl = sp["wavelength"]
+    lo, hi = max(lo, float(wl.min())), min(hi, float(wl.max()))
+    if hi - lo < 150:
+        raise InputError(f"fit range {lo:.0f}-{hi:.0f} nm is too narrow; the data cover "
+                         f"{wl.min():.0f}-{wl.max():.0f} nm")
+    dec = {"method": METHOD_RUNS[settings["method"]], "range": [lo, hi]}
+    if settings["scattering"] == "none":
+        dec["baseline"] = settings["baseline"]
+    shift, frange = FREEDOM[settings["freedom"]]
+    dec["gaussian"] = {"max_shift": shift, "fwhm_range": frange}
+    if settings["bands"]:
+        dec["gaussian"]["bands"] = settings["bands"]
+    n_unc = settings["uncertainty_n"]
+    payload = {"spectra": {"wavelength": wl, "samples": S, "metadata": {}, "source": sp.get("source") or {}},
+               "metadata": {n: {"group": g} for n, g in groups.items()},
+               "library": settings["library"], "preprocessing": pre, "deconvolution": dec,
+               "qc": {"saturation": settings["saturation"], "chl_peak_range": WHOLE_CELL_CHL_PEAK},
+               "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
+               "interpret": False}
+    res = cs.analyze(payload)
+    return slim_result(res, sp, groups, mode, used_blank, settings)
+
+
+def _rc(a, tail=False):
+    """Plot curves: 5 significant digits (absorbance is read to ~1e-4). ``tail``: a band's far tails
+    (|y| < 1e-4 of its peak) are written as 0, so per-band Gaussian curves stay short."""
+    if a is None:
+        return None
+    arr = np.asarray(a, float)
+    if tail and arr.size and np.isfinite(arr).any():
+        peak = np.nanmax(np.abs(arr))
+        arr = np.where(np.abs(arr) < 1e-4 * peak, 0.0, arr)
+    return [(0 if x == 0 else float(f"{x:.5g}")) if math.isfinite(x) else None for x in arr.tolist()]
+
+
+def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -> dict:
+    """Drop duplicated arrays, round, keep one wavelength grid."""
+    samples = {}
+    for name, by in res["deconvolution"].items():
+        samples[name] = {}
+        for m, r in by.items():
+            # shares keep 9 digits so they still sum to 1 after rounding (only a few numbers)
+            d = {"pigments": {p: {k: _r(v, 9 if k == "share" else 6) for k, v in x.items()}
+                              for p, x in r["pigments"].items()},
+                 "ratios": {k: _r(v) for k, v in r["ratios"].items()},
+                 "ratio_basis": r.get("ratio_basis", "area"),
+                 "fit": {k: _r(v) for k, v in r["fit"].items()},
+                 "baseline_params": {k: _r(v) for k, v in r["baseline_params"].items()},
+                 "observed": _rc(r["observed"]), "fitted": _rc(r["fitted"]), "residual": _rc(r["residual"]),
+                 "baseline": _rc(r["baseline"]),
+                 "components": {k: _rc(v, tail=True) for k, v in r["components"].items()},
+                 "bands": [{k: _r(v) if not isinstance(v, str) else v for k, v in b.items()} for b in r["bands"]],
+                 "model": r["model"], "model_selection": r.get("model_selection", []),
+                 "warnings": r.get("warnings", [])}
+            if r.get("uncertainty"):
+                d["uncertainty"] = {k: {kk: _r(vv) for kk, vv in v.items()}
+                                    for k, v in r["uncertainty"]["metrics"].items()
+                                    if k.startswith(("ratio:", "conc:", "area:Chl", "area:Car", "area:PC", "area:APC"))}
+            samples[name][m] = d
+    return {"mode": "whole", "wavelength": _r(res["wavelength"], 7), "samples": samples,
+            "methods": res["methods"], "default_method": res["default_method"],
+            "qc": res["qc"], "qc_has_errors": res["qc_has_errors"], "groups": groups, "group_mode": mode,
+            "library": res["library"], "ratio_basis": res["ratio_basis"],
+            "fitted": True, "preprocessing_log": res["preprocessing_log"],
+            "files": sp.get("files") or {}, "blank": blank, "settings": settings,
+            "reference": reference_payload(settings["library"])}
+
+
+_ref_cache = {}
+
+
+def reference_payload(name: str) -> dict:
+    """Reference spectra on 400-750 nm for display (cached)."""
+    if name not in _ref_cache:
+        lib = cs.get_library(name)
+        wl = np.arange(350.0, 801.0)
+        _ref_cache[name] = {
+            "name": name, "version": lib.version, "units": lib.units, "description": lib.description,
+            "wavelength": wl.tolist(),
+            "spectra": {p: _r(lib.render(wl, p)) for p in lib.pigments()},
+            "sources": {s["pigment"]: s.get("source", "") for s in lib.spectra},
+            "validation": validation_summary(name),
+            "validation_by_method": {m: validation_summary(name, m) for m in ("gaussian", "nnls")},
+        }
+    return _ref_cache[name]
+
+
+def validation_summary(name: str, method: str = "nnls") -> dict:
+    """Agreement with extracts per ratio, from the library's build report (if any):
+    {ratio: {n, r_min, r_max, median_ratio_min, median_ratio_max, basis}}.
+    NNLS: the two cross-validation folds. Gaussian: the in-sample method check (its bands do not use
+    the calibrated shapes)."""
+    path = cs.LIBRARIES.get(name)
+    report = path.with_suffix(".validation.json") if path is not None else None
+    if report is None or not report.is_file():
+        return {}
+    try:
+        rep = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if method != "nnls":
+        mc = (rep.get("method_check") or {}).get(method) or {}
+        out = {}
+        for ratio in ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"):
+            x = mc.get(ratio)
+            if isinstance(x, dict) and isinstance(x.get("pearson_r"), (int, float)):
+                r, mr = _r(x["pearson_r"], 3), _r(x.get("median_ratio_wholecell_to_extract"), 3)
+                out[ratio] = {"n": int(x.get("n") or 0), "r_min": r, "r_max": r, "median_ratio_min": mr,
+                              "median_ratio_max": mr, "basis": "in-sample"}
+        return out
+    folds = rep.get("cross_validation") or {}
+    out = {}
+    for ratio in ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"):
+        st = [f["test"][ratio] for f in folds.values() if isinstance(f.get("test", {}).get(ratio), dict)]
+        rs = [x["pearson_r"] for x in st if isinstance(x.get("pearson_r"), (int, float))]
+        mr = [x["median_ratio_wholecell_to_extract"] for x in st
+              if isinstance(x.get("median_ratio_wholecell_to_extract"), (int, float))]
+        if rs:
+            out[ratio] = {"n": sum(int(x.get("n") or 0) for x in st), "r_min": _r(min(rs), 3), "r_max": _r(max(rs), 3),
+                          "median_ratio_min": _r(min(mr), 3) if mr else None,
+                          "median_ratio_max": _r(max(mr), 3) if mr else None, "basis": "cross-validated"}
+    return out
+
+
+def analyze_extract(sp: dict, kind: str, settings: dict, sample_settings: dict, include=None) -> dict:
+    sp, used_blank = _apply_blank(sp, settings["blank"])
+    names = [n for n in sp["samples"] if include is None or n in include]
+    if not names:
+        raise InputError("no samples selected")
+    sub = {**sp, "samples": {n: sp["samples"][n] for n in names}}
+    groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
+    out = extracts.analyze_extracts(sub, kind, turbidity_nm=TURBIDITY[settings["turbidity"]],
+                                    include_pe=settings["include_pe"], saturation=settings["saturation"],
+                                    sample_settings=sample_settings)
+    samples = {n: {k: (_r(v) if not isinstance(v, dict) else {kk: _r(vv) for kk, vv in v.items()})
+                   for k, v in r.items()} for n, r in out["samples"].items()}
+    qc = cs._utils.to_jsonable((sp.get("source") or {}).get("findings", [])) + out["flags"]
+    if kind == "chl_car":
+        qc += [f for f in cs.run_qc({"wavelength": sp["wavelength"], "samples": sub["samples"]},
+                                    saturation=1e9, chl_peak_range=METHANOL_CHL_PEAK)
+               if f["code"] == "PEAK_POSITION"]
+    return {"mode": kind, "samples": samples, "qc": qc, "groups": groups, "group_mode": mode,
+            "equation": out["equation"], "files": sp.get("files") or {}, "blank": used_blank,
+            "settings": settings,
+            "coefficients": (extracts.chl_car_specific_absorption() if kind == "chl_car"
+                             else extracts.pbs_specific_absorption())}
+
+
+def run_mode(mode: str, sp: dict, settings: dict, sample_settings: dict, include=None, fit=True) -> dict:
+    if mode == "whole":
+        out = analyze_whole(sp, settings, include) if fit else prepare_whole(sp, settings, include)
+    else:
+        out = analyze_extract(sp, mode, settings, sample_settings, include)
+    out["suggested_groups"] = suggested_groups(list(out["samples"]))
+    out["measurement_check"] = measurement_check(sp, mode, include)
+    if out["measurement_check"]["mismatch"]:
+        out["qc"] = [measurement_finding(out["measurement_check"], mode)] + list(out["qc"])
+    return out
+
+
+def measurement_check(sp: dict, mode: str, include=None) -> dict:
+    """Does the data look like the chosen measurement type? (band positions, ``qc.guess_measurement``)"""
+    S = {n: y for n, y in sp["samples"].items() if include is None or n in include}
+    g = cs.qc.guess_measurement({"wavelength": sp["wavelength"], "samples": S}) if S else {"kind": None}
+    return {"guess": g.get("kind"), "share": _r(g.get("share", 0.0), 3),
+            "mismatch": bool(g.get("kind") and g["kind"] != mode)}
+
+
+def detect_mode(sp: dict) -> str:
+    """Measurement type for "Detect automatically": the band-position guess, whole cells if unclear."""
+    return measurement_check(sp, "whole")["guess"] or "whole"
+
+
+def measurement_finding(check: dict, mode: str) -> dict:
+    L = cs.qc.MEASUREMENT_LABELS
+    return {"code": "MEASUREMENT_MISMATCH", "severity": "warning", "suggested_mode": check["guess"],
+            "message": f"These spectra look like {L[check['guess']]} ({100 * check['share']:.0f} % of samples, "
+                       f"from the band positions), but were analysed as {L[mode]}. "
+                       f"Change the measurement type if this is wrong."}
+
+
+# --------------------------------------------------------------------------- spectra view (Spectra tab)
+VIEW_NORMALISE = ("none", "chl_peak", "max", "wavelength")
+DERIV_ORDERS = (0, 1, 2, 4)
+_SUPERSCRIPT = {1: "", 2: "\u00b2", 4: "\u2074"}
+
+
+def clean_view(raw) -> dict:
+    """Whitelist + clamp the Spectra-tab options."""
+    raw = raw if isinstance(raw, dict) else {}
+    v = {"scattering": "none", "smoothing": 0, "normalise": "none", "normalise_nm": 678.0,
+         "average": bool(raw.get("average")), "derivative": 0, "deriv_window": 15, "reference": None}
+    if raw.get("scattering") in SCATTERING:
+        v["scattering"] = raw["scattering"]
+    w = int(_num(raw.get("smoothing"), 0, 51, 0))
+    v["smoothing"] = 0 if w < 5 else (w | 1)
+    if raw.get("normalise") in VIEW_NORMALISE:
+        v["normalise"] = raw["normalise"]
+    v["normalise_nm"] = _num(raw.get("normalise_nm"), *WL_LIMITS, 678.0)
+    d = int(_num(raw.get("derivative"), 0, 4, 0))
+    v["derivative"] = d if d in DERIV_ORDERS else 0
+    v["deriv_window"] = int(_num(raw.get("deriv_window"), 5, 51, 15)) | 1
+    if isinstance(raw.get("reference"), str) and raw["reference"].strip():
+        v["reference"] = _clean_name(raw["reference"])
+    return v
+
+
+def spectra_view(sp: dict, settings: dict, view: dict, include=None) -> dict:
+    """Corrected / normalised / derivative / averaged / difference spectra for display.
+
+    Order: per-sample corrections (library ``preprocess``: scattering -> smoothing -> normalise)
+    -> derivative -> group mean +- SD (library ``average_replicates``) -> minus the reference.
+    Averaging last makes the SD band the spread of exactly the plotted quantity."""
+    sp, used_blank = _apply_blank(sp, settings["blank"])
+    names = [n for n in sp["samples"] if include is None or n in include]
+    if not names:
+        raise InputError("no samples selected")
+    wl = sp["wavelength"]
+    S = {n: sp["samples"][n] for n in names}
+    finite = np.all(np.isfinite(np.vstack(list(S.values()))), axis=0)
+    if finite.sum() < 20:
+        raise InputError("the selected spectra share fewer than 20 valid wavelengths")
+    wl, S = wl[finite], {n: y[finite] for n, y in S.items()}
+    groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
+    cfg = {}
+    if view["scattering"] != "none":
+        cfg["scattering"] = view["scattering"]
+    if view["smoothing"]:
+        cfg["smoothing"] = {"window": view["smoothing"], "polyorder": 3}
+    if view["normalise"] == "wavelength":
+        if not wl.min() <= view["normalise_nm"] <= wl.max():
+            raise InputError(f"normalisation wavelength {view['normalise_nm']:.0f} nm is outside the data")
+        cfg["normalise"] = {"method": "wavelength", "wavelength": view["normalise_nm"]}
+    elif view["normalise"] != "none":
+        cfg["normalise"] = view["normalise"]
+    try:
+        out, log = cs.preprocess({"wavelength": wl, "samples": S}, cfg)
+    except ValueError as e:  # e.g. no data in the Chl-peak window
+        raise InputError(f"preprocessing failed: {e}")
+    y_label = "Absorbance" + (" (normalised)" if cfg.get("normalise") else "")
+    if view["derivative"]:
+        k = view["derivative"]
+        try:
+            out = cs.derivative(out, k, view["deriv_window"])
+        except ValueError as e:
+            raise InputError(str(e))
+        log.append({"step": "derivative", "params": {"order": k, "window": view["deriv_window"],
+                                                     "method": "savgol"}})
+        y_label = f"d{_SUPERSCRIPT[k]}A/d\u03bb{_SUPERSCRIPT[k]}" + (" (normalised)" if cfg.get("normalise") else "")
+    sd, members = {}, {n: [n] for n in out["samples"]}
+    if view["average"]:
+        out, members = cs.average_replicates(out, groups)
+        sd = out.get("sd") or {}
+        log.append({"step": "average_replicates", "params": {"sd": "sample SD (n-1)"}})
+    reference = view["reference"]
+    if reference:
+        if reference not in out["samples"]:
+            raise InputError(f"reference '{reference}' is not among the "
+                             f"{'groups' if view['average'] else 'samples'} shown")
+        out = cs.difference(out, reference)
+        sd.pop(reference, None)
+        log.append({"step": "difference", "params": {"reference": reference}})
+        y_label = "\u0394 " + y_label
+    return {"wavelength": _r(out["wavelength"], 7), "curves": {n: _r(y) for n, y in out["samples"].items()},
+            "sd": {n: _r(y) for n, y in sd.items() if n in out["samples"]},
+            "members": members, "groups": groups, "group_mode": mode, "blank": used_blank,
+            "reference": reference, "y_label": y_label, "log": cs._utils.to_jsonable(log), "view": view}
+
+
+# --------------------------------------------------------------------------- publication figures
+FIG_KINDS = ("curves", "deconvolution", "groups")
+FIG_FORMATS = {"png": "image/png", "svg": "image/svg+xml"}
+MAX_FIG_COMPONENTS = 24
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _text(s, limit=120) -> str:
+    """Free text for figure labels: no control characters, '$' escaped (no mathtext)."""
+    s = "".join(ch for ch in str(s if s is not None else "")[:limit] if ch >= " ")
+    return s.replace("$", r"\$")
+
+
+def _vec(v, n, what) -> np.ndarray:
+    if not isinstance(v, list) or len(v) != n:
+        raise InputError(f"{what} must be a list of {n} numbers")
+    try:
+        return np.asarray([np.nan if x is None else x for x in v], float)
+    except (TypeError, ValueError):
+        raise InputError(f"{what} must be numeric")
+
+
+def _grid(v) -> np.ndarray:
+    if not isinstance(v, list) or not 10 <= len(v) <= MAX_POINTS:
+        raise InputError(f"wavelength grid must have 10-{MAX_POINTS} points")
+    w = _vec(v, len(v), "wavelength")
+    if not np.all(np.isfinite(w)) or np.any(np.diff(w) <= 0):
+        raise InputError("wavelength must be finite and increasing")
+    return w
+
+
+def _bar_colors(body, n):
+    """One #rrggbb per bar (group colours of the Groups tab) or a single colour; invalid entries fall back."""
+    cs_ = body.get("colors")
+    if isinstance(cs_, list) and len(cs_) == n:
+        return [_color(c) or "#3b7dd8" for c in cs_]
+    return _color(body.get("color")) or "#3b7dd8"
+
+
+def _color(c):
+    return c if isinstance(c, str) and _HEX.match(c) else None
+
+
+FIG_FONTS = {"sans": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+             "serif": ["Times New Roman", "Liberation Serif", "DejaVu Serif"]}
+FIG_LEGENDS = ("best", "right", "top", "bottom", "none")
+FIG_DPI = (150, 300, 600)
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)  # Arial missing on the server -> quiet fallback
+
+
+def clean_style(raw) -> dict:
+    """Figure style (the page's 'Figure style & export' panel), whitelisted and clamped.
+    width_mm 30-300 (85 single column, 175 double), aspect = width / height 0.5-2.5."""
+    raw = raw if isinstance(raw, dict) else {}
+    dpi = int(_num(raw.get("dpi"), 72, 1200, 300))
+    return {"width_mm": _num(raw.get("width_mm"), 30, 300, 120), "aspect": _num(raw.get("aspect"), 0.5, 2.5, 1.5),
+            "dpi": dpi if dpi in FIG_DPI else 300, "font_size": _num(raw.get("font_size"), 6, 16, 9),
+            "font": raw.get("font") if raw.get("font") in FIG_FONTS else "sans",
+            "legend": raw.get("legend") if raw.get("legend") in FIG_LEGENDS else "best",
+            "grid": bool(raw.get("grid", False)), "line_width": _num(raw.get("line_width"), 0.3, 6, 1.3),
+            "sd_alpha": _num(raw.get("sd_alpha"), 0, 0.6, 0.18)}
+
+
+def build_figure(body: dict):
+    """Validate a figure request and render it with ``cyanospectra.viz`` in the requested style."""
+    sty = clean_style(body.get("style"))
+    rc = {"font.size": sty["font_size"], "font.family": "serif" if sty["font"] == "serif" else "sans-serif",
+          f"font.{'serif' if sty['font'] == 'serif' else 'sans-serif'}": FIG_FONTS[sty["font"]],
+          "svg.fonttype": "none"}  # SVG text stays editable text
+    from matplotlib import rc_context
+    with rc_context(rc):
+        fig, mimetype, name = _build_figure(body, sty)
+        w = sty["width_mm"] / 25.4
+        fig.set_size_inches(w, w / sty["aspect"])
+        if sty["grid"]:
+            for ax in fig.axes:
+                ax.grid(True, color="0.9", lw=0.6); ax.set_axisbelow(True)
+        try:
+            fig.tight_layout()
+        except (ValueError, RuntimeError):
+            pass
+        try:
+            data = cs.viz.figure_bytes(fig, name.rsplit(".", 1)[1], dpi=sty["dpi"])
+        except (ValueError, RuntimeError) as e:  # e.g. a label the text engine cannot lay out
+            raise InputError(f"figure could not be rendered: {e}")
+    return data, mimetype, name
+
+
+def _build_figure(body: dict, sty: dict):
+    """Validate a figure request and render it with ``cyanospectra.viz``. Returns (bytes, mimetype, name)."""
+    kind, fmt = body.get("kind"), body.get("format", "png")
+    if kind not in FIG_KINDS:
+        raise InputError("unknown figure kind")
+    if fmt not in FIG_FORMATS:
+        raise InputError("format must be png or svg")
+    title = _text(body.get("title")) or None
+    if kind == "curves":
+        wl = _grid(body.get("wavelength"))
+        raw = body.get("curves")
+        if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_SAMPLES:
+            raise InputError(f"1-{MAX_SAMPLES} curves expected")
+        curves = []
+        for i, c in enumerate(raw):
+            if not isinstance(c, dict):
+                raise InputError("curve must be an object")
+            curves.append({"label": _text(c.get("label"), 80), "y": _vec(c.get("y"), wl.size, f"curve {i + 1}"),
+                           "color": _color(c.get("color")), "dash": int(_num(c.get("dash"), 0, 3, 0)), "thin": bool(c.get("thin")),
+                           "sd": _vec(c["sd"], wl.size, f"SD of curve {i + 1}") if c.get("sd") is not None else None})
+        y_max = _num(body.get("y_max"), 0.01, 1e6, None) if body.get("y_max") is not None else None
+        fig = cs.viz.plot_curves(wl, curves, _text(body.get("x_label")) or "Wavelength (nm)",
+                                 _text(body.get("y_label")) or "Absorbance", title, bool(body.get("zero_line")),
+                                 y_max=y_max, line_width=sty["line_width"], sd_alpha=sty["sd_alpha"],
+                                 legend=sty["legend"])
+    elif kind == "deconvolution":
+        r = body.get("result")
+        if not isinstance(r, dict):
+            raise InputError("result missing")
+        wl = _grid(r.get("wavelength"))
+        comps = r.get("components")
+        if not isinstance(comps, dict) or len(comps) > MAX_FIG_COMPONENTS:
+            raise InputError(f"at most {MAX_FIG_COMPONENTS} components")
+        res = {"wavelength": wl, "method": "NNLS" if r.get("method") == "nnls" else "Gaussian",
+               "fit": {"r2": _f((r.get("fit") or {}).get("r2"))},
+               "components": {_clean_name(k, 40): _vec(v, wl.size, f"component {_clean_name(k, 40)}")
+                              for k, v in comps.items()}}
+        for k in ("observed", "fitted", "residual", "baseline"):
+            res[k] = _vec(r.get(k), wl.size, k)
+        fig = cs.viz.plot_deconvolution(res, title=title)
+    else:
+        labels = body.get("labels")
+        if not isinstance(labels, list) or not 1 <= len(labels) <= MAX_SAMPLES:
+            raise InputError(f"1-{MAX_SAMPLES} groups expected")
+        n = len(labels)
+        means, sds = _vec(body.get("means"), n, "means"), _vec(body.get("sds"), n, "sds")
+        pts = body.get("points") or []
+        if not isinstance(pts, list) or len(pts) not in (0, n):
+            raise InputError("points must have one list per group")
+        points = [list(_vec(p, len(p), "points")) if isinstance(p, list) and len(p) <= MAX_SAMPLES else []
+                  for p in pts]
+        fig = cs.viz.plot_group_bars([_text(x, 40) for x in labels], list(means), list(np.nan_to_num(sds)),
+                                     points, _text(body.get("y_label")), _bar_colors(body, n),
+                                     title)
+    return fig, FIG_FORMATS[fmt], f"absorption_{kind}.{fmt}"
+
+
+def _error(msg, code=400):
+    return jsonify({"status": "error", "error": msg}), code
+
+
+def _json_field(name):
+    raw = request.form.get(name)
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        raise InputError(f"'{name}' is not valid JSON")
+
+
+# --------------------------------------------------------------------------- routes
+@absorption_bp.route("/absorption")
+def absorption_page():
+    return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"),
+                           validation_gauss=validation_summary("synechocystis", "gaussian"),
+                           default_bands=default_bands())
+
+
+@absorption_bp.route("/absorption_spectra")
+def absorption_redirect():
+    return redirect(url_for("absorption_spectra.absorption_page"), 301)
+
+
+@absorption_bp.route("/api/absorption_process", methods=["POST"])
+@limiter.limit("30 per minute")
+def absorption_process():
+    """Multipart: files[] and/or text, mode, settings (JSON), sample_settings (JSON)."""
+    try:
+        mode = request.form.get("mode", "whole")
+        if mode not in MODES and mode != "auto":
+            raise InputError("unknown mode")
+        settings = clean_settings(_json_field("settings"))
+        sample_settings = _sample_settings(_json_field("sample_settings"))
+        sp = parse_request_spectra()
+        if len(sp["samples"]) > MAX_SAMPLES:
+            raise InputError(f"At most {MAX_SAMPLES} samples per analysis.")
+        auto = mode == "auto"
+        if auto:
+            mode = detect_mode(sp)
+        if settings["uncertainty_n"] * len(sp["samples"]) > MAX_UNC_WORK:
+            raise InputError("Too many uncertainty draws for this many samples; lower n.")
+        fit = request.form.get("fit", "true") != "false"
+        result = run_mode(mode, sp, settings, sample_settings, fit=fit)
+        result["measurement_check"]["auto"] = auto
+        result["spectra"] = spectra_payload(sp)
+        result["status"] = "ok"
+        return jsonify(result)
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred while analysing the spectra.", 500)
+
+
+@absorption_bp.route("/api/absorption_analyze", methods=["POST"])
+@limiter.limit("60 per minute")
+def absorption_analyze():
+    """JSON: {mode, spectra, settings, sample_settings, include} -> re-run without re-uploading."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise InputError("JSON body expected")
+        mode = body.get("mode", "whole")
+        if mode not in MODES:
+            raise InputError("unknown mode")
+        settings = clean_settings(body.get("settings"))
+        sp = _validate_spectra_json(body.get("spectra"))
+        include = body.get("include")
+        include = {_clean_name(n) for n in include} if isinstance(include, list) else None
+        n = len(include) if include is not None else len(sp["samples"])
+        if settings["uncertainty_n"] * n > MAX_UNC_WORK:
+            raise InputError("Too many uncertainty draws for this many samples; lower n.")
+        result = run_mode(mode, sp, settings, _sample_settings(body.get("sample_settings")), include,
+                          fit=body.get("fit", True) is not False)
+        result["status"] = "ok"
+        return jsonify(result)
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred while analysing the spectra.", 500)
+
+
+@absorption_bp.route("/api/absorption_validate", methods=["POST"])
+@limiter.limit("30 per minute")
+def absorption_validate():
+    """JSON: {whole: <whole-cell result ratios>, chl_car: <extract result>, pbs: <extract result>}.
+
+    Matches samples by name and compares whole-cell ratios with extract ratios (per mL culture)."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise InputError("JSON body expected")
+        return jsonify({"status": "ok", **validate_payload(body)})
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred during validation.", 500)
+
+
+@absorption_bp.route("/api/absorption_spectra_view", methods=["POST"])
+@limiter.limit("60 per minute")
+def absorption_spectra_view():
+    """JSON: {spectra, settings (blank, grouping), view, include} -> processed spectra for display."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise InputError("JSON body expected")
+        sp = _validate_spectra_json(body.get("spectra"))
+        include = body.get("include")
+        include = {_clean_name(n) for n in include} if isinstance(include, list) else None
+        out = spectra_view(sp, clean_settings(body.get("settings")), clean_view(body.get("view")), include)
+        return jsonify({"status": "ok", **out})
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred while processing the spectra.", 500)
+
+
+@absorption_bp.route("/api/absorption_figure", methods=["POST"])
+@limiter.limit("30 per minute")
+def absorption_figure():
+    """JSON figure request (see ``build_figure``) -> PNG (150/300/600 dpi, default 300) or SVG download."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise InputError("JSON body expected")
+        data, mimetype, name = build_figure(body)
+        return send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=True, download_name=name)
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred while drawing the figure.", 500)
+
+
+def _f(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return math.nan
+    return x if math.isfinite(x) else math.nan
+
+
+def validate_payload(body: dict) -> dict:
+    whole = body.get("whole") or {}
+    cc = body.get("chl_car") or {}
+    pb = body.get("pbs") or {}
+    if not isinstance(whole, dict) or not whole:
+        raise InputError("whole-cell ratios missing")
+    if len(whole) > MAX_SAMPLES:
+        raise InputError(f"at most {MAX_SAMPLES} samples")
+    ext = {}
+    for n in whole:
+        c = (cc.get(n) or {}) if isinstance(cc, dict) else {}
+        p = (pb.get(n) or {}) if isinstance(pb, dict) else {}
+        chl, car = _f(c.get("Chl a")), _f(c.get("Car"))
+        pc, apc = _f(p.get("PC")), _f(p.get("APC"))
+        r = {}
+        if chl > 0 and math.isfinite(car):
+            r["Car/Chl"] = car / chl
+        if pc > 0 and math.isfinite(apc):
+            r["APC/PC"] = apc / pc
+        if chl > 0 and math.isfinite(pc):
+            r["PC/Chl"] = pc / chl
+            if math.isfinite(apc):
+                r["PBS/Chl"] = (pc + apc) / chl
+        if r:
+            ext[_clean_name(n)] = r
+    pairs = {}
+    for k in ("Car/Chl", "APC/PC", "PC/Chl", "PBS/Chl"):
+        rows = []
+        for n, wr in whole.items():
+            n = _clean_name(n)
+            a, b = _f((wr or {}).get(k)), _f(ext.get(n, {}).get(k))
+            if math.isfinite(a) and math.isfinite(b):
+                rows.append({"sample": n, "whole": a, "extract": b})
+        stats = {}
+        if len(rows) >= 3:
+            a = np.array([r["whole"] for r in rows])
+            b = np.array([r["extract"] for r in rows])
+            stats = {"n": len(rows), "pearson_r": _r(np.corrcoef(a, b)[0, 1]) if np.std(a) > 0 and np.std(b) > 0 else None,
+                     "median_ratio": _r(np.median(a / b)) if np.all(b != 0) else None,
+                     "median_abs_rel_error": _r(np.median(np.abs(a - b) / np.abs(b))) if np.all(b != 0) else None}
+        pairs[k] = {"rows": rows, "stats": stats}
+    return {"pairs": pairs, "n_matched": len(ext)}

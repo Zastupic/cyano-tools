@@ -218,7 +218,7 @@ def create_app(*, testing=False):
         '/RapidLightCurves', '/MIMS',
         '/MIMS_data_analysis_periodic', '/statistics',
         '/calculators', '/sigma',
-        '/PBR', '/FBA',
+        '/PBR', '/FBA', '/absorption',
     ])
 
     # ── Bot detection patterns ────────────────────────────────────────────
@@ -496,6 +496,7 @@ def create_app(*, testing=False):
     from .metabolic_model import metabolic_bp
     from .sigma_analysis import sigma_bp
     from .pbr_analysis import pbr_analysis_bp
+    from .absorption_spectra import absorption_bp
     from .fluorescence_annotation import fluorescence_annotation
     from .xlsx_export import xlsx_export
 
@@ -523,6 +524,7 @@ def create_app(*, testing=False):
     app.register_blueprint(metabolic_bp, url_prefix='/')
     app.register_blueprint(sigma_bp, url_prefix='/')
     app.register_blueprint(pbr_analysis_bp, url_prefix='/')
+    app.register_blueprint(absorption_bp, url_prefix='/')
     app.register_blueprint(fluorescence_annotation, url_prefix='/')
     app.register_blueprint(xlsx_export, url_prefix='/')  # shared Excel builder (/api/export_xlsx)
 

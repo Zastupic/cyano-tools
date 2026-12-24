@@ -1,0 +1,274 @@
+"""Build and validate the mass-specific Synechocystis reference library.
+
+    python -m website.cyanospectra.build_reference            # calibrate, validate, write JSON
+    python -m website.cyanospectra.build_reference --check    # validate the shipped JSON only
+
+Calibration data: the Izrael dataset (Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells,
+methanol extracts, PBS extracts; T. Danisova), shipped as example data in
+website/static/files/examples/absorption/.
+
+Two calibration steps, both cross-validated (calibrate on phase _1, test on _2, and vice versa; the
+shipped library is calibrated on _1 + _2; phase _3 is not used, decision D9):
+1. Shape: shift, broadening, Chl a Soret scale and C-PC shoulder (``invivo.PARAM_NAMES``), by
+   minimising the NNLS residual of the whole-cell fits. No extract data is used in this step.
+2. Amplitude: one scale factor for Car (relative to Chl a): the median whole-cell / extract Car/Chl on
+   the calibration half (volume-independent). APC was tried and rejected (unstable across folds).
+   PC/Chl cannot be calibrated this way until the extraction volumes are known.
+"""
+from __future__ import annotations
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+import numpy as np
+from scipy.optimize import differential_evolution, minimize
+from . import extracts, invivo
+from .deconvolution import NNLSDeconvolver
+from .parsing import parse_table
+from .qc import run_qc
+from .reference import ReferenceLibrary, LIBRARIES, get_library, MASS_SPECIFIC
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "website" / "static" / "files" / "examples" / "absorption"
+FILES = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx",
+         "pbs": "pbs_extracts_izrael.xlsx"}
+RATIOS = ("Car/Chl", "APC/PC", "PC/Chl", "PBS/Chl")
+# 400-450 nm is excluded: there the Chl a Soret, the carotenoids and the scattering baseline trade off,
+# which degraded Car/Chl (r 0.63 -> 0.82 when excluded, see docs/absorption_spectra.md)
+FIT_RANGE = (450.0, 750.0)
+# ratios whose numerator amplitude is calibrated against the extracts (volume-independent pairs).
+# Only Car: its factor is stable across the cross-validation folds (0.60 vs 0.56). The APC factor was not
+# (1.74 vs 0.88), so APC keeps the Bennett & Bogorad anchor (see docs/absorption_spectra.md).
+AMPLITUDE_RATIOS = {"Car": "Car/Chl"}
+REPORT_PATH = LIBRARIES["synechocystis"].with_suffix(".validation.json")
+VERSION = "1.0.0"
+CHL_PEAK_RANGE = (670.0, 690.0)
+
+
+# --------------------------------------------------------------------------- data
+def load_dataset() -> dict:
+    sp = {k: parse_table((EXAMPLES / f).read_bytes()) for k, f in FILES.items()}
+    cc = extracts.analyze_extracts(sp["chl_car"], "chl_car")["samples"]
+    pb = extracts.analyze_extracts(sp["pbs"], "pbs")["samples"]
+    ref = {}
+    for n in sp["whole"]["samples"]:
+        if n not in cc:
+            continue
+        chl, car = cc[n]["culture"]["Chl a"], cc[n]["culture"]["Car"]
+        r = {"Car/Chl": car / chl if chl > 0 else math.nan}
+        if n in pb:
+            pc, apc = pb[n]["culture"]["PC"], pb[n]["culture"]["APC"]
+            r.update({"APC/PC": apc / pc if pc > 0 else math.nan, "PC/Chl": pc / chl if chl > 0 else math.nan,
+                      "PBS/Chl": (pc + apc) / chl if chl > 0 else math.nan})
+        ref[n] = r
+    wl = sp["whole"]["wavelength"]
+    m = (wl >= FIT_RANGE[0]) & (wl <= FIT_RANGE[1])
+    # spectra with a misplaced Chl a maximum (wavelength shift; HH 3_2 in this dataset) are excluded
+    shifted = sorted({f["sample"] for f in run_qc(sp["whole"], chl_peak_range=CHL_PEAK_RANGE)
+                      if f["code"] == "PEAK_POSITION"})
+    return {"wl": wl[m], "samples": {n: y[m] for n, y in sp["whole"]["samples"].items() if n not in shifted},
+            "extract_ratios": ref, "excluded": shifted}
+
+
+def phase(name: str) -> str:
+    return name.rsplit("_", 1)[-1]
+
+
+# --------------------------------------------------------------------------- library from parameters
+def make_library(params: dict, calibration: dict | None = None, amplitude: dict | None = None) -> ReferenceLibrary:
+    """amplitude: {pigment: factor}; the pigment's spectrum is multiplied by the factor."""
+    spec = invivo.invivo_spectra(params, invivo.TABLE)
+    for pig, k in (amplitude or {}).items():
+        spec[pig] = spec[pig] * k
+    p = {**invivo.PARAM_START, **params}
+    common = {"units": MASS_SPECIFIC, "origin": "in vivo (transformed from in vitro)",
+              "transform": {k: round(float(v), 3) for k, v in p.items()}}
+    amp = {k: round(float(v), 4) for k, v in (amplitude or {}).items()}
+    src = {
+        "Chl": ("Chl a: PhotochemCAD 2 (diethyl ether; Strain et al. 1963 extinction) shape; Qy maximum scaled to "
+                "1/12.9447 (ug/mL)^-1 cm^-1 (methanol, Zavrel et al. 2015 Bio-protocol, doi:10.21769/BioProtoc.1467)",
+                "Soret/Qy red-shift + Gaussian broadening, integral preserved"),
+        "Car": ("Carotenoid pool: equal-mass beta-carotene, zeaxanthin, echinenone, myxoxanthophyll Gauss-peak spectra "
+                "(Kupper et al. 2007; Thrane et al. 2015 PLoS ONE, doi:10.1371/journal.pone.0137645, CC BY 4.0); "
+                "scaled to 0.221 (ug/mL)^-1 cm^-1 at 470 nm (Zavrel et al. 2015 / Wellburn 1994)",
+                "red-shift + Gaussian broadening, integral preserved"),
+        "PC": ("C-phycocyanin: Gaussian band at 620 nm whose width and height reproduce the Bennett & Bogorad 1973 "
+               "coefficients at 615 and 652 nm (doi:10.1083/jcb.58.2.419)", "shift + broadening, integral preserved"),
+        "APC": ("Allophycocyanin: 652 nm band + 618 nm shoulder reproducing the Bennett & Bogorad 1973 coefficients "
+                "at 615 and 652 nm (doi:10.1083/jcb.58.2.419)", "shift + broadening, integral preserved"),
+    }
+    lib = ReferenceLibrary(version=VERSION, description=(
+        "Mass-specific in vivo reference spectra for Synechocystis sp. PCC 6803, (ug/mL)^-1 cm^-1. In vitro shapes "
+        "from open sources, anchored to the extract equations, transformed to in vivo with shape parameters "
+        "calibrated on whole-cell spectra (Izrael dataset)."))
+    for pig, v in spec.items():
+        lib.add({"id": f"{pig.lower()}_invivo_synechocystis", "pigment": pig, **common,
+                 "method": src[pig][1], "source": src[pig][0],
+                 "wavelength": invivo.TABLE.tolist(), "absorbance": [float(f"{x:.6g}") for x in v],
+                 **({"amplitude_factor": amp[pig]} if pig in amp else {}),
+                 **({"calibration": calibration} if calibration else {})})
+    return lib
+
+
+def _fit_all(lib, wl, samples):
+    dec = NNLSDeconvolver(library=lib, baseline="power_law", select_model=False)
+    return {n: dec.fit(wl, y) for n, y in samples.items()}
+
+
+def objective_factory(wl, samples):
+    names = list(samples)
+    Y = [samples[n] for n in names]
+    norm = [float(np.sum(y ** 2)) for y in Y]
+    keys = invivo.PARAM_NAMES
+
+    def f(x):
+        lib = make_library(dict(zip(keys, x)))
+        dec = NNLSDeconvolver(library=lib, baseline="power_law", select_model=False)
+        return float(sum(dec._solve(wl, y, ["Chl", "Car", "PC", "APC"])["rss"] / nm for y, nm in zip(Y, norm)))
+    return f
+
+
+def calibrate(wl, samples, seed=0, maxiter=60) -> dict:
+    keys = invivo.PARAM_NAMES
+    bounds = [invivo.PARAM_BOUNDS[k] for k in keys]
+    f = objective_factory(wl, samples)
+    de = differential_evolution(f, bounds, seed=seed, maxiter=maxiter, popsize=10, tol=1e-6, polish=False,
+                                x0=[invivo.PARAM_START[k] for k in keys])
+    res = minimize(f, de.x, method="Powell", bounds=bounds, options={"xtol": 1e-3, "ftol": 1e-9})
+    x = res.x if res.fun <= de.fun else de.x
+    return {"params": dict(zip(keys, map(float, x))), "objective": float(min(res.fun, de.fun)),
+            "n_spectra": len(samples)}
+
+
+def amplitude_factors(fits: dict, extract_ratios: dict) -> dict:
+    """{pigment: median(whole-cell ratio / extract ratio)} for the volume-independent ratios."""
+    out = {}
+    for pig, r in AMPLITUDE_RATIOS.items():
+        q = [fits[n]["ratios"].get(r) / extract_ratios[n][r] for n in fits
+             if n in extract_ratios and extract_ratios[n].get(r) and fits[n]["ratios"].get(r)
+             and np.isfinite(fits[n]["ratios"][r]) and np.isfinite(extract_ratios[n][r]) and extract_ratios[n][r] > 0]
+        if len(q) >= 3:
+            out[pig] = float(np.median(q))
+    return out
+
+
+def calibrate_full(wl, samples, extract_ratios, seed=0, maxiter=60) -> dict:
+    c = calibrate(wl, samples, seed, maxiter)
+    fits = _fit_all(make_library(c["params"]), wl, samples)
+    c["amplitude"] = amplitude_factors(fits, extract_ratios)
+    return c
+
+
+# --------------------------------------------------------------------------- validation
+def compare(fits: dict, extract_ratios: dict) -> dict:
+    out = {}
+    for r in RATIOS:
+        pairs = [(fits[n]["ratios"].get(r), extract_ratios[n].get(r)) for n in fits if n in extract_ratios]
+        pairs = [(a, b) for a, b in pairs if a is not None and b is not None and np.isfinite(a) and np.isfinite(b)]
+        if len(pairs) < 3:
+            continue
+        a, b = np.array(pairs).T
+        out[r] = {"n": len(pairs), "pearson_r": float(np.corrcoef(a, b)[0, 1]),
+                  "median_ratio_wholecell_to_extract": float(np.median(a / b)),
+                  "median_abs_rel_error": float(np.median(np.abs(a - b) / b)),
+                  "slope_through_origin": float(np.dot(a, b) / np.dot(b, b))}
+    return out
+
+
+def by_condition(fits, extract_ratios, ratio):
+    """Median whole-cell/extract ratio per light x CO2 condition (first token of the name)."""
+    g = {}
+    for n, f in fits.items():
+        a, b = f["ratios"].get(ratio), extract_ratios.get(n, {}).get(ratio)
+        if a is not None and b is not None and np.isfinite(a) and np.isfinite(b) and b > 0:
+            g.setdefault(n.split()[0], []).append(a / b)
+    return {k: float(np.median(v)) for k, v in sorted(g.items())}
+
+
+def run(write=True, seed=0, maxiter=60) -> dict:
+    t0 = time.time()
+    d = load_dataset()
+    wl, S, ext = d["wl"], d["samples"], d["extract_ratios"]
+    sets = {ph: {n: y for n, y in S.items() if phase(n) == ph and n in ext} for ph in ("1", "2")}
+    report = {"fit_range_nm": list(FIT_RANGE), "excluded_samples": d["excluded"], "cross_validation": {},
+              "parametric_baseline": {}}
+    for cal, test in (("1", "2"), ("2", "1")):
+        c = calibrate_full(wl, sets[cal], ext, seed, maxiter)
+        test_fits = _fit_all(make_library(c["params"], amplitude=c["amplitude"]), wl, sets[test])
+        report["cross_validation"][f"calibrate_{cal}_test_{test}"] = {
+            "params": c["params"], "amplitude": c["amplitude"], "test": compare(test_fits, ext),
+            "test_shape_only": compare(_fit_all(make_library(c["params"]), wl, sets[test]), ext)}
+    allset = {**sets["1"], **sets["2"]}
+    final = calibrate_full(wl, allset, ext, seed, maxiter)
+    cal_info = {"dataset": "Izrael (Synechocystis sp. PCC 6803 WT, integrating sphere), phases _1 + _2",
+                "excluded_samples": d["excluded"],
+                "n_spectra": final["n_spectra"], "fit_range_nm": list(FIT_RANGE), "objective": final["objective"],
+                "amplitude_ratios": AMPLITUDE_RATIOS, "date": time.strftime("%Y-%m-%d")}
+    lib = make_library(final["params"], cal_info, final["amplitude"])
+    fits = _fit_all(lib, wl, allset)
+    report["final"] = {"params": final["params"], "amplitude": final["amplitude"], "in_sample": compare(fits, ext),
+                       "by_condition_PC/Chl": by_condition(fits, ext, "PC/Chl"),
+                       "by_condition_Car/Chl": by_condition(fits, ext, "Car/Chl"),
+                       "median_r2": float(np.median([f["fit"]["r2"] for f in fits.values()])),
+                       "median_rmse": float(np.median([f["fit"]["rmse"] for f in fits.values()]))}
+    base = _fit_all(get_library("parametric"), wl, allset)
+    report["parametric_baseline"] = compare(base, ext)
+    report["seconds"] = round(time.time() - t0, 1)
+    if write:
+        LIBRARIES["synechocystis"].write_text(lib.to_json(), encoding="utf-8")
+        REPORT_PATH.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    return report
+
+
+def check() -> dict:
+    """Validate the shipped library on the calibration data (in-sample; for regression tests)."""
+    d = load_dataset()
+    S = {n: y for n, y in d["samples"].items() if phase(n) in ("1", "2") and n in d["extract_ratios"]}
+    fits = _fit_all(get_library("synechocystis"), d["wl"], S)
+    return {"in_sample": compare(fits, d["extract_ratios"]),
+            "median_r2": float(np.median([f["fit"]["r2"] for f in fits.values()]))}
+
+
+def evaluate_methods(write=True) -> dict:
+    """Score each deconvolution method of the tool (pipeline.analyze, shipped library, FIT_RANGE)
+    against the extracts on phases _1 + _2. Gaussian bands do not use the calibrated shapes (only
+    their area-to-concentration factors), so for them this is close to an independent test.
+    Stored in the report under 'method_check'."""
+    from .pipeline import analyze
+    d = load_dataset()
+    S = {n: y for n, y in d["samples"].items() if phase(n) in ("1", "2") and n in d["extract_ratios"]}
+    res = analyze({"spectra": {"wavelength": d["wl"], "samples": S}, "library": "synechocystis",
+                   "deconvolution": {"method": ["gaussian", "nnls"], "range": list(FIT_RANGE)},
+                   "uncertainty": {"n": 0}, "interpret": False})
+    out = {}
+    for m in ("gaussian", "nnls"):
+        fits = {n: by[m] for n, by in res["deconvolution"].items() if m in by}
+        out[m] = {"basis": "in-sample (shipped library)", **compare(fits, d["extract_ratios"]),
+                  "median_r2": float(np.median([f["fit"]["r2"] for f in fits.values()]))}
+    if write and REPORT_PATH.is_file():
+        rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        rep["method_check"] = out
+        REPORT_PATH.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="validate the shipped library only")
+    ap.add_argument("--methods", action="store_true",
+                    help="score the tool's methods (Gaussian, NNLS) against the extracts; adds 'method_check' to the report")
+    ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--maxiter", type=int, default=60)
+    a = ap.parse_args(argv)
+    if a.methods:
+        rep = evaluate_methods(write=not a.no_write)
+    else:
+        rep = check() if a.check else run(write=not a.no_write, maxiter=a.maxiter)
+    json.dump(rep, sys.stdout, indent=1)
+    print()
+
+
+if __name__ == "__main__":
+    main()

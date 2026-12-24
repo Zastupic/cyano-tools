@@ -1,0 +1,86 @@
+# cyanospectra in CyanoTools: changes against the original
+
+Upstream: github.com/teridan28/AI-agents, `cyanospectra.zip`, version 0.1.0 (T. Danišová).
+Vendored on 2026-12-23 as `website/cyanospectra/`; version string `0.1.0+cyanotools.1`.
+Joint DoAB project; no separate licence (the code is part of CyanoTools).
+
+This copy is maintained independently of the original repository (developer decision
+2026-12-23); the list below records what differs from the original import.
+
+## Not copied
+| File | Reason |
+|---|---|
+| `agent.py` | Sends the whole pasted table to an LLM. CyanoTools never sends raw data to an external LLM. |
+| `classification.py` | sklearn models (PLS-DA, RF, CNN); out of scope. `interpret_ratios` moved to `interpretation.py`. |
+| `examples/`, `tests/` | Tests ported to `tests/test_cyanospectra.py` (agent and classification tests left out, the rest unchanged). |
+
+## Security
+- `parse_table(source, allow_paths=False)`: a string is parsed as text, never opened as a file
+  unless `allow_paths=True`. Upstream read any short string naming an existing path, which made
+  `analyze({"spectra": "<path>"})` a file-read primitive in a web context. `pathlib.Path` still works.
+- `parse_metadata(..., allow_paths=False)`: same rule; also accepts bytes.
+- `ReferenceLibrary.from_json`: a `Path` is read, a string is always JSON text.
+
+## Parsing
+- One grid reader (`_from_grid`) for Excel and text: annotation rows above the header become
+  per-column metadata; `"10x diluted"` sets `metadata[name]["dilution"]`.
+- Empty columns (`EMPTY_COLUMN`, info) and partial columns covering < 50 % of the widest column
+  (`PARTIAL_COLUMN`, warning) are dropped instead of failing the whole file. The findings travel in
+  `spectra["source"]["findings"]` and `run_qc` reports them.
+- Columns named `blank…` go to `spectra["blanks"]`.
+- Shimadzu UVProbe-style text: preamble title used as the sample name for a single generic column
+  (`Abs.`); comma delimiter detection ignores non-numeric preamble lines; quotes stripped.
+- `merge_spectra(list)`: several files onto one grid (one Shimadzu file per sample).
+- Excel files are read with `header=None` so that the header row is detected, not assumed.
+
+## Grouping
+- `group_of(name, mode)`: `trailing` (upstream default, unchanged), `first_number`
+  (`LL 1_2` → `LL _2`: names of the form condition, replicate, phase), `none`.
+- `suggest_group_mode(names)`.
+- `analyze(payload)` accepts `grouping: {"mode": ...}`; the result carries `groups`.
+
+## QC
+- `run_qc(..., chl_peak_range=None)`: `PEAK_POSITION` warning when the Chl a red maximum lies
+  outside the given range (wavelength shift or misaligned column). Off by default.
+- Parse findings are included.
+
+## Mass-specific references
+- Records may carry `units: "mass_specific"` (absorbance per µg mL⁻¹ per cm, tabulated). They are
+  rendered without area normalisation, so NNLS weights are concentrations (µg mL⁻¹, 1 cm). A
+  library must not mix units (`ReferenceLibrary.units` raises).
+- NNLS results then carry `pigments[p]["conc"]`, mass ratios and `ratio_basis: "mass"`.
+- `GaussianDeconvolver(conc_per_area=...)`: converts band areas to concentrations with
+  1/∫ε of the mass-specific references over the fit range (an estimate).
+- Named built-in libraries: `get_library("parametric" | "synechocystis")`; `analyze` takes
+  `library: <name>`. Default stays `parametric` (upstream behaviour).
+- `invivo.py`: in vitro spectra (PhotochemCAD Chl a; Thrane 2015 Gauss-peak carotenoids;
+  PC and APC band models fixed by the Bennett & Bogorad cross-terms) and the in vivo transform
+  (shift + broadening, integral preserved; Chl a Soret scale; C-PC blue shoulder).
+- `build_reference.py`: calibration and cross-validated validation on the Izrael dataset; writes
+  `data/reference_library_synechocystis.json` and `.validation.json`.
+- `extracts.py`: Zavřel 2015 methanol and Bennett & Bogorad 1973 equations, culture conversion;
+  the single source of every extract coefficient.
+
+## Pipeline
+- `METHOD_DISAGREEMENT` warning when NNLS and Gaussian ratios differ by > 20 %.
+- `interpret_ratios(..., basis)`: no verdict for mass ratios with the area-ratio default thresholds.
+
+## Preprocessing and figures
+- `preprocessing.derivative(sp, order, window)`: Savitzky-Golay derivative spectra (moved out of
+  `viz.plot_derivative`, which now calls it); `preprocessing.difference(sp, reference)`.
+- `viz`: pigment colours changed to the palette validated for colour-vision deficiency (Car #c98a00,
+  APC #a0399b), the same values as the web page. New `plot_curves` (±SD bands, line styles),
+  `plot_group_bars` (the caller supplies mean/SD, so figure and table agree) and `figure_bytes`
+  (PNG 300 dpi / SVG). Top/right spines removed in the deconvolution figure. `plot_difference` uses
+  `preprocessing.difference`.
+
+## Lint
+- ruff (repo pre-commit hook) removed unused imports and split `import a, b` lines; no behaviour change.
+
+## Data files (provenance)
+| File | Source | Licence |
+|---|---|---|
+| `data/reference_library.json` | upstream parametric placeholders | upstream |
+| `data/gps_thrane2015.json` | Thrane et al. 2015 PLoS ONE 10: e0137645, S3 | CC BY 4.0 |
+| `data/chla_photochemcad.json` | PhotochemCAD 2 (Du et al. 1998; Dixon et al. 2005), Strain et al. 1963 extinction, via OMLC | freely available spectral database; cite the sources |
+| `data/reference_library_synechocystis.json` | built by `build_reference.py` | CyanoTools |

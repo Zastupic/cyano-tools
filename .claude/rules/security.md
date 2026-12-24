@@ -9,7 +9,11 @@ paths:
 # Security Rules
 - NEVER add an external host (script/style/font/img/connect) without updating
   the CSP in set_security_headers() in website/__init__.py.
-- JSON API endpoints called from JS MUST be @csrf.exempt.
+- CSRF: base.html's fetch wrapper adds X-CSRFToken to same-origin non-GET requests, so JSON
+  endpoints called from pages extending base.html need no @csrf.exempt. Exempt only endpoints
+  called without that wrapper.
+- Never pass a user-supplied string to a function that may read it as a file path (e.g.
+  cyanospectra parse_table/parse_metadata need allow_paths=False, the default).
 - Validate any user-supplied filename with safe_cache_key() — never build a
   filesystem path from raw user input (path-traversal guard).
 - Upload handlers MUST validate file type/extension before processing.

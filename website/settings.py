@@ -28,6 +28,7 @@ PAGE_NAMES = {
     '/sigma':                     'Sigma(II) Analysis',
     '/PBR':                       'PBR Data Analysis',
     '/FBA':                       'Metabolic Model (FBA)',
+    '/absorption':                'Absorption Spectra & Pigments',
 }
 
 @settings.route('/settings', methods=['GET', 'POST'])

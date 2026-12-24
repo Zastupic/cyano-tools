@@ -44,6 +44,12 @@ Designed for Jasco spectrofluorometers (`.csv`). Works with both 77 K and room-t
 
 **Fluorescence Spectra & EEM Analyzer** — Processes excitation-emission matrices and individual spectra to assess pigment-protein complex composition, PSII/PSI stoichiometry, and antenna attachment efficiency. Custom excitation/emission wavelengths can be selected for normalisation. Covers strains containing chlorophyll, phycocyanin, and phycoerythrin.
 
+### Absorption Spectroscopy
+
+Works with any spectrophotometer (`.xlsx`, `.csv`, `.txt`, Shimadzu UVProbe text exports, or a table pasted from Excel).
+
+**Absorption Spectra & Pigments** — Deconvolves whole-cell absorption spectra into chlorophyll a, carotenoids, phycocyanin and allophycocyanin (non-negative least squares on reference spectra with a joint scattering baseline, or Gaussian bands), giving concentrations and pigment ratios with QC flags. Calculates pigments from methanol (Zavřel et al. 2015) and PBS-buffer (Bennett & Bogorad 1973) extracts, validates whole-cell results against extracts, and draws derivative and difference spectra and publication figures. Built on the open-source *cyanospectra* library (T. Danišová).
+
 ---
 
 ### Membrane Inlet Mass Spectrometry (MIMS)

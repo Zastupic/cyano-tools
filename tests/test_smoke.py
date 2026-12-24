@@ -170,6 +170,26 @@ class TestSigmaSmoke:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  Absorption Spectra & Pigments
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestAbsorptionSmoke:
+
+    @pytest.mark.parametrize("mode,fname", [
+        ("whole", "whole_cells_izrael.xlsx"),
+        ("chl_car", "chl_car_extracts_izrael.xlsx"),
+        ("pbs", "pbs_extracts_izrael.xlsx"),
+    ])
+    def test_example_upload(self, client, mode, fname):
+        path = os.path.join(EXAMPLES, "absorption", fname)
+        resp = _upload_files(client, "/api/absorption_process", "files", [path], extra_fields={"mode": mode})
+        assert resp.status_code == 200, f"Absorption upload failed: {resp.data[:500]}"
+        j = resp.get_json()
+        assert j["status"] == "ok" and j["mode"] == mode
+        assert len(j["samples"]) >= 30
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  GET page rendering (all tools)
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -194,6 +214,7 @@ class TestPageRendering:
         "/pixel_profiles_round_cells",
         "/pixel_profiles_filament",
         "/PBR",
+        "/absorption",
         "/P700_kin_data_analysis",
         "/site_stats",
     ])

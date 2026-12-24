@@ -1,0 +1,518 @@
+"""
+E2E tests for the Absorption Spectra & Pigments page: example data, Groups tab (explicit groups),
+Deconvolution step (batch fit, refit all, adjust one sample), Spectra tab (derivatives, difference
+spectra, normalised headroom), Validate tab, publication figure download, extract modes.
+"""
+
+import io
+import math
+import os
+import statistics
+import sys
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from xlsx_checks import ND, check_workbook  # noqa: E402
+
+pytestmark = pytest.mark.absorption
+
+
+@pytest.fixture
+def abs_page(page):
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.goto("/absorption", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_function("typeof Chart !== 'undefined' && typeof ABS !== 'undefined'", timeout=30000)
+    page.errors = errors
+    return page
+
+
+def load_example(page, mode="whole"):
+    if mode != "whole":  # step 3 is a dropdown since the 2026-12-23 UI audit (was a button group)
+        page.select_option("#abs-mode-select", mode)
+    page.locator("#abs-example-btn").click()
+    page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
+
+
+def fit_all(page):
+    """Deconvolution is its own step (since 2026-12-23): upload only reads the spectra."""
+    page.evaluate("ABS.fitAll()")
+    page.wait_for_function("ABS._state.results.whole.fitted === true && !ABS._state.busy", timeout=120000)
+
+
+def auto_groups(page):
+    open_tab(page, "tab-groups")
+    page.locator("#abs-g-auto").click()
+    page.wait_for_function("Object.values(ABS._state.groups[ABS._state.mode]).some(Boolean)", timeout=5000)
+
+
+def open_tab(page, pane):
+    page.locator(f"a.nav-link[href='#{pane}']").click()
+    page.wait_for_selector(f"#{pane}.active", timeout=5000)
+
+
+def wait_view(page):
+    page.wait_for_function("ABS._state.view[ABS._state.mode] !== undefined", timeout=30000)
+
+
+def no_errors(page):
+    real = [e for e in page.errors if "favicon" not in e and "net::ERR" not in e]
+    assert not real, real
+
+
+def test_spectra_tab_derivative_and_difference(abs_page):
+    page = abs_page
+    load_example(page)
+    auto_groups(page)
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    n_groups = page.evaluate("Object.keys(ABS._state.view.whole.curves).length")
+    assert n_groups == 12  # group means once groups are assigned (4 conditions x 3 phases)
+
+    page.evaluate("delete ABS._state.view.whole")
+    page.select_option("#abs-v-deriv", "2")
+    wait_view(page)
+    assert page.evaluate("ABS._state.view.whole.y_label").startswith("d\u00b2A")
+    assert page.locator("#abs-v-win-wrap").is_visible()
+
+    page.evaluate("delete ABS._state.view.whole")
+    page.select_option("#abs-v-deriv", "0")
+    page.select_option("#abs-v-norm", "chl_peak")
+    page.select_option("#abs-v-ref", "LL _1")
+    wait_view(page)
+    view = page.evaluate("ABS._state.view.whole")
+    assert view["reference"] == "LL _1"
+    assert "LL _1" not in view["curves"] and len(view["curves"]) == 11
+    assert view["y_label"].startswith("\u0394")
+    no_errors(page)
+
+
+def test_figure_downloads(abs_page):
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-fit")
+    with page.expect_download() as dl:
+        page.locator("#tab-fit .abs-fig[data-fmt='png']").click()
+    path = dl.value.path()
+    with open(path, "rb") as f:
+        assert f.read(8) == b"\x89PNG\r\n\x1a\n"
+    open_tab(page, "tab-pigments")
+    with page.expect_download() as dl:
+        page.locator("#tab-pigments .abs-fig[data-fmt='svg']").click()
+    with open(dl.value.path(), "rb") as f:
+        assert b"<svg" in f.read(400)
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    with page.expect_download() as dl:
+        page.locator("#tab-spectra .abs-fig[data-fmt='png']").click()
+    assert dl.value.suggested_filename.endswith(".png")
+    no_errors(page)
+
+
+def test_extract_mode_spectra_and_hidden_whole_tabs(abs_page):
+    page = abs_page
+    load_example(page, "chl_car")
+    assert page.locator("#abs-interp-link").count() == 0  # Interpretation tab removed
+    assert not page.locator("a[href='#tab-fit']").is_visible()
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    assert page.evaluate("Object.keys(ABS._state.view.chl_car.curves).length") > 0
+    no_errors(page)
+
+
+# ---------------------------------------------------------------- Excel export (shared builder)
+WIDE = ("Spectra", "Group_spectra")
+SUMMARY = ("Group_summary", "Group_long")
+
+
+def download_xlsx(page):
+    open_tab(page, "tab-export")
+    with page.expect_download(timeout=120000) as dl:
+        page.locator("#abs-dl-xlsx").click()
+    wb = openpyxl.load_workbook(io.BytesIO(Path(dl.value.path()).read_bytes()))
+    return dl.value.suggested_filename, wb
+
+
+def table(ws):
+    rows = list(ws.iter_rows(values_only=True))
+    return [dict(zip(rows[0], r)) for r in rows[1:]]
+
+
+def test_whole_cell_xlsx_follows_export_standard(abs_page):
+    page = abs_page
+    load_example(page)
+    auto_groups(page)
+    fit_all(page)
+    name, wb = download_xlsx(page)
+    assert name.startswith("absorption_whole_whole_cells_izrael_") and name.endswith(".xlsx")
+    problems = check_workbook(wb, level="strict", wide_sheets=WIDE, summary_sheets=SUMMARY)
+    assert not problems, "\n".join(problems)
+    assert wb.sheetnames[:3] == ["Info", "Results", "Results_long"]
+    assert wb.sheetnames[-1] == "Methods"
+    for s in ("Fit_curves_long", "Spectra_long", "Spectra", "Group_spectra", "Group_summary", "Group_long", "QC"):
+        assert s in wb.sheetnames
+    res = page.evaluate("ABS._state.results.whole")
+    rows = table(wb["Results"])
+    assert len(rows) == 33 * len(res["methods"])
+    # values equal the API JSON
+    hdr = "Car/Chl (µg µg⁻¹)"
+    for r in rows:
+        if r["Method"] == "NNLS":
+            assert r[hdr] == pytest.approx(res["samples"][r["Sample"]]["nnls"]["ratios"]["Car/Chl"], rel=1e-9)
+    # group statistics (builder) equal an independent recomputation (sample SD, n-1)
+    by_group = {}
+    for r in rows:
+        if r["Method"] == "NNLS" and isinstance(r[hdr], (int, float)):
+            by_group.setdefault(r["Group"], []).append(r[hdr])
+    summ = {r["Group"]: r for r in table(wb["Group_summary"]) if r["Method"] == "NNLS"}
+    for g, xs in by_group.items():
+        assert summ[g]["Car/Chl mean (µg µg⁻¹)"] == pytest.approx(statistics.fmean(xs), rel=1e-9)
+        sd = statistics.stdev(xs) if len(xs) > 1 else 0.0
+        assert summ[g]["Car/Chl SD (µg µg⁻¹)"] == pytest.approx(sd, rel=1e-9, abs=1e-12)
+    # plot-ready group spectra: one row per wavelength, a mean and an SD column per group
+    gs = table(wb["Group_spectra"])
+    assert len(gs) == len(page.evaluate("ABS._state.spectra.whole.wavelength"))
+    assert sum(1 for h in gs[0] if h and " mean" in h) == 12
+    info = {r["Key"]: r["Value"] for r in table(wb["Info"])}
+    assert info["Reference library"].startswith("synechocystis") and info["Ratio basis"] == "mass"
+    no_errors(page)
+
+
+def test_pbs_extract_xlsx(abs_page):
+    page = abs_page
+    load_example(page, "pbs")
+    _, wb = download_xlsx(page)
+    problems = check_workbook(wb, level="strict", wide_sheets=WIDE, summary_sheets=SUMMARY)
+    assert not problems, "\n".join(problems)
+    rows = table(wb["Results"])
+    res = page.evaluate("ABS._state.results.pbs")
+    assert len(rows) == len(res["samples"])
+    for r in rows:
+        exp = res["samples"][r["Sample"]]["culture"]["PC"]
+        got = r["Phycocyanin (µg mL⁻¹ culture)"]
+        if exp is None or (isinstance(exp, float) and math.isnan(exp)):
+            assert got == ND
+        else:
+            assert got == pytest.approx(exp, rel=1e-9)
+    assert "Fit_curves_long" not in wb.sheetnames
+    no_errors(page)
+
+
+# ---------------------------------------------------------------- upload card + settings bar (UI audit 2026-12-23)
+EX_DIR = Path(__file__).resolve().parents[2] / "website" / "static" / "files" / "examples" / "absorption"
+
+
+def test_upload_auto_detects_measurement_type(abs_page):
+    page = abs_page
+    assert page.locator("#abs-mode-select").input_value() == "auto"
+    page.set_input_files("#abs-files", str(EX_DIR / "pbs_extracts_izrael.xlsx"))
+    page.locator("#abs-analyze").click()
+    page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
+    assert page.locator("#abs-mode-bar").input_value() == "pbs"
+    assert "detected automatically" in page.locator("#abs-summary").text_content()
+    # whole-cell controls are hidden for extracts; the extract turbidity control is shown in Fit settings
+    assert not page.locator("#abs-method-btns").is_visible()
+    page.locator("#abs-fit-toggle").click()
+    page.wait_for_selector("#abs-turbidity", state="visible", timeout=5000)
+    assert not page.locator("#abs-baseline").is_visible()
+    no_errors(page)
+
+
+def test_mismatch_banner_reanalyses(abs_page):
+    page = abs_page
+    page.select_option("#abs-mode-select", "pbs")
+    page.set_input_files("#abs-files", str(EX_DIR / "chl_car_extracts_izrael.xlsx"))
+    page.locator("#abs-analyze").click()
+    page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
+    page.wait_for_selector("#abs-mismatch-btn", state="visible", timeout=5000)
+    page.locator("#abs-mismatch-btn").click()
+    page.wait_for_function("ABS._state.results.chl_car !== undefined && ABS._state.mode === 'chl_car'", timeout=60000)
+    assert page.evaluate("ABS._state.results.pbs === undefined")
+    assert not page.locator("#abs-mismatch").is_visible()
+    no_errors(page)
+
+
+def test_deconvolution_settings_method_and_fit_range(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    assert page.locator("#abs-fit-empty").is_visible()  # nothing is fitted on upload
+    btn = page.locator("#abs-method-btns button[data-method='nnls']")
+    assert btn.is_visible()
+    btn.click()
+    assert not page.locator("#abs-freedom").is_visible()  # Gaussian-only control
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("ABS._state.results.whole.fitted && ABS._state.results.whole.settings.method === 'nnls'"
+                           " && !ABS._state.busy", timeout=120000)
+    lo, hi = page.locator("#abs-range-lo").bounding_box(), page.locator("#abs-range-hi").bounding_box()
+    assert abs(lo["y"] - hi["y"]) < 1 and abs(lo["height"] - hi["height"]) < 1, (lo, hi)  # one aligned row
+    assert hi["x"] > lo["x"] + lo["width"]
+    no_errors(page)
+
+
+def test_paste_format_and_volume_apply_to_all(abs_page):
+    page = abs_page
+    page.select_option("#abs-format", "paste")
+    assert page.locator("#abs-paste").is_visible() and not page.locator("#abs-drop").is_visible()
+    page.select_option("#abs-format", "table")
+    load_example(page, "chl_car")
+    first = page.locator("#abs-sample-table tr[data-name] .abs-ss[data-k='culture_ml']").first
+    page.locator(".abs-ss-all[data-k='culture_ml']").fill("2")
+    page.locator(".abs-ss-all[data-k='culture_ml']").dispatch_event("change")
+    assert first.input_value() == "2"
+    assert all(v.get("culture_ml") == 2 for v in page.evaluate("Object.values(ABS._state.sampleSettings.chl_car)"))
+    no_errors(page)
+
+
+# ---------------------------------------------------------------- audit 2026-12-23: groups, deconvolution step, validate
+def test_groups_are_explicit(abs_page):
+    page = abs_page
+    load_example(page)
+    assert page.evaluate("Object.values(ABS._state.groups.whole).filter(Boolean).length") == 0  # no automatic grouping
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    assert page.locator("#abs-v-display option[value='mean']").is_disabled()  # group means need groups
+    assert page.locator("#abs-v-display").input_value() == "individual"
+    open_tab(page, "tab-groups")
+    rows = page.locator("#abs-g-table tbody tr")
+    assert rows.count() == 33
+    rows.nth(0).locator(".abs-g-check").check()
+    rows.nth(1).locator(".abs-g-check").check()
+    page.fill("#abs-g-name", "My group")
+    page.locator("#abs-g-assign").click()
+    assert sorted(set(page.evaluate("Object.values(ABS._state.groups.whole)"))) == ["My group"]
+    assert "My group (n = 2)" in page.locator("#abs-g-summary").text_content()
+    page.locator("#abs-g-auto").click()
+    assert len(set(page.evaluate("Object.values(ABS._state.groups.whole)"))) == 12
+    page.locator("#abs-g-clear").click()
+    assert page.evaluate("Object.values(ABS._state.groups.whole).filter(Boolean).length") == 0
+    no_errors(page)
+
+
+def test_batch_fit_refit_all_and_adjust(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-pigments")
+    assert page.locator("#abs-p-empty").is_visible()  # pigments wait for the deconvolution
+    open_tab(page, "tab-fit")
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("ABS._state.results.whole.fitted && !ABS._state.busy", timeout=120000)
+    assert page.locator(".abs-thumb").count() == 33
+    assert page.locator("#abs-fit-table-all tbody tr").count() == 33
+    assert "Done: 33 fitted" in page.locator("#abs-fit-progress").text_content()
+    # change the batch constraints: results are marked stale until "Refit all"
+    page.select_option("#abs-freedom", "2")
+    assert "Refit all samples" in page.locator("#abs-fit-flagged").text_content()
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("!ABS._state.fitStale && !ABS._state.busy && ABS._state.results.whole.settings.freedom === 2",
+                           timeout=120000)
+    # adjust one sample: lock the Chl centre and refit only that sample
+    name = page.locator(".abs-thumb").nth(3).get_attribute("data-name")
+    page.locator(".abs-thumb").nth(3).click()
+    assert page.locator("#abs-fit-sample").input_value() == name
+    page.locator("#abs-adj-bands .abs-band").first.locator("button.lk").first.click()
+    page.locator("#abs-adj-refit").click()
+    page.wait_for_function("!ABS._state.busy", timeout=60000)
+    assert page.evaluate(f"ABS._state.adjBands[{name!r}][0].lock_centre") is True
+    row = page.locator(f"#abs-fit-table-all tr[data-name={name!r}]")
+    assert "adjusted" in row.text_content()
+    open_tab(page, "tab-pigments")
+    assert not page.locator("#abs-p-empty").is_visible()
+    no_errors(page)
+
+
+def test_normalised_spectra_have_headroom(abs_page):
+    page = abs_page
+    load_example(page)
+    page.locator("label[for='abs-raw-norm']").click()  # Data & QC "Normalise to maximum"
+    page.wait_for_timeout(300)
+    raw = page.evaluate("[ABS._state.charts.raw.scales.y.max, ABS._state.charts.raw.scales.x.min,"
+                        " ABS._state.charts.raw.scales.x.max]")
+    wl = page.evaluate("ABS._state.spectra.whole.wavelength")
+    assert raw[0] >= 1.2  # room above the maximum (= 1)
+    assert raw[1:] == [wl[0], wl[-1]]  # x axis on the data, not rounded out to the next tick
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    page.evaluate("delete ABS._state.view.whole")
+    page.select_option("#abs-v-norm", "max")
+    wait_view(page)
+    page.wait_for_timeout(300)
+    assert page.evaluate("ABS._state.view.whole.view.normalise") == "max"
+    assert page.evaluate("ABS._state.charts.view.scales.y.max") >= 1.2
+    no_errors(page)
+
+
+def test_validate_tab_loads_extracts_next_to_whole_cells(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-validate")
+    assert "not loaded" in page.locator("#abs-val-st-chl_car").text_content()
+    page.set_input_files(".abs-val-file[data-mode='chl_car']", str(EX_DIR / "chl_car_extracts_izrael.xlsx"))
+    page.wait_for_function("ABS._state.results.chl_car !== undefined && !ABS._state.busy", timeout=60000)
+    assert page.evaluate("ABS._state.mode") == "whole"  # the shown dataset does not change
+    assert "samples loaded" in page.locator("#abs-val-st-chl_car").text_content()
+    assert "deconvolution not run" in page.locator("#abs-val-st-whole").text_content()
+    no_errors(page)
+
+
+def test_format_tiles_have_no_border(abs_page):
+    page = abs_page
+    assert page.locator(".abs-tile.selected").count() == 1  # Excel / CSV / TXT table is preselected
+    styles = page.evaluate("[...document.querySelectorAll('.abs-tile, .abs-tile img, .abs-tile-ph')].map(e => {"
+                           " const c = getComputedStyle(e); return [c.outlineStyle, c.borderTopStyle, c.boxShadow]; })")
+    assert all(s == ["none", "none", "none"] for s in styles), styles
+
+
+def test_spectra_are_multicoloured_like_other_tools(abs_page):
+    """Regression: without groups, 33 single samples fell back to neutral grey (2026-12-23).
+    Colours follow the OJIP / light-curve scheme: a hue per sample, a hue family per group."""
+    page = abs_page
+    load_example(page)
+    page.wait_for_timeout(300)
+    colours = page.evaluate("ABS._state.charts.raw.data.datasets.map(d => d.borderColor)")
+    assert len(colours) == 33 and len(set(colours)) == 33  # every sample its own colour
+    assert all(c.startswith("#") and len(c) == 7 for c in colours)  # hex: the figure endpoint needs #rrggbb
+    assert page.evaluate("ABS._state.charts.raw.scales.y.min") == 0  # grace must not push the axis below 0
+    # groups: members of a group share one hue in different shades; 12 groups -> 12 base colours
+    auto_groups(page)
+    open_tab(page, "tab-data")
+    page.wait_for_timeout(300)
+    ds = page.evaluate("ABS._state.charts.raw.data.datasets.map(d => [d.label, d.borderColor])")
+    grp = page.evaluate("ABS._state.groups.whole")
+    members = [c for n, c in ds if grp.get(n) == "LL _1"]
+    assert len(members) == 3 and len(set(members)) == 3
+    # colour scheme selector, remembered in localStorage
+    before = dict(ds)
+    page.select_option("#abs-colours", "colorblind")
+    page.wait_for_timeout(300)
+    assert page.evaluate("localStorage.getItem('abs_colours')") == "colorblind"
+    after = dict(page.evaluate("ABS._state.charts.raw.data.datasets.map(d => [d.label, d.borderColor])"))
+    assert after != before
+    # a group's middle replicate keeps the palette colour itself (shades go darker / lighter around it)
+    mid = sorted(n for n in after if grp.get(n) == "HH _1")[1]
+    assert after[mid].lower() in ("#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#000000")
+    no_errors(page)
+
+
+# ---------------------------------------------------------------- features ported from OJIP / light curves / 77 K (2026-12-23)
+def test_side_legend_toggles_samples_and_survives_redraw(abs_page):
+    page = abs_page
+    load_example(page)
+    rows = page.locator("#abs-raw-chart-legend .abs-ll-row")
+    assert rows.count() == 33
+    rows.first.click()
+    assert page.evaluate("ABS._state.charts.raw.getDatasetMeta(0).hidden") is True
+    page.select_option("#abs-colours", "paired")  # redraw keeps the hidden sample hidden
+    page.wait_for_timeout(200)
+    assert page.evaluate("ABS._state.charts.raw.getDatasetMeta(0).hidden") is True
+    page.locator("#abs-raw-chart-legend [data-all='1']").click()
+    assert page.evaluate("ABS._state.charts.raw.getDatasetMeta(0).hidden") is False
+    no_errors(page)
+
+
+def test_display_mode_means_with_replicates(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    assert page.locator("#abs-v-display option[value='mean']").is_disabled()  # no groups yet
+    assert page.evaluate("Object.keys(ABS._state.view.whole.curves).length") == 33
+    auto_groups(page)
+    open_tab(page, "tab-spectra")
+    page.evaluate("delete ABS._state.view.whole")
+    page.select_option("#abs-v-display", "both")
+    page.wait_for_function("ABS._state.view.whole && ABS._state.view.whole.replicates", timeout=30000)
+    page.wait_for_timeout(300)
+    assert page.evaluate("ABS._state.charts.view.data.datasets.filter(d => d._rep).length") == 33
+    assert page.locator("#abs-v-chart-legend .abs-ll-row").count() == 12  # replicates toggle with their group
+    with page.expect_download() as dl:
+        page.locator("#tab-spectra .abs-fig[data-fmt='svg']").click()
+    assert b"<svg" in Path(dl.value.path()).read_bytes()[:400]
+    no_errors(page)
+
+
+def test_figure_style_modal_drives_png(abs_page):
+    import struct
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-spectra")
+    wait_view(page)
+    page.locator("#tab-spectra .abs-figstyle-btn").click()
+    page.wait_for_selector("#abs-figstyle-modal.show", timeout=5000)
+    page.select_option("#abs-fs-width", "85")
+    page.select_option("#abs-fs-dpi", "600")
+    assert page.evaluate("JSON.parse(localStorage.getItem('abs_fig_style')).dpi") == 600
+    assert page.locator("#tab-spectra .abs-fig-custom").is_visible()
+    page.locator("#abs-figstyle-modal [data-dismiss='modal'].btn-primary").click()
+    page.wait_for_selector("#abs-figstyle-modal", state="hidden", timeout=5000)
+    with page.expect_download() as dl:
+        page.locator("#tab-spectra .abs-fig[data-fmt='png']").click()
+    w, _ = struct.unpack(">II", Path(dl.value.path()).read_bytes()[16:24])
+    assert 0.85 * 85 / 25.4 * 600 < w <= 1.02 * 85 / 25.4 * 600, w
+    page.locator("#tab-spectra .abs-figstyle-btn").click()
+    page.wait_for_selector("#abs-figstyle-modal.show", timeout=5000)
+    page.locator("#abs-fs-reset").click()
+    assert page.evaluate("localStorage.getItem('abs_fig_style')") is None
+    assert not page.locator("#tab-spectra .abs-fig-custom").is_visible()
+    no_errors(page)
+
+
+def test_methods_text_and_copy_table(abs_page):
+    page = abs_page
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-export")
+    page.locator("#abs-methods-btn").click()
+    page.wait_for_selector("#abs-methods-modal.show", timeout=5000)
+    text = page.locator("#abs-methods-text").input_value()
+    assert "Gaussian bands" in text and "450 and 750 nm" in text
+    page.locator("#abs-methods-copy").click()
+    assert "Copied!" in page.locator("#abs-methods-copy").text_content()
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#abs-methods-modal", state="hidden", timeout=5000)
+    open_tab(page, "tab-pigments")
+    page.locator(".abs-copy[data-table='abs-result-table']").click()
+    tsv = page.evaluate("navigator.clipboard.readText()")
+    lines = tsv.splitlines()
+    assert len(lines) == 34 and lines[0].split("\t")[:2] == ["Group", "Sample"]
+    no_errors(page)
+
+
+def test_groups_tab_shows_group_results(abs_page):
+    """After assigning groups, the Groups tab shows group spectra, parameter charts and statistics (OJIP pattern)."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-groups")
+    assert page.locator("#abs-g-results-empty").is_visible() and not page.locator("#abs-g-results").is_visible()
+    page.locator("#abs-g-auto").click()
+    page.wait_for_function("ABS._state.charts.gspec !== undefined", timeout=30000)
+    assert page.locator("#abs-g-results").is_visible()
+    assert page.locator("#abs-g-spec-chart-legend .abs-ll-row").count() == 12
+    assert page.evaluate("ABS._state.charts.gspec.data.datasets.filter(d => d._rep).length") == 33  # replicates shown
+    assert page.locator("#abs-g-params-empty").is_visible()  # whole cells: pigments need the deconvolution
+    page.locator("#abs-g-norm-btns [data-norm='max']").click()
+    page.wait_for_function("ABS._state.gview.whole && ABS._state.gview.whole.j.view.normalise === 'max'", timeout=30000)
+    page.wait_for_timeout(300)
+    assert page.evaluate("ABS._state.charts.gspec.scales.y.max") >= 1.2
+    fit_all(page)
+    open_tab(page, "tab-groups")
+    page.wait_for_timeout(300)
+    assert not page.locator("#abs-g-params-empty").is_visible()
+    assert page.locator("#abs-g-params canvas").count() >= 8  # pigments + ratios
+    rows = page.locator("#abs-g-stats-table tbody tr")
+    assert rows.count() == 12
+    # the table uses the same statistics as the Pigments tab (groupStats, n - 1)
+    assert page.locator("#abs-g-stats-table").inner_text().split("\n")[1:] and page.locator("#abs-group-table tbody tr").count() == 12
+    with page.expect_download() as dl:
+        page.locator("#abs-g-params .abs-fig[data-fmt='png']").first.click()
+    assert Path(dl.value.path()).read_bytes()[:4] == b"\x89PNG"
+    with page.expect_download() as dl:
+        page.locator("#tab-groups .abs-fig[data-fig='gspectra'][data-fmt='svg']").click()
+    assert b"<svg" in Path(dl.value.path()).read_bytes()[:400]
+    no_errors(page)

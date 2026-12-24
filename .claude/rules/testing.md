@@ -7,6 +7,7 @@ description: "Test scope and discipline"
 - website/OJIP*.py, js_OJIP.js, templates/OJIP* → `pytest -m ojip tests/`
 - website/statistics.py, js_statistics.js → `pytest -m statistics tests/`
 - website/ex_em_spectra*.py, js_ex_em*.js → `pytest -m eem tests/`
+- website/absorption_spectra.py, website/cyanospectra/*, js_absorption_spectra.js → `pytest -m absorption tests/`
 - website/__init__.py, shared.py, models.py → `pytest tests/` (full suite)
 - website/views.py, templates/site_stats.html → `pytest -m "smoke or infrastructure" tests/`
 - Any single tool .py/.html/.js not listed above → `pytest -m "smoke or infrastructure" tests/`

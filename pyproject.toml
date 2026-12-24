@@ -23,6 +23,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]  # module-level imports not at top (sys.path manipulation)
 "website/fluorescence_annotation.py" = ["E402"]  # late import of HTMLParser (intentional)
+"website/cyanospectra/__init__.py" = ["F401"]  # vendored library: public re-exports
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -42,4 +43,5 @@ markers = [
     "cellcount: cell counting tools (round + filament)",
     "sigma: sigma spectral analysis",
     "pbr: photobioreactor analysis",
+    "absorption: absorption spectra / pigments (cyanospectra library + tool)",
 ]

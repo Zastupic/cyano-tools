@@ -1,0 +1,96 @@
+{
+ "version": "0.1.0",
+ "description": "Parametric in vivo reference spectra (placeholder for measured spectra).",
+ "spectra": [
+  {
+   "id": "chl_invivo_model",
+   "pigment": "Chl",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 435.0,
+     "fwhm": 28.0,
+     "height": 0.85
+    },
+    {
+     "centre": 678.0,
+     "fwhm": 22.0,
+     "height": 1.0
+    }
+   ]
+  },
+  {
+   "id": "car_invivo_model",
+   "pigment": "Car",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 450.0,
+     "fwhm": 26.0,
+     "height": 0.8
+    },
+    {
+     "centre": 478.0,
+     "fwhm": 24.0,
+     "height": 1.0
+    },
+    {
+     "centre": 500.0,
+     "fwhm": 24.0,
+     "height": 0.7
+    }
+   ]
+  },
+  {
+   "id": "pe_invivo_model",
+   "pigment": "PE",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 565.0,
+     "fwhm": 40.0,
+     "height": 0.6
+    }
+   ]
+  },
+  {
+   "id": "pc_invivo_model",
+   "pigment": "PC",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 620.0,
+     "fwhm": 48.0,
+     "height": 1.0
+    }
+   ]
+  },
+  {
+   "id": "apc_invivo_model",
+   "pigment": "APC",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 650.0,
+     "fwhm": 30.0,
+     "height": 1.0
+    }
+   ]
+  }
+ ]
+}

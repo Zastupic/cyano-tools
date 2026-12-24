@@ -43,6 +43,7 @@ TOOL_FILES = {
     'metabolic_model':         ['website/metabolic_model.py',              'website/static/js_metabolic_model.js'],
     'sigma':                   ['website/sigma_analysis.py',               'website/static/js_sigma.js'],
     'pbr_analysis':            ['website/pbr_analysis.py',                 'website/static/js_pbr_analysis.js'],
+    'absorption':              ['website/absorption_spectra.py',           'website/static/js_absorption_spectra.js'],
 }
 
 # Static addition dates for tools — used to drive the "New" badge.
@@ -51,6 +52,7 @@ TOOL_ADDED_DATES = {
     'metabolic_model': '2026-03-23',
     'sigma':           '2026-04-16',
     'pbr_analysis':    '2026-06-12',
+    'absorption':      '2026-12-23',   # set to the deployment date
 }
 
 _cache      = {}

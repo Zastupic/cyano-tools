@@ -1,0 +1,886 @@
+{% extends "base.html" %}
+
+{% block title %}Free Absorption Spectra & Pigment Analyzer – Chl a, Carotenoids, Phycocyanin | CyanoTools{% endblock %}
+
+{% block description %}Analyze absorption spectra of cyanobacteria and algae online. Deconvolve whole-cell spectra into chlorophyll a, carotenoid, phycocyanin and allophycocyanin contributions, or calculate pigment content from methanol and phycobiliprotein extracts. Excel export, group statistics, no login.{% endblock %}
+
+{% block keywords %}absorption spectrum, whole-cell absorption, pigment deconvolution, chlorophyll a, carotenoids, phycocyanin, allophycocyanin, phycobilisome, PC/Chl ratio, Car/Chl ratio, methanol extraction, Bennett Bogorad, NNLS, Gaussian decomposition, Synechocystis, cyanobacteria{% endblock %}
+
+{% block extra_schema %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CyanoTools Absorption Spectra & Pigments",
+  "operatingSystem": "Web",
+  "applicationCategory": "ScientificSoftware",
+  "description": "Online deconvolution of whole-cell absorption spectra and pigment quantification from methanol and phycobiliprotein extracts.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "featureList": "Whole-cell spectral deconvolution (NNLS, Gaussian), Chl a and carotenoids from methanol extracts, PC and APC from aqueous extracts, pigment ratios, replicate groups, QC findings, Excel export",
+  "citation": [
+    {"@type": "ScholarlyArticle", "name": "Measurement of Chlorophyll a and Carotenoids Concentration in Cyanobacteria", "datePublished": "2015", "url": "https://doi.org/10.21769/BioProtoc.1467"},
+    {"@type": "ScholarlyArticle", "name": "Spectrophotometric Determination of Phycobiliprotein Content in Cyanobacterium Synechocystis", "datePublished": "2018", "url": "https://doi.org/10.3791/58076"},
+    {"@type": "ScholarlyArticle", "name": "Complementary chromatic adaptation in a filamentous blue-green alga", "datePublished": "1973", "url": "https://doi.org/10.1083/jcb.58.2.419"}
+  ]
+}
+</script>
+{% endblock %}
+
+{% block content %}
+<style>
+  #absTabs { border-bottom: 2px solid #dee2e6; margin-bottom: 0; padding-bottom: 0; }
+  #absTabs .nav-link {
+    border: 1px solid #dee2e6; border-bottom: none; background: #f8f9fa;
+    padding: 0.35rem 1.1rem; font-weight: 600; font-size: 0.85rem;
+    border-radius: 6px 6px 0 0; color: #495057; margin-right: 3px; margin-bottom: -2px;
+  }
+  #absTabs .nav-link:hover:not(.active) { background: #e2e6ea; color: #212529; }
+  #absTabs .nav-link.active { background: #004085; color: #fff; border-color: #004085; }
+  .abs-chart { position: relative; height: 360px; }
+  .abs-chart-sm { position: relative; height: 170px; }
+  /* side legend (as light curves / 77 K): scrolls with many samples, click toggles a sample */
+  .abs-chart-wrap { display: flex; align-items: stretch; }
+  .abs-chart-wrap > .abs-chart { flex: 1; min-width: 0; }
+  .abs-ext-legend { overflow-y: auto; height: 360px; min-width: 110px; max-width: 190px; padding: 2px 6px;
+                    font-size: 11px; flex-shrink: 0; border-left: 1px solid #eee; }
+  .abs-ll-head { color: #6c757d; padding-bottom: 2px; }
+  .abs-ll-row { display: flex; align-items: center; cursor: pointer; padding: 1px 2px; white-space: nowrap; border-radius: 2px; }
+  .abs-ll-row:hover { background: #f0f4f8; }
+  .abs-ll-hidden { opacity: .35; } .abs-ll-hidden .abs-ll-txt { text-decoration: line-through; }
+  .abs-ll-box { display: inline-block; width: 12px; height: 4px; margin-right: 5px; flex-shrink: 0; }
+  .abs-ll-txt { overflow: hidden; text-overflow: ellipsis; }
+  #abs-drop { border-style: dashed !important; cursor: pointer; background: #f8f9fa; }
+  #abs-drop.dragover { background: #e2ecf7; }
+  .abs-table td, .abs-table th { font-size: 0.82rem; padding: .25rem .45rem; white-space: nowrap; }
+  /* css_main.css sets .form-control {font-size:16px; padding:.5rem}, which overflows Bootstrap's -sm height */
+  select.form-control-sm, input.form-control-sm { font-size: .85rem; padding: .2rem .45rem; height: calc(1.5em + .5rem + 2px); min-width: 0; }
+  .abs-table input.form-control-sm { height: 1.6rem; padding: 0 .3rem; font-size: .8rem; }
+  .qc-error { color: #a4161a; } .qc-warning { color: #8a5a00; } .qc-info { color: #495057; }
+  .abs-legend-dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+                    margin-right: 4px; vertical-align: -1px; }
+  .abs-note { font-size: .85rem; }
+  /* segmented pill toggles (same look as the EEM / OJIP pages) */
+  .ojip-seg-ctrl { display: inline-flex; background: #e8edf2; border-radius: 10px; padding: 4px; gap: 3px; border: 1px solid #c8d3de; }
+  .ojip-seg-ctrl .btn { border: none !important; border-radius: 7px !important; padding: 4px 12px !important;
+                        font-size: 0.79rem !important; font-weight: 600; line-height: 1.3; }
+  .ojip-seg-ctrl .btn-outline-primary { background: transparent !important; color: #5a6a7a !important; box-shadow: none !important; }
+  .ojip-seg-ctrl .btn-primary { background: #fff !important; color: #004085 !important; box-shadow: 0 1px 6px rgba(0,40,100,.14) !important; }
+  /* settings bar above the tabs */
+  .abs-bar { background: linear-gradient(135deg, #0a3c58 0%, #004085 100%); border-radius: 8px; padding: .55rem 1.1rem;
+             margin-bottom: .75rem; display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1.2rem;
+             box-shadow: 0 3px 10px rgba(0,40,100,.22); }
+  .abs-bar-item { display: flex; align-items: center; gap: .5rem; }  /* not .d-flex: its !important would defeat hiding */
+  .abs-bar-label { color: #b8d4ee; font-size: .78rem; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+  .abs-bar-div { width: 1px; height: 28px; background: rgba(255,255,255,.2); }
+  .abs-bar select.abs-bar-select { width: auto; max-width: 22rem; }
+  .abs-seg-dark { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.2); }
+  .abs-seg-dark .btn-outline-primary { color: rgba(255,255,255,.75) !important; }
+  .abs-seg-dark .btn-outline-primary:hover { background: rgba(255,255,255,.12) !important; color: #fff !important; }
+  /* fixed-width pieces: css_main gives .form-control a 120 px min-width that splits the group apart */
+  .abs-range { display: inline-flex; width: auto; flex-wrap: nowrap; }
+  .abs-range > input.form-control { flex: 0 0 4.75rem; width: 4.75rem; min-width: 0; text-align: center; }
+  .abs-range .input-group-prepend { width: auto; }  /* css_main fixes .input-group-prepend at 80 px */
+  /* format tiles: image or placeholder, 150 px like the other device galleries */
+  .abs-tile { text-decoration: none !important; color: inherit; }
+  .abs-tile img, .abs-tile-ph { width: 150px; height: 150px; border-radius: 8px; display: flex; flex-direction: column;
+                                align-items: center; justify-content: center; object-fit: contain; }
+  .abs-tile img.abs-tile-photo { object-fit: cover; object-position: 68% 60%; }  /* product photo: crop to the instrument */
+  .abs-tile-ph { background: #eef2f6; color: #5a6a7a; font-size: .8rem; }
+  .abs-tile.selected > i { font-weight: 700; color: #004085; }  /* selection: caption only, no frame (developer) */
+  .abs-hide { display: none !important; }
+  .abs-gp-chart { position: relative; height: 230px; }
+  .abs-figstyle .form-control { min-width: 0; font-size: .85rem; padding: .25rem .5rem; }
+  .abs-bar-hint { color: rgba(255,255,255,.75); font-size: .8rem; }
+  .abs-bar-hint strong { color: #fff; }
+  .abs-batch { background: #eaf4ea; border: 1px solid #b2dbb2; border-radius: 6px; padding: .55rem .75rem; }
+  .abs-band { display: inline-flex; align-items: center; gap: 2px; background: #fff; border: 1px solid #ced4da;
+              border-radius: 4px; padding: 0 4px; font-size: .82rem; }
+  .abs-band input { width: 3.4rem; border: 0; text-align: center; padding: 0; font-size: .82rem; }
+  .abs-band .lk { line-height: 1; font-size: .72rem; font-style: italic; padding: 0 1px; background: none; border: 0; }
+  .abs-band .lk.on { color: #999; opacity: .45; }
+  .abs-band .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .abs-thumb { padding: 4px 6px 2px; cursor: pointer; }
+  .abs-thumb.active { border-color: #004085; box-shadow: 0 0 0 2px #004085; }
+  .abs-thumb canvas { width: 100%; height: 110px; display: block; }
+  .abs-val-box { border: 1px solid #c8d3de; border-radius: 6px; padding: .5rem .7rem; height: 100%; background: #f8fafc; }
+</style>
+
+<!-- ══════════════════════════════ BANNER + INTRO ══════════════════════════════ -->
+<div id="banner-content">
+  <div class="banner-desktop">
+    <img src="{{ url_for('static', filename='images/homepage_upper_banner_1.jpg') }}"
+         alt="CyanoTools analytical tools for algae and cyanobacteria" style="width:100%;">
+  </div>
+  <div class="banner-mobile">
+    <img src="{{ url_for('static', filename='images/homepage_upper_banner_2.jpg') }}"
+         alt="CyanoTools mobile banner" style="width:100%;">
+  </div>
+</div>
+
+<div class="p-4 border rounded shadow-sm bg-white mb-4">
+  <h2 class="font-weight-bold mb-3">
+    <i class="fa fa-area-chart text-primary mr-2"></i>Absorption Spectra &amp; Pigments
+    <small class="text-muted" style="font-size:0.55em;">Chl a, carotenoids, phycocyanin and allophycocyanin</small>
+  </h2>
+  <div class="alert alert-info mb-3" role="alert" style="border-left:4px solid #17a2b8;">
+    <strong>At a glance:</strong> upload absorption spectra of <strong>whole cells</strong>,
+    <strong>methanol extracts</strong> or <strong>phycobiliprotein (PBS) extracts</strong>, exported from any
+    spectrophotometer to Excel, CSV or text. Whole-cell spectra are split into the contributions of the individual
+    pigments; extracts are quantified with the standard equations. Results per sample and per replicate group,
+    quality checks, figures and Excel export. Your data are processed in memory and never stored.
+  </div>
+  <p class="mb-3">
+    The absorption spectrum of a cyanobacterial culture is the sum of the spectra of its pigments: chlorophyll a
+    (bands at about 440 and 678 nm), carotenoids (450–520 nm) and the phycobilisome pigments phycocyanin (about
+    620 nm) and allophycocyanin (about 650 nm), on top of a smooth background caused by light scattering on the
+    cells. Separating these contributions shows how cells adjust their light-harvesting machinery, for example the
+    phycobilisome-to-chlorophyll ratio under different light or nutrient regimes, without extracting the pigments.
+    Extracts give absolute amounts and are used here to check the whole-cell estimates.
+  </p>
+
+  <div class="accordion" id="absInfo">
+    <div class="card">
+      <div class="card-header py-2" id="hUse">
+        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cUse">
+          <i class="fa fa-question-circle mr-1"></i>How to use this tool
+        </button>
+      </div>
+      <div id="cUse" class="collapse" data-parent="#absInfo">
+        <div class="card-body abs-note">
+          <ol class="mb-2">
+            <li>Choose how your file was exported, select the files (or paste the data) and click <em>Analyze</em>.
+              The measurement type (whole cells or extract) is recognised automatically from the band positions;
+              you can also set it yourself.</li>
+            <li>The <strong>settings bar</strong> above the result tabs lets you switch the measurement type, the
+              fitting method and the reference spectra; the analysis is repeated automatically.
+              <em>Fit settings</em> holds the fit range and the turbidity (scattering) correction.</li>
+            <li><strong>Data &amp; QC</strong>: check the spectra and the quality findings, edit replicate groups,
+              exclude samples, and, for extracts, enter dilution and volumes per sample.</li>
+            <li><strong>Spectra</strong>: scattering correction, normalisation, derivatives and difference spectra,
+              with publication figures (PNG, SVG).</li>
+            <li><strong>Deconvolution</strong> (whole cells): the fit of each sample with the pigment
+              contributions and residuals.</li>
+            <li><strong>Pigments &amp; Ratios</strong> and <strong>Interpretation</strong>: group means ± SD and
+              what the differences between groups mean physiologically.</li>
+            <li><strong>Validate</strong>: load extracts of the same cultures to compare whole-cell and extract
+              ratios. <strong>Export</strong>: Excel workbook, Statistics page, or a session file to continue later.</li>
+          </ol>
+          <p class="mb-0">Not sure where to start? Click <em>Try with example data</em>.</p>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header py-2" id="hHow">
+        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cHow">
+          <i class="fa fa-cogs mr-1"></i>How the analysis works
+        </button>
+      </div>
+      <div id="cHow" class="collapse" data-parent="#absInfo">
+        <div class="card-body abs-note">
+          <p><strong>Whole cells.</strong> Each spectrum is fitted as a sum of pigment contributions plus a
+          scattering background <code>a·(λ/500)<sup>−b</sup></code>, fitted together. Two methods:</p>
+          <ul>
+            <li><strong>Gaussian deconvolution</strong> (default): each pigment is described by one or more
+              bell-shaped bands with limited freedom in position and width; optional bands are kept only if they
+              improve the fit enough (BIC). Gives band positions and widths and adapts to strains whose spectra
+              differ from the reference.</li>
+            <li><strong>Reference-spectrum unmixing</strong> (NNLS, non-negative least squares): the spectrum is
+              matched by a weighted sum of fixed reference spectra of the pigments. With the
+              <em>Synechocystis</em> reference (measured per µg of pigment) the weights are pigment concentrations in
+              µg mL⁻¹ of the measured suspension (1 cm path), and the ratios are mass ratios.</li>
+          </ul>
+          <p>Both methods are always computed, so they can be compared in the Deconvolution tab; the method chosen in
+            the settings bar is the one shown in the tables and exported first.</p>
+          <p><strong>Chl/Car extract</strong> (methanol): Chl a = 12.9447 (A665 − A720); Car = [1000 (A470 − A720) −
+            2.86 Chl a] / 221 (µg mL⁻¹; Zavřel et al. 2015).<br>
+          <strong>PBS extract</strong> (aqueous): PC = (A615 − 0.474 A652) / 5.34; APC = (A652 − 0.208 A615) / 5.09
+            (mg mL⁻¹; Bennett &amp; Bogorad 1973). Dilution notes such as <code>10x diluted</code> above a column
+            header are read automatically.</p>
+          <p class="mb-0"><strong>Culture concentration</strong> = extract concentration × dilution × solvent volume /
+            culture volume / path length. Defaults are 1 mL solvent, 1 mL culture and 1 cm; edit them per sample in
+            the <em>Data &amp; QC</em> tab.</p>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header py-2" id="hFormat">
+        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cFormat">
+          <i class="fa fa-file-excel-o mr-1"></i>Input format
+        </button>
+      </div>
+      <div id="cFormat" class="collapse" data-parent="#absInfo">
+        <div class="card-body abs-note">
+          <ul class="mb-0">
+            <li>First column = wavelength (nm), one column per sample, sample names in the header row. Any order and
+              step; spectra are resampled to 1 nm.</li>
+            <li>Rows above the header are read as per-column notes; <code>10x diluted</code> sets the dilution factor.</li>
+            <li>A column named <code>Blank</code> is not analysed; it can be subtracted.</li>
+            <li>Empty columns and columns covering only a small part of the range are skipped (listed in QC).</li>
+            <li>Shimadzu UVProbe text export (<code>"Wavelength nm.","Abs."</code>, one file per sample): the sample
+              name is taken from the title line or the file name. <em>Not yet verified on a real export file.</em></li>
+            <li>Decimal comma and tab, semicolon, comma or space separators are recognised; you can also paste
+              data copied from a spreadsheet.</li>
+            <li>Sample names such as <code>LL 1_2</code> (condition, replicate, phase) are grouped as
+              <code>LL _2</code>, i.e. replicates of the same condition and phase. Groups can be edited.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header py-2" id="hRef">
+        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cRef">
+          <i class="fa fa-book mr-1"></i>Reference spectra, validation and limitations
+        </button>
+      </div>
+      <div id="cRef" class="collapse" data-parent="#absInfo">
+        <div class="card-body abs-note">
+          <p><strong>Synechocystis reference (default).</strong> In vitro shapes from open sources (Chl a: PhotochemCAD;
+            carotenoids: Gauss-peak spectra of Küpper et al. 2007 published by Thrane et al. 2015, CC BY; PC and APC:
+            band models matching the Bennett &amp; Bogorad coefficients), anchored to the same extract coefficients as
+            the extract modes, and transformed to in vivo (shift, broadening, integral preserved). Shape parameters
+            were calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 measured with an
+            integrating sphere.</p>
+          {% if validation %}<p>Agreement of whole-cell ratios with extracts of the same cultures (Pearson r):</p>
+          <table class="table table-sm table-bordered abs-table" style="width:auto">
+            <thead class="thead-light"><tr><th>Ratio</th>
+              {% if validation_gauss %}<th title="Same data the method was checked on (in-sample)">Gaussian deconvolution</th>{% endif %}
+              <th title="Calibrated on one growth phase, tested on the other">Reference-spectrum unmixing (cross-validated)</th></tr></thead>
+            <tbody>{% for k, v in validation.items() %}<tr><td>{{ k }}</td>
+              {% if validation_gauss %}<td>{% if validation_gauss.get(k) %}{{ '%.2f'|format(validation_gauss[k].r_min) }}{% else %}n.d.{% endif %}</td>{% endif %}
+              <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td></tr>{% endfor %}</tbody>
+          </table>
+          <p>Car/Chl is reliable with both methods; phycobilisome ratios are indicative only (see the confidence
+            labels in the Interpretation tab). With Gaussian deconvolution, APC is often not separated from PC, so
+            APC/PC is close to zero. <span id="abs-validation-note"></span></p>{% endif %}
+          <p><strong>Parametric reference.</strong> Generic bands normalised to unit area: weights are band
+            areas and ratios are area ratios (relative, not mass ratios). Use it for other strains or PE-containing
+            cyanobacteria.</p>
+          <p class="mb-0"><strong>Limitations.</strong> Dense cultures (high absorbance) suffer from shading and
+            reabsorption, which this tool does not correct; keep the peak absorbance below about 1. Reference
+            spectra are strain- and acclimation-dependent: treat whole-cell concentrations as estimates and compare
+            samples within one experiment. The method is built on the <em>cyanospectra</em> library
+            (T. Danišová, DoAB CzechGlobe).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ UPLOAD ══════════════════════════════ -->
+<div class="card mb-4 shadow-sm" id="upload-card">
+  <div class="card-header font-weight-bold"><i class="fa fa-upload text-primary mr-2"></i>Upload &amp; Analyze</div>
+  <div class="card-body">
+    <!-- Step 1: instrument / file format -->
+    <div class="form-group mb-3">
+      <label for="abs-format"><span class="badge badge-primary mr-1">1</span> Spectrophotometer / file format</label>
+      <select id="abs-format" class="form-control">
+        <option value="table">Any spectrophotometer — spectra exported as a table (.xlsx, .csv, .txt)</option>
+        <option value="shimadzu">Shimadzu UV-Vis — UVProbe text export, one file per sample (not yet verified)</option>
+        <option value="paste">Paste from a spreadsheet</option>
+      </select>
+      <small id="abs-format-hint" class="d-block text-muted mt-1"></small>
+    </div>
+    <div class="mb-3">
+      <p class="text-muted small mb-1"><i class="fa fa-info-circle mr-1"></i>Supported formats — click a tile to
+        select it (the Shimadzu tile links to the manufacturer's website):</p>
+      <div class="gallery_6_img">
+        <a href="https://www.shimadzu.com/an/products/molecular-spectroscopy/uv-vis/index.html" target="_blank"
+           rel="noopener" class="abs-tile" data-format="shimadzu">
+          <i style="font-size:80%">Shimadzu UV-Vis &nbsp;<i class="fa fa-external-link" style="font-size:0.75em;"></i></i>
+          <img src="{{ url_for('static', filename='images/shimadzu_uv2600i.jpg') }}" class="abs-tile-photo"
+               alt="Shimadzu UV-2600i Plus UV-Vis spectrophotometer">
+        </a>
+        <a href="#cFormat" class="abs-tile" data-format="table">
+          <i style="font-size:80%">Excel / CSV / TXT table</i>
+          <img src="{{ url_for('static', filename='images/excel_icon.png') }}" alt="Spectra table in Excel">
+        </a>
+        <a href="#" class="abs-tile" data-format="paste">
+          <i style="font-size:80%">Paste from spreadsheet</i>
+          <span class="abs-tile-ph"><i class="fa fa-clipboard fa-2x mb-1" aria-hidden="true"></i>copy &amp; paste</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Step 2: files or paste -->
+    <div id="abs-files-step">
+      <label id="abs-files-label"><span class="badge badge-primary mr-1">2</span> Select files (.xlsx, .xls, .csv, .txt)</label>
+      <div id="abs-drop" class="border rounded p-4 text-center mb-3" tabindex="0" role="button"
+           aria-label="Select or drop spectra files">
+        <i class="fa fa-upload fa-2x text-muted mb-2"></i>
+        <p class="mb-1 text-muted">Drag &amp; drop files here, or click to browse</p>
+        <small class="text-muted" id="abs-file-label">No files selected</small>
+        <input type="file" id="abs-files" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat,.asc" style="display:none">
+      </div>
+    </div>
+    <div id="abs-paste-step" class="mb-3" style="display:none">
+      <label for="abs-paste"><span class="badge badge-primary mr-1">2</span> Paste spectra (wavelength in the first column, one column per sample)</label>
+      <textarea id="abs-paste" class="form-control" rows="6" style="font-family:monospace;font-size:.8rem"
+        placeholder="Wavelength&#9;Sample 1&#9;Sample 2&#10;400&#9;0.123&#9;0.118&#10;..."></textarea>
+    </div>
+
+    <!-- Step 3: measurement type -->
+    <div class="form-group mb-3">
+      <label for="abs-mode-select"><span class="badge badge-primary mr-1">3</span> What did you measure?</label>
+      <select id="abs-mode-select" class="form-control">
+        <option value="auto">Detect automatically from the spectra (recommended)</option>
+        <option value="whole">Whole cells (cell suspension)</option>
+        <option value="chl_car">Methanol extract — chlorophyll a and carotenoids</option>
+        <option value="pbs">Aqueous (PBS) extract — phycocyanin and allophycocyanin</option>
+      </select>
+      <small class="text-muted d-block mt-1" id="abs-mode-hint"></small>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center">
+      <button id="abs-analyze" class="btn btn-primary mr-2" disabled>
+        <span id="abs-spinner" class="spinner-border spinner-border-sm mr-1" role="status" style="display:none"></span>
+        Upload &amp; Analyze
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn" onclick="ABS.loadExampleData(this)">
+        &#9654; Try with example data
+      </button>
+      <a id="abs-example-link" style="font-size:0.82em; color:#888; margin-left:4px;" download
+         href="{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}"
+         title="Download the example file">&#11015; example file</a>
+      <small id="abs-busy-msg" class="text-muted ml-3" role="status" aria-live="polite"></small>
+      <div id="abs-error" class="alert alert-danger mt-2 mb-0 py-1 px-2 w-100" style="display:none"></div>
+    </div>
+    <small class="text-muted d-block mt-2">Example data: whole-cell spectra (or, if you choose an extract in step 3,
+      the extracts of the same cultures) of <em>Synechocystis</em> sp. PCC 6803 WT grown at low/high light
+      (1st letter) × low/high CO₂ (2nd letter); names are <code>condition replicate_phase</code>
+      (1 exponential, 2 early linear, 3 linear phase). Courtesy of T. Danišová, DoAB CzechGlobe.</small>
+  </div>
+</div>
+
+<!-- ══════════════════════════════ RESULTS ══════════════════════════════ -->
+<div id="abs-results" style="display:none">
+  <div class="alert alert-success mb-3 py-2" id="abs-summary"></div>
+  <div class="alert alert-warning mb-3 py-2 d-flex flex-wrap align-items-center" id="abs-mismatch" style="display:none !important">
+    <span id="abs-mismatch-text" class="mr-3"></span>
+    <button type="button" class="btn btn-sm btn-warning" id="abs-mismatch-btn"></button>
+  </div>
+
+  <!-- ── Settings bar: always visible above the tabs ── -->
+  <div id="abs-global-bar" class="abs-bar">
+    <div class="abs-bar-item">
+      <label class="abs-bar-label mb-0" for="abs-mode-bar">MEASUREMENT</label>
+      <select id="abs-mode-bar" class="form-control form-control-sm abs-bar-select"></select>
+    </div>
+    <div class="abs-bar-item">
+      <label class="abs-bar-label mb-0" for="abs-colours" title="Colours of the spectra in all plots and figures (as in the OJIP and light-curve tools)">COLOURS</label>
+      <select id="abs-colours" class="form-control form-control-sm abs-bar-select">
+        <option value="default">Default (one hue per sample / group)</option>
+        <option value="colorblind">Colour-blind safe</option>
+        <option value="paired">Paired</option>
+        <option value="grayscale">Greyscale</option>
+      </select>
+    </div>
+    <span class="abs-bar-hint abs-whole-only">Pigments are calculated in the <strong>Deconvolution</strong> tab.</span>
+    <button type="button" class="btn btn-sm btn-light ml-auto abs-extract-only" id="abs-fit-toggle" data-toggle="collapse"
+            data-target="#abs-fit-settings" aria-expanded="false" aria-controls="abs-fit-settings">
+      <i class="fa fa-sliders mr-1"></i>Calculation settings
+    </button>
+  </div>
+
+  <div class="collapse" id="abs-fit-settings">
+    <div class="card card-body mb-3 abs-note" style="background:#f5f8fb; border-color:#c8d3de;">
+      <div class="form-row">
+        <div class="col-md-6 mb-2">
+          <label class="mb-1 font-weight-bold" for="abs-turbidity">Turbidity (scattering) correction</label>
+          <select id="abs-turbidity" class="form-control form-control-sm" style="max-width:20rem">
+            <option value="720">Subtract A720 (protocol default)</option>
+            <option value="750">Subtract A750</option>
+            <option value="none">None</option>
+          </select>
+          <small class="text-muted d-block mt-1">Residual turbidity of the extract (cell debris) is removed by
+            subtracting the absorbance at a wavelength where the pigments do not absorb, as in the published
+            protocols. (For whole cells the scattering is fitted instead: Deconvolution tab.)</small>
+        </div>
+        <div class="col-md-6 mb-2" id="abs-pe-wrap" style="display:none">
+          <label class="mb-1 font-weight-bold d-block">Phycoerythrin</label>
+          <div class="custom-control custom-checkbox">
+            <input type="checkbox" class="custom-control-input" id="abs-include-pe">
+            <label class="custom-control-label" for="abs-include-pe">Calculate PE from A562</label>
+          </div>
+          <small class="text-muted d-block mt-1">Only for strains that contain phycoerythrin
+            (<em>Synechocystis</em> sp. PCC 6803 does not).</small>
+        </div>
+      </div>
+      <div><button type="button" class="btn btn-sm btn-primary" id="abs-apply"><i class="fa fa-refresh mr-1"></i>Apply and re-analyse</button></div>
+    </div>
+  </div>
+
+  <ul class="nav nav-tabs" id="absTabs" role="tablist">
+    <li class="nav-item"><a class="nav-link active" data-toggle="tab" href="#tab-data" role="tab">
+      <i class="fa fa-table"></i> Data &amp; QC</a></li>
+    <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-groups" role="tab" id="abs-groups-link">
+      <i class="fa fa-users"></i> Groups</a></li>
+    <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-spectra" role="tab" id="abs-spectra-link">
+      <i class="fa fa-area-chart"></i> Spectra</a></li>
+    <li class="nav-item abs-whole-only"><a class="nav-link" data-toggle="tab" href="#tab-fit" role="tab" id="abs-fit-link">
+      <i class="fa fa-line-chart"></i> Deconvolution</a></li>
+    <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-pigments" role="tab" id="abs-pigments-link">
+      <i class="fa fa-bar-chart"></i> Pigments &amp; Ratios</a></li>
+    <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-validate" role="tab" id="abs-validate-link">
+      <i class="fa fa-check-square-o"></i> Validate</a></li>
+    <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-export" role="tab">
+      <i class="fa fa-download"></i> Export</a></li>
+  </ul>
+
+  <div class="tab-content border border-top-0 rounded-bottom p-3 bg-white">
+
+    <!-- ── Data & QC ── -->
+    <div class="tab-pane fade show active" id="tab-data" role="tabpanel">
+      <div class="row">
+        <div class="col-lg-7 mb-3">
+          <div class="d-flex align-items-center mb-1">
+            <strong class="mr-2">Spectra</strong>
+            <div class="custom-control custom-checkbox small mr-3">
+              <input type="checkbox" class="custom-control-input" id="abs-raw-norm">
+              <label class="custom-control-label" for="abs-raw-norm">Normalise to maximum</label>
+            </div>
+            <small class="text-muted" id="abs-raw-note"></small>
+          </div>
+          <div class="abs-chart-wrap"><div class="abs-chart"><canvas id="abs-raw-chart" aria-label="Spectra of all samples" role="img"></canvas></div><div class="abs-ext-legend" id="abs-raw-chart-legend" aria-label="Legend: click a sample to hide or show it"></div></div>
+        </div>
+        <div class="col-lg-5 mb-3">
+          <strong>Quality control</strong>
+          <div id="abs-qc" class="mt-1" style="max-height:360px; overflow-y:auto; font-size:.83rem"></div>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap align-items-center mb-2">
+        <strong class="mr-3">Samples</strong>
+        <label class="small mb-0 mr-1" for="abs-blank" title="A column named Blank in the file can be subtracted from every sample">Blank</label>
+        <select id="abs-blank" class="form-control form-control-sm mr-3" style="width:auto">
+          <option value="">Do not subtract</option>
+        </select>
+        <button class="btn btn-sm btn-primary" id="abs-rerun"><i class="fa fa-refresh mr-1"></i>Apply</button>
+        <small class="text-muted ml-3">Untick samples to leave them out; groups are set in the <a href="#tab-groups" class="abs-goto" data-tab="#abs-groups-link">Groups</a> tab.</small>
+      </div>
+      <div class="table-responsive" style="max-height:420px; overflow-y:auto">
+        <table class="table table-sm table-hover abs-table" id="abs-sample-table"></table>
+      </div>
+    </div>
+
+    <!-- ── Groups (as in the 77 K / OJIP tools: nothing is grouped until the user assigns) ── -->
+    <div class="tab-pane fade" id="tab-groups" role="tabpanel">
+      <p class="abs-note mb-2">Assign replicates to groups: group means ± SD are then shown in the Spectra and
+        Pigments &amp; Ratios tabs and in the export. Samples without a group are shown individually (and summarised
+        as “Ungrouped” in the export).</p>
+      <div class="d-flex flex-wrap align-items-center mb-2" style="gap:.4rem">
+        <button class="btn btn-sm btn-outline-secondary" id="abs-g-sort-az"><i class="fa fa-sort-alpha-asc"></i> Sort A→Z</button>
+        <button class="btn btn-sm btn-outline-secondary" id="abs-g-sort-za"><i class="fa fa-sort-alpha-desc"></i> Sort Z→A</button>
+        <button class="btn btn-sm btn-outline-info" id="abs-g-auto" title="Proposes groups from the sample names (you can edit them afterwards)">
+          <i class="fa fa-magic"></i> Auto-detect groups</button>
+        <button class="btn btn-sm btn-outline-danger" id="abs-g-clear"><i class="fa fa-times"></i> Clear all</button>
+        <div class="ml-auto d-flex align-items-center" style="gap:.4rem">
+          <input type="text" id="abs-g-name" class="form-control form-control-sm" placeholder="Group name" style="width:10rem" aria-label="Group name" maxlength="60">
+          <button class="btn btn-sm btn-primary" id="abs-g-assign"><i class="fa fa-check"></i> Assign selected</button>
+        </div>
+      </div>
+      <small class="text-muted d-block mb-2" id="abs-g-auto-hint"></small>
+      <div class="table-responsive mb-2" style="max-height:360px; overflow-y:auto">
+        <table class="table table-sm table-bordered table-hover mb-0 abs-table" id="abs-g-table"></table>
+      </div>
+      <div id="abs-g-summary"></div>
+
+      <!-- group results (OJIP / light-curve pattern): appear once groups are assigned -->
+      <div id="abs-g-results" class="mt-3" style="display:none">
+        <div class="d-flex flex-wrap align-items-center mb-2" style="gap:.5rem">
+          <h6 class="mb-0"><i class="fa fa-bar-chart mr-1"></i>Group results</h6>
+          <span class="small text-muted" id="abs-g-res-note"></span>
+          <button class="btn btn-sm btn-outline-primary ml-auto" id="abs-g-to-stats" title="Open the Statistics tool with one row per sample (t-test, ANOVA, …)"><i class="fa fa-calculator mr-1"></i>Send to Statistics</button>
+        </div>
+
+        <div class="card mb-3"><div class="card-body p-2">
+          <div class="d-flex flex-wrap align-items-center small mb-2" style="gap:.6rem">
+            <strong>Group spectra</strong><span class="text-muted">mean ± SD (shaded)</span>
+            <div class="ojip-seg-ctrl" id="abs-g-norm-btns" role="group" aria-label="Normalisation of the group spectra">
+              <button type="button" class="btn btn-primary" data-norm="none" title="Absorbance as measured (blank subtracted if set)">Raw</button>
+              <button type="button" class="btn btn-outline-primary" data-norm="max" title="Each spectrum divided by its maximum before averaging">Max = 1</button>
+              <button type="button" class="btn btn-outline-primary" data-norm="chl_peak" title="Each spectrum divided by its Chl a red peak (660–700 nm) before averaging">Chl red peak = 1</button>
+            </div>
+            <div class="custom-control custom-checkbox">
+              <input type="checkbox" class="custom-control-input" id="abs-g-indiv" checked>
+              <label class="custom-control-label" for="abs-g-indiv">Show individual traces</label></div>
+            <span class="ml-auto text-nowrap">Figure: <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="gspectra" data-fmt="png">PNG</button> <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="gspectra" data-fmt="svg">SVG</button> <button class="btn btn-sm btn-outline-secondary abs-figstyle-btn" title="Figure style: size, DPI, font, legend, line width"><i class="fa fa-cog" aria-hidden="true"></i> Style<span class="badge badge-info ml-1 abs-fig-custom" style="display:none">custom</span></button></span>
+          </div>
+          <div class="abs-chart-wrap"><div class="abs-chart"><canvas id="abs-g-spec-chart" aria-label="Group mean spectra with standard deviation" role="img"></canvas></div>
+            <div class="abs-ext-legend" id="abs-g-spec-chart-legend" aria-label="Legend: click a group to hide or show it"></div></div>
+          <small class="text-muted" id="abs-g-spec-note"></small>
+        </div></div>
+
+        <div class="card mb-3"><div class="card-body p-2">
+          <div class="d-flex flex-wrap align-items-center small mb-2" style="gap:.6rem">
+            <strong>Group parameters</strong><span class="text-muted">bars = mean ± SD (sample SD, n − 1), dots = replicates</span>
+            <div class="custom-control custom-checkbox">
+              <input type="checkbox" class="custom-control-input" id="abs-g-points" checked>
+              <label class="custom-control-label" for="abs-g-points">Show replicates</label></div>
+          </div>
+          <div id="abs-g-params-empty" class="alert alert-info small py-2 mb-2" style="display:none"></div>
+          <div class="row" id="abs-g-params"></div>
+        </div></div>
+
+        <div class="d-flex align-items-center mb-1"><strong class="small">Group statistics</strong>
+          <button class="btn btn-sm btn-outline-secondary abs-copy ml-auto" data-table="abs-g-stats-table" title="Copy as tab-separated text (paste into Excel)"><i class="fa fa-clipboard mr-1"></i>Copy table</button></div>
+        <div class="table-responsive"><table class="table table-sm abs-table" id="abs-g-stats-table"></table></div>
+      </div>
+      <div id="abs-g-results-empty" class="alert alert-light border small mt-3 mb-0"><i class="fa fa-info-circle mr-1"></i>Assign samples to groups above: group spectra, parameter charts and statistics then appear here.</div>
+    </div>
+
+    <!-- ── Spectra: corrections, derivatives, difference spectra ── -->
+    <div class="tab-pane fade" id="tab-spectra" role="tabpanel">
+      <div class="form-row align-items-end mb-2 small">
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-scatter">Scattering</label>
+          <select id="abs-v-scatter" class="form-control form-control-sm abs-v">
+            <option value="none">No correction</option><option value="power_law">Subtract power law (fitted &gt; 710 nm)</option>
+            <option value="offset_750">Subtract offset at 750 nm</option></select></div>
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-smooth">Smoothing (points)</label>
+          <input type="number" id="abs-v-smooth" class="form-control form-control-sm abs-v" min="0" max="51" step="2" value="0" style="width:6rem"></div>
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-norm">Normalise</label>
+          <select id="abs-v-norm" class="form-control form-control-sm abs-v">
+            <option value="none">No</option><option value="chl_peak">Chl a red peak (660–700 nm) = 1</option>
+            <option value="max">Maximum = 1</option><option value="wavelength">At wavelength = 1</option></select></div>
+        <div class="col-auto mb-1" id="abs-v-nm-wrap" style="display:none"><label class="mb-0" for="abs-v-nm">nm</label>
+          <input type="number" id="abs-v-nm" class="form-control form-control-sm abs-v" value="678" style="width:5.5rem"></div>
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-deriv">Derivative</label>
+          <select id="abs-v-deriv" class="form-control form-control-sm abs-v">
+            <option value="0">None</option><option value="1">1st</option><option value="2">2nd</option><option value="4">4th</option></select></div>
+        <div class="col-auto mb-1" id="abs-v-win-wrap" style="display:none"><label class="mb-0" for="abs-v-win">Window (points)</label>
+          <input type="number" id="abs-v-win" class="form-control form-control-sm abs-v" min="5" max="51" step="2" value="15" style="width:6rem"></div>
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-display">Show</label>
+          <select id="abs-v-display" class="form-control form-control-sm abs-v" title="Group means need groups (Groups tab)">
+            <option value="individual">Individual spectra</option>
+            <option value="mean" selected>Group means ± SD</option>
+            <option value="both">Means ± SD + replicates</option></select></div>
+        <div class="col-auto mb-1"><label class="mb-0" for="abs-v-ref">Difference vs</label>
+          <select id="abs-v-ref" class="form-control form-control-sm abs-v"><option value="">— none —</option></select></div>
+      </div>
+      <div class="d-flex align-items-center mb-1">
+        <span id="abs-v-note" class="small text-muted"></span>
+        <span class="ml-auto small text-nowrap">Figure: <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="spectra" data-fmt="png">PNG</button> <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="spectra" data-fmt="svg">SVG</button> <button class="btn btn-sm btn-outline-secondary abs-figstyle-btn" title="Figure style: size, DPI, font, legend, line width"><i class="fa fa-cog" aria-hidden="true"></i> Style<span class="badge badge-info ml-1 abs-fig-custom" style="display:none">custom</span></button></span>
+      </div>
+      <div class="abs-chart-wrap"><div class="abs-chart"><canvas id="abs-v-chart" aria-label="Processed spectra" role="img"></canvas></div><div class="abs-ext-legend" id="abs-v-chart-legend" aria-label="Legend: click a sample to hide or show it"></div></div>
+      <p class="abs-note mt-2 mb-0">Second- and fourth-derivative spectra sharpen overlapping bands (minima of the 2nd
+        derivative mark band positions). Derivatives amplify noise: increase the window if the curves look ragged.
+        Difference spectra subtract the chosen reference after normalisation; the shaded band is the SD of the
+        group shown (the reference's own variability is not propagated).</p>
+    </div>
+
+    <!-- ── Deconvolution (whole cells): its own step, as in the 77 K tool ── -->
+    <div class="tab-pane fade" id="tab-fit" role="tabpanel">
+      <div class="mb-2">
+        <button class="btn btn-sm btn-link px-0 text-muted" type="button" data-toggle="collapse" data-target="#abs-fit-info"
+                style="font-size:.85rem; text-decoration:none"><i class="fa fa-question-circle mr-1"></i>What is deconvolution, and which method and reference should I use?</button>
+        <div class="collapse" id="abs-fit-info">
+          <div class="card card-body bg-light py-2 px-3 mt-1 abs-note" style="line-height:1.6">
+            <p class="mb-2">A whole-cell spectrum is a sum of the spectra of the pigments plus a smooth scattering
+              background. <strong>Deconvolution</strong> splits it into these contributions, so that pigment amounts
+              and ratios can be read without extraction.</p>
+            <p class="mb-2"><strong>Gaussian deconvolution</strong> (default) describes each pigment by bell-shaped
+              bands (chips below) whose centre and width may move within limits. Band areas are converted to
+              µg mL⁻¹ with the reference spectra. It adapts to spectra that differ from the reference, but bands
+              that overlap strongly (APC under PC) can trade area. <strong>Reference-spectrum unmixing</strong>
+              (non-negative least squares) scales fixed in vivo spectra of each pigment to match the measurement;
+              it is more robust for Car/Chl, but depends fully on how well the reference fits your strain.</p>
+            <p class="mb-2"><strong>Reference spectra</strong> are the in vivo absorption spectra of the single
+              pigments per µg (Chl a, carotenoids, phycocyanin, allophycocyanin). The <em>Synechocystis</em> set was
+              built following the approach of Fuente et al. (2021, <a href="https://doi.org/10.1007/s11120-020-00799-8"
+              target="_blank" rel="noopener">Photosynth Res 147:75–90</a>), who reconstructed the
+              <em>Synechocystis</em> sp. PCC 6803 spectrum from in vitro pigment spectra shifted, smoothed and
+              flattened by the package effect. Here the in vitro shapes come from open sources, are anchored to the
+              extract coefficients, and their in vivo transformation was calibrated on whole-cell spectra of
+              PCC 6803 (no numbers were taken from that paper). <em>Generic bands</em> give relative band areas
+              only, for other organisms.</p>
+            <p class="mb-0">Related methods: Gauss-peak spectra for pigment extracts (Küpper et al. 2000,
+              <a href="https://doi.org/10.1006/abio.2000.4794" target="_blank" rel="noopener">Anal Biochem</a>; 2007,
+              <a href="https://doi.org/10.1021/ac070236m" target="_blank" rel="noopener">Anal Chem</a>), their
+              open-source re-evaluation for algal pigment mixtures (Thrane et al. 2015,
+              <a href="https://doi.org/10.1371/journal.pone.0137645" target="_blank" rel="noopener">PLoS One</a>), and
+              for plant leaves the PROSPECT models with in vivo specific absorption of Chl a, Chl b and carotenoids
+              (e.g. Zhang et al. 2017, <a href="https://doi.org/10.1038/s41598-017-06694-y" target="_blank" rel="noopener">Sci Rep</a>).</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- batch panel -->
+      <div class="abs-batch mb-2">
+        <div class="d-flex flex-wrap align-items-center" style="gap:.6rem 1rem">
+          <strong style="font-size:.92rem"><i class="fa fa-play-circle mr-1" style="color:#1a7a1a"></i>Batch deconvolution</strong>
+          <div class="d-flex align-items-center" style="gap:.4rem">
+            <span class="small font-weight-bold">Method</span>
+            <select id="abs-method" style="display:none" aria-hidden="true" tabindex="-1">
+              <option value="gaussian">Gaussian deconvolution</option>
+              <option value="nnls">Reference-spectrum unmixing</option>
+              <option value="both">Both</option>
+            </select>
+            <div class="ojip-seg-ctrl" id="abs-method-btns" role="group" aria-label="Fitting method">
+              <button type="button" class="btn btn-primary" data-method="gaussian" title="Bell-shaped bands per pigment (editable below)">Gaussian</button>
+              <button type="button" class="btn btn-outline-primary" data-method="nnls" title="Weighted sum of fixed in vivo reference spectra (non-negative least squares)">Reference unmixing</button>
+              <button type="button" class="btn btn-outline-primary" data-method="both" title="Show both methods side by side in tables and export">Both</button>
+            </div>
+          </div>
+          <div class="d-flex align-items-center" style="gap:.4rem">
+            <label class="small font-weight-bold mb-0" for="abs-library">Reference spectra
+              <i class="fa fa-question-circle-o text-muted" title="In vivo spectra of the single pigments per µg. Reference unmixing fits the measurement with them; Gaussian deconvolution uses them to convert band areas to µg/mL. Synechocystis set built after Fuente et al. 2021 (see 'What is deconvolution')."></i></label>
+            <select id="abs-library" class="form-control form-control-sm" style="width:auto">
+              <option value="synechocystis">Synechocystis PCC 6803 (µg mL⁻¹, mass ratios)</option>
+              <option value="parametric">Generic bands (relative areas, other organisms)</option>
+            </select>
+          </div>
+          <div class="d-flex align-items-center abs-gauss-only" style="gap:.4rem">
+            <label class="small font-weight-bold mb-0" for="abs-freedom" title="How far band centres and widths may move from the values in the chips">Constraints</label>
+            <select id="abs-freedom" class="form-control form-control-sm" style="width:auto">
+              <option value="1" selected>1× (centre ±5 nm, width ×0.6–1.6)</option>
+              <option value="2">2× relaxed</option>
+              <option value="3">3× relaxed</option>
+              <option value="5">5× relaxed</option>
+              <option value="0">Free (no constraints)</option>
+            </select>
+          </div>
+          <span class="ml-auto d-flex align-items-center" style="gap:.5rem">
+            <span id="abs-fit-progress" class="small text-muted" role="status" aria-live="polite"></span>
+            <button class="btn btn-success btn-sm text-nowrap" id="abs-fit-all"><i class="fa fa-play-circle mr-1"></i>Fit all samples</button>
+          </span>
+        </div>
+        <div class="form-row mt-2 small">
+          <div class="col-md-4 mb-1">
+            <label class="mb-1 font-weight-bold d-block" for="abs-range-lo">Fit range</label>
+            <div class="input-group input-group-sm abs-range">
+              <input type="number" id="abs-range-lo" class="form-control form-control-sm" value="450" min="300" max="900" step="1" aria-label="Fit range from (nm)">
+              <div class="input-group-prepend input-group-append"><span class="input-group-text">to</span></div>
+              <input type="number" id="abs-range-hi" class="form-control form-control-sm" value="750" min="300" max="900" step="1" aria-label="Fit range to (nm)">
+              <div class="input-group-append"><span class="input-group-text">nm</span></div>
+            </div>
+            <small class="text-muted d-block mt-1">450–750 nm covers all pigment bands except the Chl Soret maximum;
+              below 450 nm scattering is largest and the bands overlap strongly.</small>
+          </div>
+          <div class="col-md-8 mb-1">
+            <label class="mb-1 font-weight-bold" for="abs-baseline">Turbidity (scattering) correction</label>
+            <select id="abs-baseline" class="form-control form-control-sm" style="max-width:26rem">
+              <option value="power_law">Scattering curve fitted with the pigments (recommended)</option>
+              <option value="offset">Constant offset fitted with the pigments</option>
+              <option value="none">None (spectra already corrected)</option>
+            </select>
+            <small class="text-muted d-block mt-1">Cells scatter light, which adds a smooth background rising toward short
+              wavelengths. Extracts are corrected by subtracting A720; in whole cells the background is not flat, so a
+              scattering curve <code>a·(λ/500)<sup>−b</sup></code> is fitted together with the pigments instead.</small>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center mt-1 abs-gauss-only" style="gap:4px; font-size:.82rem">
+          <span class="text-muted font-weight-bold mr-1" title="Starting centre of each band; μ / σ lock the centre / width, × removes the band">Bands (nm):</span>
+          <span id="abs-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
+          <select id="abs-band-pigment" class="form-control form-control-sm" style="width:auto; font-size:.8rem" aria-label="Pigment of the new band">
+            <option value="Chl">Chl a</option><option value="Car">Carotenoids</option><option value="PC">Phycocyanin</option>
+            <option value="APC">Allophycocyanin</option><option value="PE">Phycoerythrin</option>
+          </select>
+          <button class="btn btn-sm btn-outline-secondary py-0 px-2" id="abs-band-add" style="font-size:.8rem"><i class="fa fa-plus"></i> Add</button>
+          <button class="btn btn-sm btn-link py-0 px-1" id="abs-band-reset" style="font-size:.8rem">Reset</button>
+        </div>
+      </div>
+
+      <div id="abs-fit-empty" class="text-muted small my-3">Click <strong>Fit all samples</strong> to run the deconvolution
+        (about 0.2 s per spectrum).</div>
+      <div id="abs-fit-results" style="display:none">
+        <div id="abs-fit-flagged"></div>
+        <div class="card mb-2">
+          <div class="card-header py-1 px-2 small" style="cursor:pointer; background:#f8f9fa" data-toggle="collapse" data-target="#abs-fit-details">
+            <i class="fa fa-chevron-right mr-1"></i><strong>Fit details</strong> <span class="text-muted" id="abs-fit-details-count"></span></div>
+          <div id="abs-fit-details" class="collapse"><div class="card-body p-2">
+            <div class="text-right mb-1"><button class="btn btn-sm btn-outline-secondary abs-copy" data-table="abs-fit-table-all" title="Copy as tab-separated text"><i class="fa fa-clipboard mr-1"></i>Copy table</button></div>
+            <div class="table-responsive"><table class="table table-sm table-bordered table-hover mb-0 abs-table" id="abs-fit-table-all"></table></div>
+          </div></div>
+        </div>
+        <div class="d-flex align-items-center mb-1 small" style="gap:.8rem">
+          <strong>Fitted spectra</strong>
+          <div class="custom-control custom-checkbox"><input type="checkbox" class="custom-control-input" id="abs-thumb-common">
+            <label class="custom-control-label" for="abs-thumb-common">Common scale (Y)</label></div>
+          <span class="text-muted">Click a spectrum to inspect or adjust it.</span>
+        </div>
+        <div class="row" id="abs-fit-thumbs"></div>
+
+        <!-- one sample: inspect / adjust -->
+        <div class="card mt-2" id="abs-fit-detail">
+          <div class="card-header py-2 d-flex flex-wrap align-items-center" style="gap:.4rem">
+            <label class="small mb-0" for="abs-fit-sample">Sample</label>
+            <select id="abs-fit-sample" class="form-control form-control-sm" style="width:auto"></select>
+            <button class="btn btn-sm btn-outline-secondary" id="abs-fit-prev" aria-label="Previous sample">&#9664;</button>
+            <button class="btn btn-sm btn-outline-secondary" id="abs-fit-next" aria-label="Next sample">&#9654;</button>
+            <label class="small mb-0 ml-2" for="abs-fit-method">Method</label>
+            <select id="abs-fit-method" class="form-control form-control-sm" style="width:auto"></select>
+            <span id="abs-fit-stats" class="small text-muted ml-2"></span>
+            <span class="ml-auto small text-nowrap">Figure: <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="deconvolution" data-fmt="png">PNG</button> <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="deconvolution" data-fmt="svg">SVG</button> <button class="btn btn-sm btn-outline-secondary abs-figstyle-btn" title="Figure style: size, DPI, font, legend, line width"><i class="fa fa-cog" aria-hidden="true"></i> Style<span class="badge badge-info ml-1 abs-fig-custom" style="display:none">custom</span></button></span>
+          </div>
+          <div class="card-body">
+            <div class="abs-chart"><canvas id="abs-fit-chart" aria-label="Measured spectrum, fit and pigment contributions" role="img"></canvas></div>
+            <div class="abs-chart-sm mt-1"><canvas id="abs-resid-chart" aria-label="Fit residual" role="img"></canvas></div>
+            <div class="abs-adjust mt-2 abs-gauss-only">
+              <div class="d-flex flex-wrap align-items-center" style="gap:4px; font-size:.82rem">
+                <span class="font-weight-bold mr-1"><i class="fa fa-sliders mr-1"></i>Adjust this sample — bands (nm):</span>
+                <span id="abs-adj-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
+                <button class="btn btn-sm btn-primary py-0 px-2 ml-1" id="abs-adj-refit" style="font-size:.8rem"><i class="fa fa-refresh"></i> Refit this sample</button>
+                <button class="btn btn-sm btn-link py-0 px-1" id="abs-adj-reset" style="font-size:.8rem">Use batch bands</button>
+                <span id="abs-adj-msg" class="small text-muted ml-1"></span>
+              </div>
+            </div>
+            <div class="row mt-3">
+              <div class="col-lg-6"><div id="abs-fit-table"></div></div>
+              <div class="col-lg-6">
+                <div class="small text-muted mb-1" id="abs-ref-banner"></div>
+                <a href="#" class="small" data-toggle="collapse" data-target="#abs-ref-box">Show reference spectra</a>
+                <div class="collapse" id="abs-ref-box"><div class="abs-chart mt-2"><canvas id="abs-ref-chart" aria-label="Reference pigment spectra" role="img"></canvas></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Pigments & ratios ── -->
+    <div class="tab-pane fade" id="tab-pigments" role="tabpanel">
+      <div id="abs-p-empty" class="alert alert-info small py-2" style="display:none"></div>
+      <div id="abs-units-note" class="small text-muted mb-2"></div>
+      <div id="abs-p-validation" class="small text-muted mb-2"></div>
+      <div id="abs-pig-controls">
+      <div class="d-flex flex-wrap align-items-center mb-2">
+        <label class="small mb-0 mr-1" for="abs-param">Show</label>
+        <select id="abs-param" class="form-control form-control-sm mr-3" style="width:auto"></select>
+        <div class="custom-control custom-checkbox small">
+          <input type="checkbox" class="custom-control-input" id="abs-show-points" checked>
+          <label class="custom-control-label" for="abs-show-points">Show replicates</label>
+        </div>
+        <span class="ml-auto small text-nowrap">Figure: <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="groups" data-fmt="png">PNG</button> <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="groups" data-fmt="svg">SVG</button> <button class="btn btn-sm btn-outline-secondary abs-figstyle-btn" title="Figure style: size, DPI, font, legend, line width"><i class="fa fa-cog" aria-hidden="true"></i> Style<span class="badge badge-info ml-1 abs-fig-custom" style="display:none">custom</span></button></span>
+      </div>
+      </div>
+      <div id="abs-pig-body">
+      <div class="abs-chart"><canvas id="abs-group-chart" aria-label="Group means with standard deviation" role="img"></canvas></div>
+      <div class="text-right mt-3"><button class="btn btn-sm btn-outline-secondary abs-copy" data-table="abs-result-table" title="Copy as tab-separated text (paste into Excel)"><i class="fa fa-clipboard mr-1"></i>Copy table</button></div>
+      <div class="table-responsive mt-1" style="max-height:420px; overflow-y:auto">
+        <table class="table table-sm table-hover abs-table" id="abs-result-table"></table>
+      </div>
+      <div class="table-responsive mt-2">
+        <div class="text-right"><button class="btn btn-sm btn-outline-secondary abs-copy" data-table="abs-group-table" title="Copy as tab-separated text"><i class="fa fa-clipboard mr-1"></i>Copy group table</button></div>
+        <table class="table table-sm abs-table" id="abs-group-table"></table>
+      </div>
+      </div>
+    </div>
+
+    <!-- ── Validate ── -->
+    <div class="tab-pane fade" id="tab-validate" role="tabpanel">
+      <p class="abs-note mb-2">Compare whole-cell results with extracts of the <strong>same cultures</strong>. Load the
+        extract files here (they are analysed as extracts and kept next to your whole-cell data); samples are matched
+        by <strong>name</strong>, so use the same sample names in all files.</p>
+      <div class="row">
+        <div class="col-md-4 mb-2">
+          <div class="abs-val-box" data-val-mode="whole">
+            <strong>1 Whole cells</strong>
+            <div class="small" id="abs-val-st-whole"></div>
+            <small class="text-muted d-block">Upload above, then run the deconvolution.</small>
+          </div>
+        </div>
+        <div class="col-md-4 mb-2">
+          <div class="abs-val-box" data-val-mode="chl_car">
+            <strong>2 Methanol extracts</strong> <span class="small text-muted">(Chl a, Car)</span>
+            <div class="small" id="abs-val-st-chl_car"></div>
+            <label class="btn btn-sm btn-outline-primary mb-0 mt-1"><i class="fa fa-upload mr-1"></i>Load files
+              <input type="file" class="abs-val-file" data-mode="chl_car" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv" style="display:none"></label>
+          </div>
+        </div>
+        <div class="col-md-4 mb-2">
+          <div class="abs-val-box" data-val-mode="pbs">
+            <strong>3 PBS extracts</strong> <span class="small text-muted">(PC, APC)</span>
+            <div class="small" id="abs-val-st-pbs"></div>
+            <label class="btn btn-sm btn-outline-primary mb-0 mt-1"><i class="fa fa-upload mr-1"></i>Load files
+              <input type="file" class="abs-val-file" data-mode="pbs" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv" style="display:none"></label>
+          </div>
+        </div>
+      </div>
+      <ul class="abs-note d-none" id="abs-val-status"></ul>
+      <button class="btn btn-sm btn-primary mb-2" id="abs-val-run">Compare</button>
+      <button class="btn btn-sm btn-outline-success mb-2 ml-1" id="abs-val-example">&#9654; Load all three example files and compare</button>
+      <div class="small text-muted mb-2">Volumes and dilutions of the extracts are edited per sample in the
+        <em>Data &amp; QC</em> tab after switching MEASUREMENT to the extract. PC/Chl and PBS/Chl combine two
+        extractions and depend on these volumes; Car/Chl and APC/PC do not.</div>
+      <div class="row" id="abs-val-charts"></div>
+    </div>
+
+    <!-- ── Export ── -->
+    <div class="tab-pane fade" id="tab-export" role="tabpanel">
+      <button class="btn btn-primary btn-sm mr-2 mb-2" id="abs-dl-xlsx"><i class="fa fa-file-excel-o mr-1"></i>Download Excel (.xlsx)</button>
+      <button class="btn btn-outline-primary btn-sm mr-2 mb-2" id="abs-to-stats"><i class="fa fa-bar-chart mr-1"></i>Send to Statistics</button>
+      <button class="btn btn-outline-secondary btn-sm mr-2 mb-2" id="abs-methods-btn" title="Methods paragraph built from your settings, ready to paste"><i class="fa fa-file-text-o mr-1"></i>Methods text</button>
+      <button class="btn btn-outline-secondary btn-sm mr-2 mb-2" id="abs-dl-json"><i class="fa fa-floppy-o mr-1"></i>Save session (.json)</button>
+      <label class="btn btn-outline-secondary btn-sm mb-2"><i class="fa fa-folder-open-o mr-1"></i>Load session
+        <input type="file" id="abs-load-json" accept=".json" style="display:none"></label>
+      <div id="abs-export-msg" class="small text-muted"></div>
+    </div>
+  </div>
+</div>
+
+<!-- figure style (shared by every Figure: PNG / SVG button; saved in this browser) -->
+<div class="modal fade" id="abs-figstyle-modal" tabindex="-1" role="dialog" aria-labelledby="abs-figstyle-title" aria-hidden="true">
+  <div class="modal-dialog" role="document"><div class="modal-content">
+    <div class="modal-header py-2"><h5 class="modal-title" id="abs-figstyle-title"><i class="fa fa-cog mr-1"></i>Figure style &amp; export</h5>
+      <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+    <div class="modal-body small abs-figstyle">
+      <p class="text-muted mb-2">Applies to all PNG / SVG figures of this page; saved in this browser. Line width and SD band
+        opacity also apply to the charts on screen.</p>
+      <div class="form-row">
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-width">Width</label>
+          <select id="abs-fs-width" class="form-control form-control-sm">
+            <option value="85">Single column (85 mm)</option><option value="120" selected>1.5 columns (120 mm)</option>
+            <option value="175">Double column (175 mm)</option></select></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-aspect">Aspect ratio (width : height)</label>
+          <select id="abs-fs-aspect" class="form-control form-control-sm">
+            <option value="1.78">16 : 9</option><option value="1.5" selected>3 : 2</option><option value="1.33">4 : 3</option>
+            <option value="1">1 : 1</option><option value="0.75">3 : 4</option></select></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-dpi">Resolution (PNG)</label>
+          <select id="abs-fs-dpi" class="form-control form-control-sm"><option value="150">150 dpi</option>
+            <option value="300" selected>300 dpi (journals)</option><option value="600">600 dpi</option></select></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-legend">Legend</label>
+          <select id="abs-fs-legend" class="form-control form-control-sm"><option value="best" selected>Inside (best place)</option>
+            <option value="right">Right, outside</option><option value="top">Top</option><option value="bottom">Bottom</option>
+            <option value="none">None</option></select></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-font">Font</label>
+          <select id="abs-fs-font" class="form-control form-control-sm"><option value="sans" selected>Sans-serif (Arial)</option>
+            <option value="serif">Serif (Times New Roman)</option></select></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-size">Font size (pt)</label>
+          <input type="number" id="abs-fs-size" class="form-control form-control-sm" min="6" max="16" step="0.5" value="9"></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-lw">Line width <span id="abs-fs-lw-val"></span></label>
+          <input type="range" id="abs-fs-lw" class="custom-range" min="0.3" max="4" step="0.1" value="1.3"></div>
+        <div class="col-6 mb-2"><label class="mb-0" for="abs-fs-sd">SD band opacity <span id="abs-fs-sd-val"></span></label>
+          <input type="range" id="abs-fs-sd" class="custom-range" min="0" max="60" step="2" value="18"></div>
+        <div class="col-12"><div class="custom-control custom-checkbox">
+          <input type="checkbox" class="custom-control-input" id="abs-fs-grid"><label class="custom-control-label" for="abs-fs-grid">Grid lines</label></div></div>
+      </div>
+      <p class="text-muted mt-2 mb-0">SVG text stays editable (Illustrator, Inkscape). Arial is used where installed, otherwise a metric-compatible font.</p>
+    </div>
+    <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-outline-secondary mr-auto" id="abs-fs-reset">Reset to defaults</button>
+      <button type="button" class="btn btn-sm btn-primary" data-dismiss="modal">Done</button></div>
+  </div></div>
+</div>
+
+<!-- methods text -->
+<div class="modal fade" id="abs-methods-modal" tabindex="-1" role="dialog" aria-labelledby="abs-methods-title" aria-hidden="true">
+  <div class="modal-dialog modal-lg" role="document"><div class="modal-content">
+    <div class="modal-header py-2"><h5 class="modal-title" id="abs-methods-title"><i class="fa fa-file-text-o mr-1"></i>Methods text</h5>
+      <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+    <div class="modal-body"><p class="small text-muted mb-1">Built from the current settings. Please check it before use; the same text is in the Excel file (Methods sheet).</p>
+      <textarea id="abs-methods-text" class="form-control" rows="12" style="font-size:.85rem" aria-label="Methods text"></textarea></div>
+    <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-primary" id="abs-methods-copy"><i class="fa fa-clipboard mr-1"></i>Copy</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Close</button></div>
+  </div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-error-bars@4.4.3/build/index.umd.min.js"></script>
+<script>
+  window.ABS_DEFAULT_BANDS = {{ default_bands|tojson }};
+  window.ABS_EXAMPLES = {
+    whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}",
+    chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael.xlsx') }}",
+    pbs: "{{ url_for('static', filename='files/examples/absorption/pbs_extracts_izrael.xlsx') }}"
+  };
+</script>
+<script src="{{ url_for('static', filename='js_export_common.js') }}"></script>
+<script src="{{ url_for('static', filename='js_absorption_spectra.js') }}"></script>
+{% endblock %}

@@ -5,11 +5,11 @@
 {% endblock %}
 
 {% block description %}
-    Free online platform for analyzing chlorophyll fluorescence (OJIP, Light Curves), microscopy, and spectroscopy data. Tools for plant, algae, and microbial research.
+    Free online platform for analyzing chlorophyll fluorescence (OJIP, Light Curves), microscopy, and fluorescence and absorption spectroscopy data. Tools for plant, algae, and microbial research.
 {% endblock %}
 
 {% block keywords %}
-    photosynthesis research tools, online lab calculators, chlorophyll fluorescence analysis, PAM data processing, plant physiology software, microbial growth analysis, free statistical tools, batch data processing, free scientific software, research platform, open access tools, OJIP analyzer, JIP-test calculator, RLC analysis, cell counting tools, microscopy analysis, scientific data analysis, HandyPEA, Hansatech, Handy PEA
+    photosynthesis research tools, online lab calculators, chlorophyll fluorescence analysis, PAM data processing, plant physiology software, microbial growth analysis, free statistical tools, batch data processing, free scientific software, research platform, open access tools, OJIP analyzer, JIP-test calculator, RLC analysis, absorption spectra, pigment deconvolution, phycocyanin, carotenoids, cell counting tools, microscopy analysis, scientific data analysis, HandyPEA, Hansatech, Handy PEA
 {% endblock %}
 
 {% block content %}
@@ -38,7 +38,7 @@
         <p style="margin-bottom: 0.6rem;">
             <strong>CyanoTools</strong> is an open-access, browser-based platform providing integrated analytical tools
             for researchers working with photosynthetic organisms — <strong>microalgae, cyanobacteria, and higher plants</strong>.
-            It covers PAM fluorometry, low-temperature spectroscopy, membrane inlet mass spectrometry, and microscopy-based cell analysis —
+            It covers PAM fluorometry, fluorescence and absorption spectroscopy, membrane inlet mass spectrometry, and microscopy-based cell analysis —
             pre-processing raw instrument files for publication-ready results.
             All tools run entirely in the browser with no installation, account registration, or server-side data retention.
         </p>
@@ -73,6 +73,16 @@
                                 <a href="{{ url_for('ex_em_spectra_analysis.analyze_ex_em_spectra') }}">Fluorescence Spectra &amp; EEM Analyzer</a>
                                 — 77 K &amp; RT, PSII/PSI stoichiometry, pigment-protein complexes.<br>
                                 <span style="color:#888;font-size:0.9em;">Jasco spectrofluorometers</span>
+                            </div>
+                        </div>
+
+                        <div style="border-left:3px solid #6c5ce7;padding:0.5rem 0.75rem;background:#faf9ff;border-radius:0 6px 6px 0;">
+                            <div style="font-weight:600;font-size:0.88em;margin-bottom:0.25rem;">&#127752; Absorption Spectroscopy</div>
+                            <div style="font-size:0.82em;color:#444;line-height:1.5;">
+                                <a href="{{ url_for('absorption_spectra.absorption_page') }}">Absorption Spectra &amp; Pigments</a>
+                                — Chl a, carotenoids, phycocyanin and allophycocyanin from whole-cell spectra (deconvolution) or
+                                methanol / PBS extracts; derivative and difference spectra.<br>
+                                <span style="color:#888;font-size:0.9em;">Any spectrophotometer (Excel, CSV, TXT; Shimadzu UVProbe)</span>
                             </div>
                         </div>
 
@@ -209,10 +219,10 @@
                 </div>
             </div>
 
-            <!-- === Row: Spectroscopy (2) + Statistics & Calculators (2) === -->
+            <!-- === Row: Spectroscopy (3) + Statistics & Calculators (2) === -->
             <div class="tool-category-row">
 
-            <!-- === Spectroscopy & Mass Spectrometry (2 tools) === -->
+            <!-- === Spectroscopy & Mass Spectrometry (3 tools) === -->
             <div class="tool-category cat-spectroscopy">
                 <div class="features-category-header">&#127752; Spectroscopy &amp; Mass Spectrometry</div>
                 <div class="tool-tiles">
@@ -221,6 +231,13 @@
                         <div class="feature-text">
                             <h3><b>Fluorescence Spectra &amp; EEM</b>{% if updated_tools.get('ex_em') %} <span class="badge-updated" data-toggle="tooltip" title="Updated {{ updated_tools.get('ex_em') }}">Updated</span>{% endif %}</h3>
                             <p>Content, ratio and interactions of pigment-protein complexes.</p>
+                        </div>
+                    </a>
+                    <a class="feature" href="{{ url_for('absorption_spectra.absorption_page') }}">
+                        <img src="{{ url_for('static', filename='images/absorption_spectra_example.jpg') }}" alt="Whole-cell absorption spectrum deconvolved into pigments" class="feature-thumb">
+                        <div class="feature-text">
+                            <h3><b>Absorption Spectra &amp; Pigments</b>{% if new_tools.get('absorption') %} <span class="badge-new" data-toggle="tooltip" title="New tool">New</span>{% elif updated_tools.get('absorption') %} <span class="badge-updated" data-toggle="tooltip" title="Updated {{ updated_tools.get('absorption') }}">Updated</span>{% endif %}</h3>
+                            <p>Chl a, carotenoids, PC and APC from whole cells or extracts.</p>
                         </div>
                     </a>
                     <a class="feature" href="{{ url_for('MIMS_data_analysis.analyze_MIMS_data') }}">
@@ -470,6 +487,8 @@
             <br>- <a href="https://www.hansatech-instruments.com/handy-pea" target="_blank" rel="noopener">Handy PEA</a> (Hansatech): <code>.HAN</code> files
             <br><strong>Spectrofluorometry</strong>:
             <br>- <a href="https://jascoinc.com/products/spectroscopy/fluorometer/spectrofluorometer-models/" target="_blank" rel="noopener">Jasco spectrofluorometers</a>: <code>.csv</code> files
+            <br><strong>Absorption spectroscopy</strong>:
+            <br>- any spectrophotometer: <code>.xlsx</code>, <code>.csv</code>, <code>.txt</code> tables (wavelength + one column per sample), Shimadzu UVProbe text exports, or pasted from Excel
             <br><strong>MIMS</strong>:
             <br>- <a href="https://www.hidenanalytical.com/products/gas-analysis/hpr-40-dsa/" target="_blank" rel="noopener">Hiden HPR-40</a>: <code>.csv</code> files
             <br>- <a href="https://mims.psi.cz/products/mass-spectrometer-ms-gas/" target="_blank" rel="noopener">MS GAS</a>: <code>.asc</code> files
@@ -502,6 +521,10 @@
             <strong>Spectrofluorometry</strong>:
             <br>- For details on <a href="{{ url_for('ex_em_spectra_analysis.analyze_ex_em_spectra') }}">
             Fluorescence Spectra &amp; EEM Analyzer</a> (77 K and room temperature excitation-emission spectra), please see the tool with detailed explanation.
+            <br><strong>Absorption spectroscopy</strong> (<a href="{{ url_for('absorption_spectra.absorption_page') }}">Absorption Spectra &amp; Pigments</a>):
+            <br>- Deconvolve whole-cell spectra into chlorophyll a, carotenoids, phycocyanin and allophycocyanin (concentrations and ratios).
+            <br>- Calculate pigments from methanol (Chl a, carotenoids) and PBS (phycobiliproteins) extracts with published equations.
+            <br>- Derivative and difference spectra, group means ± SD, publication figures.
             <br><strong> Membrane inlet mass spectrometry</strong> (<a href="{{ url_for('MIMS_data_analysis.analyze_MIMS_data') }}">MIMS</a>):
             <br>- Visualize dynamics of dissolved or gaseous-phase analytes (e.g., O<sub>2</sub>, CO<sub>2</sub>, H<sub>2</sub>, CH<sub>4</sub> etc.)
             <br>- Normalize signals to compensate for MIMS system drift, baseline shift, or external disturbances.

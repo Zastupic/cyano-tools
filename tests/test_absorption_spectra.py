@@ -1,0 +1,484 @@
+"""Integration tests of the Absorption Spectra & Pigments blueprint (website/absorption_spectra.py).
+
+Tiers: endpoint shape, domain ranges on the Izrael example data, golden extract values,
+re-analysis round trip, validation endpoint, and security (path strings, extensions, clamps, size caps).
+Domain notes: .claude/docs/absorption_spectra.md.
+"""
+import io
+import json
+import os
+
+import numpy as np
+import pytest
+
+from website import absorption_spectra as A
+
+pytestmark = pytest.mark.absorption
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+EX = os.path.join(ROOT, "website", "static", "files", "examples", "absorption")
+FILES = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx", "pbs": "pbs_extracts_izrael.xlsx"}
+
+
+def _post(client, mode, files, settings=None, text=None):
+    data = {"mode": mode}
+    if settings is not None:
+        data["settings"] = json.dumps(settings)
+    if text is not None:
+        data["text"] = text
+    if files:
+        data["files"] = [(io.BytesIO(open(os.path.join(EX, f), "rb").read()) if isinstance(f, str) and f in FILES.values()
+                          else io.BytesIO(f[1]), f if isinstance(f, str) else f[0]) for f in files]
+    return client.post("/api/absorption_process", data=data, content_type="multipart/form-data")
+
+
+@pytest.fixture(scope="module")
+def results(client):
+    out = {}
+    for mode, f in FILES.items():
+        r = _post(client, mode, [f])
+        assert r.status_code == 200, r.data[:400]
+        out[mode] = r.get_json()
+    return out
+
+
+# ---------------------------------------------------------------- shape
+def test_page_renders(client):
+    r = client.get("/absorption")
+    assert r.status_code == 200 and b"Absorption Spectra" in r.data
+    assert client.get("/absorption_spectra").status_code == 301
+
+
+def test_whole_cell_response_shape(results):
+    j = results["whole"]
+    assert j["status"] == "ok" and j["mode"] == "whole"
+    assert j["library"]["name"] == "synechocystis" and j["ratio_basis"] == "mass"
+    assert len(j["samples"]) == 33
+    assert j["settings"]["range"] == [450.0, 750.0]
+    assert j["wavelength"][0] == 450 and j["wavelength"][-1] == 750
+    s = j["samples"]["LL 1_1"]["nnls"]
+    assert set(s) >= {"pigments", "ratios", "fit", "observed", "fitted", "residual", "baseline", "components"}
+    assert len(s["observed"]) == len(j["wavelength"])
+    assert j["spectra"]["blanks"] and len(j["spectra"]["samples"]["LL 1_1"]) == 351
+    assert j["groups"]["LL 1_2"] == "LL _2" and j["group_mode"] == "first_number"
+    assert {f["sample"] for f in j["qc"] if f["code"] == "EMPTY_COLUMN"} == {"HL 3_1", "HL 3_2", "HL 3_3"}
+
+
+def test_json_is_slim(results):
+    """One shared wavelength grid; payload stays small (raw library JSON was ~3 MB for 18 spectra)."""
+    size = len(json.dumps(results["whole"]))
+    assert size < 2_500_000, size
+
+
+# ---------------------------------------------------------------- domain ranges
+def test_shifted_spectrum_is_flagged(results):
+    """HH 3_2 in the Izrael whole-cell file is red-shifted by ~20 nm (Chl a maximum at 698 nm)."""
+    flagged = {f["sample"]: f["value"] for f in results["whole"]["qc"] if f["code"] == "PEAK_POSITION"}
+    assert set(flagged) == {"HH 3_2"} and flagged["HH 3_2"] == 698
+    assert not any(f["code"] == "PEAK_POSITION" for f in results["chl_car"]["qc"])
+
+
+def test_whole_cell_domain_ranges(results):
+    j = results["whole"]
+    shifted = {f["sample"] for f in j["qc"] if f["code"] == "PEAK_POSITION"}
+    for name, by in j["samples"].items():
+        r = by["nnls"]
+        if name not in shifted:
+            assert r["fit"]["r2"] > 0.97, (name, r["fit"]["r2"])
+        for p, v in r["pigments"].items():
+            assert v["conc"] >= 0 and v["area"] >= 0
+        shares = sum(v["share"] for v in r["pigments"].values())
+        assert shares == pytest.approx(1.0, abs=1e-6)
+        assert 0.05 < r["ratios"]["Car/Chl"] < 2.0, (name, r["ratios"])
+        assert r["pigments"]["PE"]["conc"] == 0
+
+
+def test_whole_cell_car_chl_tracks_extracts(results):
+    """Validation gate (phases _1 and _2): Car/Chl agrees with the methanol extracts."""
+    w, cc = results["whole"]["samples"], results["chl_car"]["samples"]
+    names = [n for n in w if n.split("_")[-1] in ("1", "2") and n in cc]
+    a = np.array([w[n]["nnls"]["ratios"]["Car/Chl"] for n in names])
+    b = np.array([cc[n]["Car/Chl"] for n in names])
+    assert len(names) == 22
+    assert np.corrcoef(a, b)[0, 1] > 0.7
+    assert 0.8 < np.median(a / b) < 1.25
+
+
+def test_extract_golden_values(results):
+    """Hand-checked against the Zavrel 2015 and Bennett & Bogorad equations (rounded output)."""
+    cc = results["chl_car"]["samples"]["LL 1_1"]
+    a665, a470, a720 = cc["absorbance"]["A665"], cc["absorbance"]["A470"], cc["absorbance"]["A720"]
+    chl = 12.9447 * (a665 - a720)
+    assert cc["Chl a"] == pytest.approx(chl, rel=1e-5)
+    assert cc["Car"] == pytest.approx((1000 * (a470 - a720) - 2.86 * chl) / 221, rel=1e-5)
+    pb = results["pbs"]["samples"]["LL 1_3"]
+    assert pb["settings"]["dilution"] == 10
+    a615, a652, t = pb["absorbance"]["A615"], pb["absorbance"]["A652"], pb["absorbance"]["A720"]
+    pc = 1000 * ((a615 - t) - 0.474 * (a652 - t)) / 5.34
+    assert pb["PC"] == pytest.approx(pc, rel=1e-5)
+    assert pb["culture"]["PC"] == pytest.approx(pc * 10, rel=1e-5)
+
+
+def test_extract_flags_dense_samples(results):
+    sat = {f["sample"] for f in results["chl_car"]["qc"] if f["code"] == "SATURATION"}
+    assert sat and all(n.endswith("_3") for n in sat)
+
+
+# ---------------------------------------------------------------- re-analysis
+def test_reanalyse_round_trip(client, results):
+    sp = results["whole"]["spectra"]
+    meta = {n: {"group": "G"} for n in sp["samples"]}
+    body = {"mode": "whole", "spectra": {**sp, "metadata": meta}, "include": ["LL 1_1", "LL 2_1"],
+            "settings": {"library": "parametric", "method": "both", "range": [400, 750], "grouping": "none"}}
+    r = client.post("/api/absorption_analyze", json=body)
+    assert r.status_code == 200, r.data[:400]
+    j = r.get_json()
+    assert set(j["samples"]) == {"LL 1_1", "LL 2_1"}
+    assert j["ratio_basis"] == "area" and set(j["methods"]) == {"nnls", "gaussian"}
+    assert j["groups"] == {"LL 1_1": "G", "LL 2_1": "G"}
+    assert j["samples"]["LL 1_1"]["gaussian"]["bands"]
+
+
+def test_reanalyse_extract_with_sample_volumes(client, results):
+    sp = results["chl_car"]["spectra"]
+    body = {"mode": "chl_car", "spectra": sp, "include": ["LL 1_1"],
+            "sample_settings": {"LL 1_1": {"culture_ml": 2.0, "solvent_ml": 1.0}}}
+    j = client.post("/api/absorption_analyze", json=body).get_json()
+    s = j["samples"]["LL 1_1"]
+    assert s["culture"]["Chl a"] == pytest.approx(s["Chl a"] / 2, rel=1e-5)
+
+
+def test_blank_subtraction(client, results):
+    sp = results["whole"]["spectra"]
+    j = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": sp, "include": ["LL 1_1"],
+                                                      "settings": {"blank": "Blank"}}).get_json()
+    assert j["status"] == "ok" and j["blank"] == "Blank"
+
+
+def test_pasted_text_and_shimadzu_files(client):
+    wl = np.arange(400, 751)
+    y = 0.1 + 0.05 * np.exp(-0.5 * ((wl - 678) / 10) ** 2) + 0.08 * np.exp(-0.5 * ((wl - 437) / 15) ** 2)
+    txt = "nm\tS1\n" + "\n".join(f"{w}\t{v:.4f}".replace(".", ",") for w, v in zip(wl, y))
+    r = _post(client, "whole", [], text=txt)
+    assert r.status_code == 200 and "S1" in r.get_json()["samples"]
+    shim = ('"Wavelength nm.","Abs."\n' + "\n".join(f"{w:.2f},{v:.4f}" for w, v in zip(wl, y))).encode()
+    r = _post(client, "whole", [("sample A.txt", shim), ("sample B.txt", shim)])
+    j = r.get_json()
+    assert r.status_code == 200, j
+    assert set(j["samples"]) == {"sample A", "sample B"}
+
+
+def test_validate_endpoint(client, results):
+    w = {n: by["nnls"]["ratios"] for n, by in results["whole"]["samples"].items()}
+    cc = {n: s["culture"] for n, s in results["chl_car"]["samples"].items()}
+    pb = {n: s["culture"] for n, s in results["pbs"]["samples"].items()}
+    j = client.post("/api/absorption_validate", json={"whole": w, "chl_car": cc, "pbs": pb}).get_json()
+    assert j["status"] == "ok"
+    assert j["pairs"]["Car/Chl"]["stats"]["n"] == 33
+    assert j["pairs"]["PC/Chl"]["stats"]["n"] == 31
+
+
+# ---------------------------------------------------------------- security
+def test_rejects_unsupported_extension(client):
+    r = _post(client, "whole", [("evil.exe", b"MZ....")])
+    assert r.status_code == 400 and "unsupported" in r.get_json()["error"]
+
+
+def test_rejects_fake_excel(client):
+    r = _post(client, "whole", [("fake.xlsx", b"not a zip")])
+    assert r.status_code == 400
+
+
+def test_path_string_is_never_opened(client, tmp_path):
+    p = tmp_path / "secret.txt"
+    p.write_text("nm\tA\n" + "\n".join(f"{w}\t0.1" for w in range(400, 751)), encoding="utf-8")
+    r = _post(client, "whole", [], text=str(p))
+    assert r.status_code == 400          # parsed as text: no data rows, file not read
+
+
+def test_settings_are_whitelisted_and_clamped():
+    s = A.clean_settings({"library": "../../etc/passwd", "method": "rm", "range": [-1e9, 1e9],
+                          "smoothing": 1000, "uncertainty_n": 10 ** 6, "unknown": 1, "baseline": "none"})
+    assert s["library"] == "synechocystis" and s["method"] == "gaussian" and s["baseline"] == "none"
+    assert s["range"] == [300.0, 900.0] and s["smoothing"] == 51 and s["uncertainty_n"] == A.MAX_UNC_N
+    assert "unknown" not in s
+    assert A.clean_settings({"range": [500, 550]})["range"] == list(A.DEFAULT_RANGE)
+
+
+def test_reanalyse_rejects_malformed_spectra(client):
+    bad = [{"wavelength": [1, 2], "samples": {"a": [1, 2]}},
+           {"wavelength": list(range(400, 451)), "samples": {"a": [0.1] * 10}},
+           {"wavelength": list(range(450, 400, -1)), "samples": {"a": [0.1] * 50}},
+           {"wavelength": list(range(400, 451)), "samples": {"a": ["x"] * 51}}]
+    for sp in bad:
+        r = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": sp})
+        assert r.status_code == 400, sp
+
+
+def test_uncertainty_work_cap(client, results):
+    sp = results["whole"]["spectra"]
+    r = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": sp,
+                                                      "settings": {"uncertainty_n": 50, "method": "nnls"},
+                                                      "sample_settings": {}, "include": list(sp["samples"]) * 3})
+    # 33 unique samples x 50 = 1650 < cap: allowed; the include list is de-duplicated
+    assert r.status_code == 200
+    j = r.get_json()
+    u = j["samples"]["LL 1_1"]["nnls"]["uncertainty"]["ratio:Car/Chl"]
+    assert u["sd"] >= 0 and u["n"] >= 40
+
+
+def test_nothing_written_to_uploads(client, app):
+    up = app.config.get("UPLOAD_FOLDER") or os.path.join(ROOT, "website", "static", "uploads")
+    before = set(os.listdir(up)) if os.path.isdir(up) else set()
+    _post(client, "pbs", [FILES["pbs"]])
+    after = set(os.listdir(up)) if os.path.isdir(up) else set()
+    assert after == before
+
+
+# ---------------------------------------------------------------- Spectra tab (view endpoint)
+def _view(client, results, view, mode="whole", settings=None):
+    return client.post("/api/absorption_spectra_view", json={
+        "spectra": results[mode]["spectra"], "settings": settings or {}, "view": view})
+
+
+def test_spectra_view_default_returns_every_sample(client, results):
+    r = _view(client, results, {})
+    assert r.status_code == 200, r.data[:300]
+    j = r.get_json()
+    assert len(j["curves"]) == 33 and j["sd"] == {}
+    assert j["y_label"] == "Absorbance" and j["log"] == []
+    assert len(j["wavelength"]) == len(next(iter(j["curves"].values())))
+
+
+def test_spectra_view_group_means_cover_all_samples(client, results):
+    j = _view(client, results, {"average": True}).get_json()
+    assert len(j["curves"]) == 12 and set(j["sd"]) == set(j["curves"])
+    assert sorted(n for ns in j["members"].values() for n in ns) == sorted(results["whole"]["spectra"]["samples"])
+    # the mean of a group equals the mean of its members' raw spectra
+    sp = results["whole"]["spectra"]
+    wl = np.asarray(sp["wavelength"])
+    m = np.isin(wl, j["wavelength"])
+    raw = np.mean([np.asarray(sp["samples"][n], float)[m] for n in j["members"]["LL _1"]], axis=0)
+    np.testing.assert_allclose(j["curves"]["LL _1"], raw, rtol=1e-5, atol=1e-6)
+
+
+def test_spectra_view_chl_peak_normalisation(client, results):
+    j = _view(client, results, {"normalise": "chl_peak"}).get_json()
+    wl = np.asarray(j["wavelength"])
+    w = (wl >= 660) & (wl <= 700)
+    for y in j["curves"].values():
+        assert np.max(np.asarray(y)[w]) == pytest.approx(1.0, abs=1e-5)
+
+
+def test_spectra_view_second_derivative_marks_chl_band(client, results):
+    j = _view(client, results, {"derivative": 2, "deriv_window": 21, "average": True}).get_json()
+    assert j["y_label"].startswith("d\u00b2A")
+    wl = np.asarray(j["wavelength"])
+    w = (wl >= 650) & (wl <= 700)
+    y = np.asarray(j["curves"]["LL _1"])
+    # minimum of the 2nd derivative = in vivo Chl a Qy band (~680 nm)
+    assert 672 <= wl[w][np.argmin(y[w])] <= 688
+
+
+def test_spectra_view_difference_drops_reference(client, results):
+    base = _view(client, results, {"average": True, "normalise": "chl_peak"}).get_json()
+    j = _view(client, results, {"average": True, "normalise": "chl_peak", "reference": "LL _1"}).get_json()
+    assert "LL _1" not in j["curves"] and len(j["curves"]) == 11
+    assert j["y_label"].startswith("\u0394")
+    np.testing.assert_allclose(j["curves"]["HL _1"],
+                               np.asarray(base["curves"]["HL _1"]) - np.asarray(base["curves"]["LL _1"]), atol=2e-5)
+
+
+def test_spectra_view_errors_are_400(client, results):
+    assert _view(client, results, {"reference": "nope"}).status_code == 400
+    assert _view(client, results, {"normalise": "wavelength", "normalise_nm": 880}).status_code == 400
+    assert client.post("/api/absorption_spectra_view", json={"spectra": {"wavelength": [1, 2], "samples": {}}}).status_code == 400
+
+
+def test_view_options_are_whitelisted_and_clamped():
+    v = A.clean_view({"derivative": 3, "deriv_window": 500, "smoothing": 4, "normalise": "area; drop",
+                      "scattering": "../x", "normalise_nm": 99999, "reference": "<b>x</b>"})
+    assert v["derivative"] == 0 and v["deriv_window"] == 51 and v["smoothing"] == 0
+    assert v["normalise"] == "none" and v["scattering"] == "none" and v["normalise_nm"] == 900.0
+    assert "<" not in v["reference"]
+
+
+def test_spectra_view_works_for_extracts(client, results):
+    j = _view(client, results, {"normalise": "max"}, mode="chl_car").get_json()
+    assert j["curves"] and all(max(y) == pytest.approx(1.0, abs=1e-6) for y in j["curves"].values())
+
+
+# ---------------------------------------------------------------- publication figures
+def _fig(client, body):
+    return client.post("/api/absorption_figure", json=body)
+
+
+def test_figure_curves_png_and_svg(client, results):
+    j = _view(client, results, {"average": True}).get_json()
+    curves = [{"label": n, "y": y, "sd": j["sd"][n], "color": "#257de0", "dash": 1} for n, y in j["curves"].items()]
+    r = _fig(client, {"kind": "curves", "format": "png", "wavelength": j["wavelength"], "curves": curves,
+                      "y_label": "A ($x$ µg mL⁻¹)"})
+    assert r.status_code == 200 and r.mimetype == "image/png" and r.data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "attachment" in r.headers["Content-Disposition"]
+    r = _fig(client, {"kind": "curves", "format": "svg", "wavelength": j["wavelength"], "curves": curves[:2]})
+    assert r.status_code == 200 and r.mimetype == "image/svg+xml" and b"<svg" in r.data[:400]
+
+
+def test_figure_deconvolution_and_groups(client, results):
+    w = results["whole"]
+    s = w["samples"]["LL 1_2"]["nnls"]
+    body = {"kind": "deconvolution", "format": "png", "title": "LL 1_2",
+            "result": {"wavelength": w["wavelength"], "method": "nnls", "fit": s["fit"], "components": s["components"],
+                       **{k: s[k] for k in ("observed", "fitted", "residual", "baseline")}}}
+    r = _fig(client, body)
+    assert r.status_code == 200 and r.data[:4] == b"\x89PNG"
+    r = _fig(client, {"kind": "groups", "format": "svg", "labels": ["LL", "HL"], "means": [0.3, None],
+                      "sds": [0.02, None], "points": [[0.29, 0.31], []], "y_label": "Car/Chl", "color": "#c98a00"})
+    assert r.status_code == 200 and b"<svg" in r.data[:400]
+
+
+def test_figure_rejects_bad_requests(client):
+    wl = list(range(400, 451))
+    assert _fig(client, {"kind": "pie", "format": "png"}).status_code == 400
+    assert _fig(client, {"kind": "curves", "format": "pdf", "wavelength": wl, "curves": [{"y": [0] * 51}]}).status_code == 400
+    assert _fig(client, {"kind": "curves", "wavelength": wl, "curves": [{"y": [0] * 50}]}).status_code == 400
+    assert _fig(client, {"kind": "curves", "wavelength": wl[::-1], "curves": [{"y": [0] * 51}]}).status_code == 400
+    assert _fig(client, {"kind": "curves", "wavelength": wl, "curves": [{"y": [0] * 51}] * (A.MAX_SAMPLES + 1)}).status_code == 400
+    assert _fig(client, {"kind": "curves", "wavelength": wl, "curves": [{"y": ["a"] * 51}]}).status_code == 400
+    assert _fig(client, {"kind": "deconvolution", "result": {"wavelength": wl,
+                         "components": {str(i): [0] * 51 for i in range(A.MAX_FIG_COMPONENTS + 1)}}}).status_code == 400
+    # a colour that is not #rrggbb is ignored, not passed to matplotlib
+    r = _fig(client, {"kind": "curves", "wavelength": wl, "curves": [{"y": [0] * 51, "color": "red;</svg>"}]})
+    assert r.status_code == 200
+
+
+def test_reference_payload_carries_validation(results):
+    v = results["whole"]["reference"]["validation"]
+    assert set(v) == {"Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"}
+    assert v["Car/Chl"]["r_min"] > 0.9  # docs/absorption_spectra.md: Car/Chl is the validated ratio
+    assert A.validation_summary("parametric") == {}
+
+
+def test_new_endpoints_write_nothing(client, app, results):
+    up = app.config.get("UPLOAD_FOLDER") or os.path.join(ROOT, "website", "static", "uploads")
+    before = set(os.listdir(up)) if os.path.isdir(up) else set()
+    j = _view(client, results, {"average": True}).get_json()
+    _fig(client, {"kind": "curves", "format": "png", "wavelength": j["wavelength"],
+                  "curves": [{"y": y} for y in j["curves"].values()]})
+    after = set(os.listdir(up)) if os.path.isdir(up) else set()
+    assert after == before
+
+
+# ---------------------------------------------------------------- measurement type (auto-detect, mismatch)
+def test_measurement_check_matches_the_examples(results):
+    for mode in FILES:
+        c = results[mode]["measurement_check"]
+        assert c["guess"] == mode and not c["mismatch"] and c["auto"] is False, (mode, c)
+
+
+@pytest.mark.parametrize("mode", ["chl_car", "pbs"])
+def test_auto_mode_detects_extracts(client, mode):
+    j = _post(client, "auto", [FILES[mode]]).get_json()
+    assert j["status"] == "ok" and j["mode"] == mode
+    assert j["measurement_check"]["auto"] is True and j["measurement_check"]["guess"] == mode
+
+
+def test_wrong_measurement_type_is_flagged(client):
+    j = _post(client, "pbs", [FILES["chl_car"]]).get_json()
+    assert j["measurement_check"]["mismatch"] is True
+    f = j["qc"][0]
+    assert f["code"] == "MEASUREMENT_MISMATCH" and f["severity"] == "warning" and f["suggested_mode"] == "chl_car"
+
+
+def test_auto_mode_falls_back_to_whole_cells_when_unclear():
+    flat = {"wavelength": list(range(400, 751)), "samples": {"a": [0.1] * 351}}
+    assert A.detect_mode(flat) == "whole"
+
+
+def test_unknown_mode_is_rejected(client):
+    assert _post(client, "../whole", [FILES["pbs"]]).status_code == 400
+
+
+# ---------------------------------------------------------------- deconvolution as its own step (2026-12-23)
+def test_upload_without_fit_returns_prepared_samples(client):
+    j = _post_fit(client, "whole", [FILES["whole"]], fit=False)
+    assert j["status"] == "ok" and j["fitted"] is False and j["methods"] == []
+    assert set(j["samples"]) and all(v == {} for v in j["samples"].values())
+    assert "spectra" in j and j["qc"] is not None
+    assert j["suggested_groups"]["groups"]["LL 1_2"] == "LL _2"  # offered, not applied by the page
+
+
+def _post_fit(client, mode, files, fit, settings=None):
+    data = {"mode": mode, "fit": "true" if fit else "false"}
+    if settings is not None:
+        data["settings"] = json.dumps(settings)
+    data["files"] = [(io.BytesIO(open(os.path.join(EX, f), "rb").read()), f) for f in files]
+    return client.post("/api/absorption_process", data=data, content_type="multipart/form-data").get_json()
+
+
+def test_chunked_refit_with_custom_bands(client):
+    prep = _post_fit(client, "whole", [FILES["whole"]], fit=False)
+    bands = A.default_bands()
+    for b in bands:
+        if b["name"] == "Chl_678":
+            b["centre"], b["lock_centre"] = 680.0, True
+    body = {"mode": "whole", "spectra": prep["spectra"], "include": ["LL 1_1", "LL 2_1"], "fit": True,
+            "settings": {"method": "gaussian", "bands": bands, "freedom": 2}}
+    j = client.post("/api/absorption_analyze", json=body).get_json()
+    assert j["status"] == "ok" and set(j["samples"]) == {"LL 1_1", "LL 2_1"}
+    g = j["samples"]["LL 1_1"]["gaussian"]
+    chl = next(b for b in g["bands"] if b["name"] == "Chl_680")
+    assert abs(chl["centre"] - 680.0) < 1e-3          # locked centre stays put
+    assert not any("Chl_680" in w["message"] for w in g["warnings"])  # a lock is not a bound problem
+    assert j["settings"]["freedom"] == 2
+
+
+def test_bands_are_whitelisted():
+    assert A.clean_bands(None) is None
+    out = A.clean_bands([{"pigment": "Chl", "centre": 1e9, "fwhm": 20}, {"pigment": "../x", "centre": 600, "fwhm": 20},
+                         {"pigment": "PC", "centre": 620, "fwhm": 40, "lock_width": True}] + [{"pigment": "Car", "centre": 480, "fwhm": 20}] * 30)
+    assert len(out) <= A.MAX_BANDS and all(b["pigment"] in ("Chl", "PC", "Car") for b in out)
+    assert next(b for b in out if b["pigment"] == "PC")["fwhm_range"] == (1.0, 1.0)
+    assert len({b["name"] for b in out}) == len(out)
+    with pytest.raises(A.InputError):
+        A.clean_bands([{"pigment": "nope", "centre": 600, "fwhm": 20}])
+    assert A.clean_settings({"freedom": 7})["freedom"] == 1
+
+
+def _png_size(data):
+    import struct
+    return struct.unpack(">II", data[16:24])
+
+
+def test_figure_style_sets_size_dpi_and_editable_svg_text(client):
+    """Figure style panel: width (mm) x DPI really sets the PNG size; SVG text stays text."""
+    wl = list(range(400, 701))
+    curves = [{"label": f"S{i}", "y": [0.1 + 0.01 * i] * 301} for i in range(3)]
+    base = {"kind": "curves", "format": "png", "wavelength": wl, "curves": curves}
+    w1, h1 = _png_size(_fig(client, {**base, "style": {"width_mm": 85, "aspect": 1.5, "dpi": 300}}).data)
+    w2, h2 = _png_size(_fig(client, {**base, "style": {"width_mm": 85, "aspect": 1.5, "dpi": 600}}).data)
+    target = 85 / 25.4 * 300  # 1004 px; bbox_inches="tight" trims a little white margin
+    assert 0.85 * target < w1 <= 1.02 * target, w1
+    assert abs(w2 / w1 - 2) < 0.05 and abs(h2 / h1 - 2) < 0.05
+    wide, _ = _png_size(_fig(client, {**base, "style": {"width_mm": 175, "dpi": 300}}).data)
+    assert wide > 1.8 * w1
+    svg = _fig(client, {**base, "format": "svg", "style": {"font": "serif", "legend": "right", "grid": True}}).data
+    assert b"<text" in svg  # svg.fonttype none: labels editable in Illustrator / Inkscape
+
+
+def test_figure_style_is_clamped():
+    s = A.clean_style({"width_mm": 9999, "aspect": -1, "dpi": 1000, "font": "Comic", "legend": "<x>",
+                       "line_width": 100, "sd_alpha": 5, "font_size": 1})
+    assert s["width_mm"] == 300 and s["aspect"] == 0.5 and s["dpi"] == 300 and s["font"] == "sans"
+    assert s["legend"] == "best" and s["line_width"] == 6 and s["sd_alpha"] == 0.6 and s["font_size"] == 6
+    assert A.clean_style(None)["dpi"] == 300
+
+
+def test_group_bar_figure_takes_one_colour_per_group(client):
+    body = {"kind": "groups", "format": "svg", "labels": ["LL", "HL", "HH"], "means": [0.3, 0.4, 0.5], "sds": [0.01, 0.02, 0.03],
+            "colors": ["#1f77b4", "#ff7f0e", "bad;</svg>"]}
+    r = _fig(client, body)
+    assert r.status_code == 200
+    svg = r.data.decode()
+    assert "#1f77b4" in svg and "#ff7f0e" in svg and "bad;" not in svg
+
