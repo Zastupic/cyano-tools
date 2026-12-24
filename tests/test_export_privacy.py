@@ -13,6 +13,7 @@ response (`xlsx_b64` + `filename`). Nothing is written to UPLOAD_FOLDER and no
 
 import base64
 import io
+import re
 import os
 
 import openpyxl
@@ -74,3 +75,26 @@ def test_ojip_add_charts_returns_workbook_inline_and_writes_nothing(client):
     header = [c.value for c in wb['Parameters'][1]]
     assert wb['Parameters'].cell(row=2, column=header.index('Fv/Fm') + 1).value == 0.8
     assert _xlsx_files() == before, 'ojip_add_charts wrote a file to UPLOAD_FOLDER'
+
+
+def test_sigma_process_and_export_write_nothing_and_name_the_file(client):
+    """SigmaII (2026-12-24): /api/sigma_process saved an unused workbook and /api/sigma_export
+    saved the download to static/uploads/<random hex>_sigma_summary.xlsx; the user got files
+    named e.g. 'f90b26a8_sigma_summary.xlsx'. Now nothing is written, the export comes back
+    inline and is named like the other tools: sigma_<dataset>_<YYYY-MM-DD_HHMM>.xlsx."""
+    sigma_dir = os.path.join(EXAMPLES, 'sigma')
+    files = sorted(os.path.join(sigma_dir, f) for f in os.listdir(sigma_dir) if f.endswith('.csv'))
+    before = _xlsx_files()
+    proc = _upload_files(client, '/api/sigma_process', 'files', files[:3])
+    assert proc.status_code == 200
+    data = proc.get_json()
+    assert 'xlsx_url' not in data
+    assert _xlsx_files() == before, 'sigma_process wrote a file to UPLOAD_FOLDER'
+
+    wb = _assert_inline_workbook(client.post('/api/sigma_export',
+                                             json={'samples': data['samples'], 'charts': [],
+                                                   'dataset': 'SigmaII_02-050-01'}))
+    assert wb.sheetnames
+    assert _xlsx_files() == before, 'sigma_export wrote a file to UPLOAD_FOLDER'
+    name = client.post('/api/sigma_export', json={'samples': data['samples']}).get_json()['filename']
+    assert re.fullmatch(r'sigma_[\w.-]+_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx', name), name

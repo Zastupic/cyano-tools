@@ -6,7 +6,7 @@ import base64
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.drawing.image import Image as XLImage
-from . import UPLOAD_FOLDER
+from .xlsx_export import export_filename
 
 sigma_bp = Blueprint('sigma_analysis', __name__)
 
@@ -223,18 +223,10 @@ def sigma_process():
             msg += ' ' + '; '.join(errors)
         return jsonify({'error': msg}), 400
 
-    # Build xlsx and save to uploads folder
-    import uuid
-    xlsx_bytes = _build_xlsx(samples)
-    xlsx_name = f'{uuid.uuid4().hex[:8]}_sigma_summary.xlsx'
-    xlsx_path = os.path.join(UPLOAD_FOLDER, xlsx_name)
-    with open(xlsx_path, 'wb') as fh:
-        fh.write(xlsx_bytes)
-
+    # No workbook here: /api/sigma_export builds it in memory when the user downloads.
     return jsonify({
         'samples': samples,
         'wavelengths': WAVELENGTHS,
-        'xlsx_url': f'/static/uploads/{xlsx_name}',
         'errors': errors,
     })
 
@@ -255,10 +247,10 @@ def sigma_export():
         import traceback; traceback.print_exc()
         return jsonify({'error': 'An internal server error occurred.'}), 500
 
-    import uuid
-    xlsx_name = f'{uuid.uuid4().hex[:8]}_sigma_summary.xlsx'
-    xlsx_path = os.path.join(UPLOAD_FOLDER, xlsx_name)
-    with open(xlsx_path, 'wb') as fh:
-        fh.write(xlsx_bytes)
-
-    return jsonify({'xlsx_url': f'/static/uploads/{xlsx_name}'})
+    # Privacy: never publish results under static/ — return the bytes inline, named like
+    # the other tools' exports (sigma_<dataset>_<YYYY-MM-DD_HHMM>.xlsx).
+    first = str((samples[0] or {}).get('name') or '') if isinstance(samples[0], dict) else ''
+    dataset = data.get('dataset') or os.path.splitext(first)[0] or 'sigma'
+    fname = export_filename({'tool': 'sigma', 'dataset': dataset, 'filename': data.get('filename')})
+    return jsonify({'status': 'success', 'filename': fname,
+                    'xlsx_b64': base64.b64encode(xlsx_bytes).decode('ascii')})

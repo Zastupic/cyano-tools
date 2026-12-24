@@ -7,7 +7,6 @@
 let sigmaData  = null;   // full JSON from /api/sigma_process
 let sigmaGroups = {};    // {sampleName: groupName}
 let sigmaCharts = {};    // {chartId: Chart instance}
-let xlsxUrl    = null;
 const WAVELENGTHS = [440, 480, 540, 590, 625];
 
 // ── publication style — group charts ─────────────────────────────────────
@@ -368,7 +367,6 @@ document.getElementById('analyze-btn').addEventListener('click', () => {
         errEl.style.display = 'block';
       }
       sigmaData = data;
-      xlsxUrl   = data.xlsx_url;
       sigmaGroups = {};
       data.samples.forEach(s => { sigmaGroups[s.name] = ''; });
       buildResults();
@@ -983,17 +981,22 @@ async function downloadXlsxWithCharts() {
       });
     }
 
+    const first = String((sigmaData.samples[0] || {}).name || 'sigma');
+    const dataset = first.replace(/\.[^.]+$/, '');
     const resp = await fetch('/api/sigma_export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ samples: sigmaData.samples, charts }),
+      body: JSON.stringify({ samples: sigmaData.samples, charts,
+                             filename: CyanoExport.filename('sigma', dataset, new Date()) }),
     });
     const result = await resp.json();
     if (result.error) throw new Error(result.error);
-    const dlA = document.createElement('a');
-    dlA.href = result.xlsx_url;
-    dlA.download = 'sigma_summary.xlsx';
-    dlA.click();
+    // Built in memory on the server (nothing stored); saved here under its proper name.
+    const bin = atob(result.xlsx_b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    CyanoExport.saveBlob(new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), result.filename);
   } catch (err) {
     alert('Export failed: ' + err.message);
   } finally {

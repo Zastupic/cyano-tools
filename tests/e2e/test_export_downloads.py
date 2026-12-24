@@ -48,3 +48,14 @@ def test_ojip_xlsx_button_downloads_inline_workbook(page):
     assert 'Parameters' in wb.sheetnames and 'OJIP_raw' in wb.sheetnames
     assert wb['Parameters'].max_row >= 2
     assert hits == []
+
+
+def test_sigma_xlsx_button_downloads_named_inline_workbook(page):
+    """SigmaII (2026-12-24): the download was named '<random hex>_sigma_summary.xlsx' and
+    fetched from /static/uploads/. Now: inline workbook, sigma_<first file>_<date>.xlsx."""
+    import re
+    name, wb, hits = _download_after_example(
+        page, '/sigma_analysis', '#sigma-xlsx-download-link', '#sigma-xlsx-download-link')
+    assert re.fullmatch(r'sigma_SigmaII_[\w.-]+_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx', name), name
+    assert 'Sigma(II) Summary' in wb.sheetnames and wb['Sigma(II) Summary'].max_row >= 2
+    assert hits == []
