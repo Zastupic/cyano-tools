@@ -624,3 +624,34 @@ def test_validate_filters_and_generic_band_warning(abs_page):
     assert rows and not any(r.endswith("_3") for r in rows)
     assert "Generic bands" not in page.locator("#abs-val-warn").text_content()
     no_errors(page)
+
+
+def test_fit_plot_from_400_nm_components_not_stacked(abs_page):
+    """2026-12-24: plots start at 400 nm (fit on 450-750, 400-450 shaded "not fitted"); reference spectra
+    normalised by default; each pigment in the detail plot is drawn from the scattering baseline (not
+    stacked), so its coloured shape is the pigment's own scaled spectrum."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    assert page.locator("#abs-ref-norm").is_checked()
+    fit_all(page)
+    page.wait_for_function("Chart.getChart('abs-fit-chart') !== undefined", timeout=10000)
+    chk = page.evaluate("""() => {
+      const ch = Chart.getChart('abs-fit-chart'); const ds = ch.data.datasets;
+      const res = ABS._state.results.whole; const r = res.samples[document.getElementById('abs-fit-sample').value].nnls;
+      const bi = ds.findIndex(d => d.label === 'Scattering baseline');
+      const comps = ds.filter(d => d._lower);
+      let maxDiff = 0;
+      comps.forEach(d => { const pig = Object.keys(r.components).find(k => d.label.startsWith(
+          {Chl: 'Chl a', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin'}[k] || k));
+        d.data.forEach((p, i) => { maxDiff = Math.max(maxDiff, Math.abs(p.y - r.baseline[i] - r.components[pig][i])); }); });
+      return { n: comps.length, fills: comps.map(d => d.fill), bi, maxDiff,
+               xmin: ch.scales.x.min, refXmin: Chart.getChart('abs-ref-chart').scales.x.min,
+               residXmin: Chart.getChart('abs-resid-chart').scales.x.min, fitRange: res.fit_range };
+    }""")
+    assert chk["n"] == 4 and all(f == chk["bi"] for f in chk["fills"])   # every pigment fills to the baseline
+    assert chk["maxDiff"] < 1e-12                                            # height above baseline = its own component
+    assert chk["xmin"] == 400 and chk["residXmin"] == 400 and chk["refXmin"] == 400
+    assert chk["fitRange"] == [450, 750]
+    assert page.locator("#abs-fit-stats").text_content().startswith("fit 450\u2013750 nm")
+    no_errors(page)

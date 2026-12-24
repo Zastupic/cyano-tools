@@ -421,6 +421,19 @@ const ABS = (() => {
 
   // legend glyphs as short lines that keep each dataset's colour and dash (Chart.js takes point-style
   // legend items from the point element, which has no dash)
+  // grey band + "not fitted" over wavelengths shown but outside the fit range (fits are drawn from 400 nm)
+  function fitRangeShade(range, label = true) {
+    return { id: 'absFitRange', beforeDatasetsDraw(chart) {
+      if (!range) return;
+      const { ctx, chartArea: a, scales: { x } } = chart;
+      const x0 = Math.max(a.left, x.getPixelForValue(x.min)), x1 = Math.min(a.right, x.getPixelForValue(range[0]));
+      if (!(x1 > x0 + 1)) return;
+      ctx.save(); ctx.fillStyle = 'rgba(138,148,160,0.14)'; ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+      if (label) { ctx.fillStyle = '#6c757d'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('not fitted', (x0 + x1) / 2, a.top + 12); }
+      ctx.restore();
+    } };
+  }
+
   // x axis exactly on the data (Chart.js otherwise rounds out to the next tick, e.g. 400-800)
   function xExtent(opt, wl) { if (wl && wl.length) { opt.scales.x.min = wl[0]; opt.scales.x.max = wl[wl.length - 1]; } }
   // normalised spectra: room above 1 so the maximum does not touch the frame (data above 1.2 still fits)
@@ -581,22 +594,19 @@ const ABS = (() => {
     const pts = y => wl.map((w, i) => ({ x: w, y: y[i] }));
     const base = r.baseline;
     const ds = [];
-    // stacked pigment contributions on top of the baseline (2px white gap between fills)
-    let acc = base.slice();
-    const comps = Object.entries(r.components).sort((a, b) => byPig(a[0], b[0]));
-    comps.forEach(([k, y]) => {
-      const pig = k.split('_')[0];
-      const lower = acc.slice(); acc = acc.map((a, i) => a + y[i]);
-      ds.push({ label: `${LABELS[pig] || pig}${k.includes('_') ? ' ' + k.split('_')[1] + ' nm' : ''}`, data: pts(acc),
-        borderColor: '#fff', borderWidth: 1, backgroundColor: (COLORS[pig] || NEUTRAL) + 'b3',
-        fill: ds.length ? '-1' : { value: 0 }, order: 3, _lower: lower });
+    // each pigment drawn on its own from the scattering baseline (not stacked), so every coloured shape is
+    // the pigment's scaled reference spectrum; the areas overlap and add up to the dashed fit
+    // (as in the thumbnails and the PNG/SVG figure)
+    ds.push({ label: 'Measured', data: pts(r.observed), borderColor: '#1d1d1f', borderWidth: 2, order: 0 });
+    ds.push({ label: 'Fit', data: pts(r.fitted), borderColor: '#1d1d1f', borderDash: [6, 3], borderWidth: 2, order: 1 });
+    ds.push({ label: 'Scattering baseline', data: pts(base), borderColor: NEUTRAL, borderDash: [4, 3], borderWidth: 1.5, order: 2 });
+    const BASE_IDX = 2;
+    Object.entries(r.components).sort((a, b) => byPig(a[0], b[0])).forEach(([k, y]) => {
+      const pig = k.split('_')[0]; const c = COLORS[pig] || NEUTRAL;
+      ds.push({ label: `${LABELS[pig] || pig}${k.includes('_') ? ' ' + k.split('_')[1] + ' nm' : ''}`,
+        data: pts(base.map((b, i) => b + y[i])), borderColor: c, borderWidth: 1.5, backgroundColor: c + '4d',
+        fill: BASE_IDX, order: 3, _lower: base });
     });
-    if (comps.length) ds[0].fill = 'origin';
-    ds.unshift({ label: 'Scattering baseline', data: pts(base), borderColor: NEUTRAL, borderDash: [4, 3], borderWidth: 1.5, order: 2 });
-    ds.unshift({ label: 'Fit', data: pts(r.fitted), borderColor: '#1d1d1f', borderDash: [6, 3], borderWidth: 2, order: 1 });
-    ds.unshift({ label: 'Measured', data: pts(r.observed), borderColor: '#1d1d1f', borderWidth: 2, order: 0 });
-    // baseline-anchored stack: first component fills down to the baseline
-    if (comps.length) ds[3].fill = 2;
     const opt = baseOptions('Wavelength (nm)', 'Absorbance');
     xExtent(opt, wl); opt.scales.y.beginAtZero = true;
     opt.plugins.tooltip.callbacks.label = c => {
@@ -604,17 +614,18 @@ const ABS = (() => {
       if (d._lower) return `${d.label}: ${fmt(c.parsed.y - d._lower[c.dataIndex], 4)}`;
       return `${d.label}: ${fmt(c.parsed.y, 4)}`;
     };
-    st.charts.fit = new Chart($('abs-fit-chart'), { type: 'line', data: { datasets: ds }, options: opt });
+    st.charts.fit = new Chart($('abs-fit-chart'), { type: 'line', data: { datasets: ds }, options: opt, plugins: [fitRangeShade(res.fit_range)] });
     const ro = baseOptions('Wavelength (nm)', 'Residual');
     ro.plugins.legend.display = false; xExtent(ro, wl);
     const rmax = Math.max(1e-4, ...r.residual.filter(isNum).map(Math.abs)) * 1.15;  // symmetric about 0
     ro.scales.y.min = -rmax; ro.scales.y.max = rmax; ro.scales.y.grace = 0;
     st.charts.resid = new Chart($('abs-resid-chart'), { type: 'line', data: { datasets: [
       { label: 'Residual', data: pts(r.residual), borderColor: '#c0392b', borderWidth: 1.5 },
-      { label: 'zero', data: [{ x: wl[0], y: 0 }, { x: wl[wl.length - 1], y: 0 }], borderColor: '#adb5bd', borderWidth: 1 }] }, options: ro });
+      { label: 'zero', data: [{ x: wl[0], y: 0 }, { x: wl[wl.length - 1], y: 0 }], borderColor: '#adb5bd', borderWidth: 1 }] }, options: ro, plugins: [fitRangeShade(res.fit_range, false)] });
     const f = r.fit;
     const bp = r.baseline_params;
-    $('abs-fit-stats').textContent = `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
+    const fr = res.fit_range;
+    $('abs-fit-stats').textContent = (fr ? `fit ${fr[0]}–${fr[1]} nm · ` : '') + `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
       (bp.a500 !== undefined ? ` · scattering a500 ${fmt(bp.a500, 3)}, b ${fmt(bp.b, 3)}` : '');
     const mass = r.ratio_basis === 'mass';
     let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th>µg mL⁻¹ (1 cm)</th>' : '') +
@@ -637,9 +648,9 @@ const ABS = (() => {
     if (r.warnings && r.warnings.length) t += '<div class="small qc-warning">' + r.warnings.map(w => esc(w.message)).join('<br>') + '</div>';
     $('abs-fit-table').innerHTML = t;
     $('abs-fit-shape-note').innerHTML = m === 'nnls'
-      ? 'Each coloured area is the reference spectrum of one pigment (panel above), scaled to the fitted concentration.'
-      : r.shape_params ? 'Each coloured area is one pigment: its reference spectrum written as Gaussian bands, scaled, shifted and broadened together (table).'
-        : 'Each coloured area is one free Gaussian band; band areas are converted to µg mL⁻¹ with the reference spectra.';
+      ? 'Each coloured area is the reference spectrum of one pigment (panel above), scaled to the fitted concentration and drawn from the scattering baseline. The areas overlap; their sum plus the baseline is the fit (dashed).'
+      : r.shape_params ? 'Each coloured area is one pigment, drawn from the scattering baseline: its reference spectrum written as Gaussian bands, scaled, shifted and broadened together (table). The areas overlap; their sum plus the baseline is the fit (dashed).'
+        : 'Each coloured area is one free Gaussian band, drawn from the scattering baseline; band areas are converted to µg mL⁻¹ with the reference spectra. The areas overlap; their sum plus the baseline is the fit (dashed).';
   }
 
   // Reference spectra panel (Deconvolution tab): spectra of the pigments in the model, with sources and status
@@ -675,11 +686,12 @@ const ABS = (() => {
       return { label: LABELS[p] || p, data: ref.wavelength.map((w, i) => ({ x: w, y: y[i] * k })), borderColor: COLORS[p] || NEUTRAL, borderWidth: 2 };
     });
     const opt = baseOptions('Wavelength (nm)', norm ? 'Normalised absorbance' : ref.units === 'mass_specific' ? 'Specific absorbance ((µg mL⁻¹)⁻¹ cm⁻¹)' : 'Unit-area spectrum (nm⁻¹)');
-    const wl = (st.results.whole || {}).wavelength;  // same x range as the fit
-    xExtent(opt, wl && wl.length ? wl : ref.wavelength);
+    const wl = (st.results.whole || {}).wavelength;  // same x range as the fit plots (from 400 nm)
+    xExtent(opt, wl && wl.length ? wl : [400, parseFloat($('abs-range-hi').value) || 750]);
     lineLegend(opt); opt.scales.y.min = 0;  // spectra are non-negative: no grace below 0
     if (norm) normalisedY(opt);
-    st.charts.ref = new Chart($('abs-ref-chart'), { type: 'line', data: { datasets: ds }, options: opt });
+    st.charts.ref = new Chart($('abs-ref-chart'), { type: 'line', data: { datasets: ds }, options: opt,
+      plugins: [fitRangeShade((st.results.whole || {}).fit_range || [parseFloat($('abs-range-lo').value) || 450, 750])] });
   }
 
   // ──────────────────────────────────────────────────────────── groups tab (explicit, as in the 77 K / OJIP tools)
@@ -956,7 +968,7 @@ const ABS = (() => {
     const j = await postJSON('/api/absorption_analyze', body, signal);
     const res = st.results.whole;
     include.forEach(n => { if (j.samples[n]) res.samples[n] = j.samples[n]; else res.samples[n] = {}; st.notFitted.delete(n); });
-    ['methods', 'default_method', 'wavelength', 'library', 'ratio_basis', 'reference', 'pigmentation', 'pigments_model', 'ratio_keys', 'band_mode'].forEach(k => { res[k] = j[k]; });
+    ['methods', 'default_method', 'wavelength', 'fit_range', 'library', 'ratio_basis', 'reference', 'pigmentation', 'pigments_model', 'ratio_keys', 'band_mode'].forEach(k => { res[k] = j[k]; });
     res.settings = { ...j.settings, bands: st.bands, band_mode: $('abs-band-mode').value };
     const these = new Set(include);
     res.qc = [...(res.qc || []).filter(f => !(FIT_QC.has(f.code) && these.has(f.sample))),
@@ -1059,6 +1071,10 @@ const ABS = (() => {
       const X = i => pad + (W - 2 * pad) * (wl[i] - wl[0]) / (wl[wl.length - 1] - wl[0]);
       const Y = v => H - pad - (H - 2 * pad) * Math.max(0, v) / ymax;
       ctx.clearRect(0, 0, W, H);
+      if (res.fit_range && res.fit_range[0] > wl[0]) {
+        const xr = pad + (W - 2 * pad) * (res.fit_range[0] - wl[0]) / (wl[wl.length - 1] - wl[0]);
+        ctx.fillStyle = 'rgba(138,148,160,0.14)'; ctx.fillRect(pad, pad, xr - pad, H - 2 * pad);
+      }
       const line = (y, color, width, dash) => { ctx.beginPath(); ctx.setLineDash(dash || []); ctx.strokeStyle = color; ctx.lineWidth = width;
         y.forEach((v, i) => { if (!isNum(v)) return; i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); }); ctx.stroke(); };
       Object.entries(r.components).forEach(([k, y]) => line(y.map((v, i) => v + r.baseline[i]), COLORS[k.split('_')[0]] || NEUTRAL, 1.2));
@@ -1391,7 +1407,7 @@ const ABS = (() => {
     if (kind === 'deconvolution') {
       const n = $('abs-fit-sample').value; const m = $('abs-fit-method').value; const r = ((res || {}).samples[n] || {})[m];
       if (!r) throw new Error('No fit for this sample: run the deconvolution first.');
-      return { kind: 'deconvolution', title: n, result: { wavelength: res.wavelength, method: m, fit: { r2: r.fit.r2 },
+      return { kind: 'deconvolution', title: n, fit_range: res.fit_range || null, result: { wavelength: res.wavelength, method: m, fit: { r2: r.fit.r2 },
         observed: r.observed, fitted: r.fitted, residual: r.residual, baseline: r.baseline, components: r.components } };
     }
     const { p, stats } = pigmentStats(mode);
@@ -1695,10 +1711,11 @@ const ABS = (() => {
       columns: [...ID, { key: 'Method', type: 'text' }, { key: 'Parameter', type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'Value' }], rows: longRows });
     const m0 = whole ? methodOf(res) : null;
     if (whole) {
-      const fr = []; const wl = res.wavelength;
+      // curves within the fit range only (the plots also show 400 nm onwards, marked "not fitted")
+      const fr = []; const wl = res.wavelength; const rng = res.fit_range || [-Infinity, Infinity];
       const compKeys = [...new Set(sampleNames(res).flatMap(n => Object.keys((res.samples[n][m0] || {}).components || {})))];
       groups.forEach(([g, ns]) => ns.forEach(n => { const r = res.samples[n][m0]; if (!r) return;
-        wl.forEach((w, i) => { const row = { Group: g, Sample: n, File: files[n] || null, wl: w, obs: r.observed[i], fit: r.fitted[i], res: r.residual[i], base: r.baseline[i] };
+        wl.forEach((w, i) => { if (w < rng[0] || w > rng[1]) return; const row = { Group: g, Sample: n, File: files[n] || null, wl: w, obs: r.observed[i], fit: r.fitted[i], res: r.residual[i], base: r.baseline[i] };
           compKeys.forEach(k => { row['c:' + k] = (r.components[k] || [])[i] ?? null; }); fr.push(row); }); }));
       sheets.push({ name: 'Fit_curves_long', description: `Measured, fitted, residual, scattering baseline and pigment contributions (${mlabel(m0)})`, block_by: 'Sample',
         columns: [...ID, { key: 'wl', label: 'Wavelength', unit: 'nm' }, { key: 'obs', label: 'Measured' }, { key: 'fit', label: 'Fitted' }, { key: 'res', label: 'Residual' },

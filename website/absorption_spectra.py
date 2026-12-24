@@ -63,6 +63,8 @@ WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
 METHANOL_CHL_PEAK = (660.0, 670.0)
 # validated default fit range (docs/absorption_spectra.md: 400-450 nm degrades Car/Chl)
 DEFAULT_RANGE = (450.0, 750.0)
+# whole-cell fit plots start here even when the fit starts later (400-450 nm shown, marked "not fitted")
+DISPLAY_FROM = 400.0
 DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pigments.DEFAULT_PIGMENTATION,
             "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
@@ -378,14 +380,14 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
     qc = cs.run_qc(sub, groups=groups, saturation=settings["saturation"], chl_peak_range=WHOLE_CELL_CHL_PEAK)
     lo, hi = settings["range"]
     wl = sp["wavelength"]
-    grid = wl[(wl >= lo) & (wl <= hi)]
+    grid = wl[(wl >= min(lo, DISPLAY_FROM)) & (wl <= hi)]
     lib = cs.get_library(settings["library"])
     return {"mode": "whole", "fitted": False, "wavelength": _r(grid, 7), "samples": {n: {} for n in names},
             "methods": [], "default_method": METHOD_RUNS[settings["method"]][0],
             "qc": cs._utils.to_jsonable(qc), "qc_has_errors": cs.has_errors(qc), "groups": groups, "group_mode": mode,
             "library": {"name": settings["library"], "version": lib.version, "units": lib.units,
                         "description": lib.description},
-            "ratio_basis": "mass" if lib.mass_specific else "area", "preprocessing_log": [],
+            "ratio_basis": "mass" if lib.mass_specific else "area", "preprocessing_log": [], "fit_range": [lo, hi],
             "files": sp.get("files") or {}, "blank": used_blank, "settings": settings,
             "reference": reference_payload(settings["library"]), **model_info(settings)}
 
@@ -428,7 +430,37 @@ def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
                "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
                "interpret": False}
     res = cs.analyze(payload)
-    return slim_result(res, sp, groups, mode, used_blank, settings)
+    extend_display(res, wl, S, pre, lo, settings["library"])
+    out = slim_result(res, sp, groups, mode, used_blank, settings)
+    out["fit_range"] = [lo, hi]
+    return out
+
+
+def extend_display(res: dict, wl, S: dict, pre: dict, lo: float, library: str) -> None:
+    """Show whole-cell fits from DISPLAY_FROM nm even when the fit starts later: the measured spectrum
+    (same preprocessing) and the fitted model evaluated on DISPLAY_FROM..lo (``evaluate_curves``) are put
+    in front of every curve; the residual there is None (not fitted). Fit statistics are not touched."""
+    ext = wl[(wl >= DISPLAY_FROM) & (wl < lo)]
+    if not ext.size or not res["deconvolution"]:
+        return
+    lib = cs.get_library(library)
+    if pre:
+        full, _ = cs.preprocess({"wavelength": wl, "samples": S}, pre)
+        obs_all = full["samples"]
+        wl_full = full["wavelength"]
+    else:
+        obs_all, wl_full = S, wl
+    take = np.isin(wl_full, ext)
+    for name, by in res["deconvolution"].items():
+        y_ext = np.asarray(obs_all[name], float)[take]
+        for r in by.values():
+            e = cs.deconvolution.evaluate_curves(r, ext, lib)
+            r["observed"] = np.r_[y_ext, r["observed"]]
+            r["fitted"] = np.r_[e["fitted"], r["fitted"]]
+            r["residual"] = np.r_[np.full(ext.size, np.nan), r["residual"]]
+            r["baseline"] = np.r_[e["baseline"], r["baseline"]]
+            r["components"] = {k: np.r_[e["components"].get(k, np.zeros(ext.size)), v] for k, v in r["components"].items()}
+    res["wavelength"] = np.r_[ext, res["wavelength"]]
 
 
 def _rc(a, tail=False):
@@ -840,6 +872,9 @@ def _build_figure(body: dict, sty: dict):
                               for k, v in comps.items()}}
         for k in ("observed", "fitted", "residual", "baseline"):
             res[k] = _vec(r.get(k), wl.size, k)
+        fr = body.get("fit_range")
+        if isinstance(fr, list) and len(fr) == 2:
+            res["fit_range"] = [_num(fr[0], *WL_LIMITS, float(wl[0])), _num(fr[1], *WL_LIMITS, float(wl[-1]))]
         fig = cs.viz.plot_deconvolution(res, title=title)
     else:
         labels = body.get("labels")

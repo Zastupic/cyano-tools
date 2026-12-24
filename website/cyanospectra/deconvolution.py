@@ -326,9 +326,9 @@ class ShapeGaussianDeconvolver(Deconvolver):
 
     def _base_curve(self, wl, base):
         if self.baseline == "offset":
-            return np.full_like(wl, base[0])
+            return baseline_curve(wl, {"offset": base[0]})
         if self.baseline == "power_law":
-            return base[0] * (wl / REF_WL) ** (-base[1])
+            return baseline_curve(wl, {"a500": base[0], "b": base[1]})
         return np.zeros_like(wl)
 
     def _start(self, wl, y, pigs):
@@ -472,6 +472,34 @@ class ShapeGaussianDeconvolver(Deconvolver):
         start = (np.array([sp[p]["amplitude"] for p in pigs]), np.array([sp[p]["shift"] for p in pigs]),
                  np.array([sp[p]["width"] for p in pigs]), np.array(base, float))
         return self._assemble(wl, y, pigs, self._fit(wl, y, pigs, start))
+
+
+def baseline_curve(wl, params: dict) -> np.ndarray:
+    """Scattering baseline of a result (``baseline_params``) on any wavelength grid."""
+    wl = np.asarray(wl, float)
+    if "a500" in params:
+        return params["a500"] * (wl / REF_WL) ** (-params["b"])
+    if "offset" in params:
+        return np.full_like(wl, params["offset"])
+    return np.zeros_like(wl)
+
+
+def evaluate_curves(result: dict, wl, library=None) -> dict:
+    """The fitted model of ``result`` on another wavelength grid (e.g. to show a fit beyond its fit range):
+    {'components': {name: array}, 'baseline': array, 'fitted': array}. Same component keys as the fit."""
+    wl = np.asarray(wl, float)
+    lib = library or default_library()
+    if result["method"] == "nnls":
+        # the NNLS weight of a pigment is its concentration (mass-specific library) or its area (unit-area)
+        comps = {p: (v["conc"] if "conc" in v else v["area"]) * lib.render(wl, p)
+                 for p, v in result["pigments"].items() if p in result["components"]}
+    elif result.get("shape_params"):
+        dec = ShapeGaussianDeconvolver(library=lib, pigments=list(result["shape_params"]))
+        comps = {p: dec._comp(wl, p, v["amplitude"], v["shift"], v["width"]) for p, v in result["shape_params"].items()}
+    else:
+        comps = {b["name"]: gaussian(wl, b["height"], b["centre"], b["fwhm"] / K_FWHM) for b in result["bands"]}
+    base = baseline_curve(wl, result.get("baseline_params") or {})
+    return {"components": comps, "baseline": base, "fitted": base + sum(comps.values(), np.zeros_like(wl))}
 
 
 METHODS = {"gaussian": GaussianDeconvolver, "nnls": NNLSDeconvolver}

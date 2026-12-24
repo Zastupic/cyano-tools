@@ -85,6 +85,12 @@ def plot_deconvolution(result: dict, title=None) -> Figure:
     ax.legend(fontsize=7, ncol=2)
     ar.plot(wl, result["residual"], color="#c0392b", lw=0.9); ar.axhline(0, color="k", lw=0.5)
     ar.set(xlabel="Wavelength (nm)", ylabel="Residual")
+    fr = result.get("fit_range")  # CyanoTools: wavelengths shown but not fitted -> grey band
+    if fr and fr[0] > wl[0]:
+        for a in (ax, ar):
+            a.axvspan(wl[0], fr[0], color="#8a94a0", alpha=0.14, lw=0)
+        ax.text((wl[0] + fr[0]) / 2, 0.98, "not fitted", transform=ax.get_xaxis_transform(), ha="center", va="top",
+                fontsize=7, color="#6c757d")
     _style(ax); _style(ar)
     fig.tight_layout()
     return fig
