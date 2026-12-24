@@ -332,10 +332,23 @@ def main(argv=None):
                     help="score the tool's methods (Gaussian, NNLS) against the extracts; adds 'method_check' to the report")
     ap.add_argument("--extend", action="store_true",
                     help="add the approximate PE spectrum and write the green-lineage library")
+    ap.add_argument("--algae", action="store_true",
+                    help="write the approximate algal libraries (chromista, red, crypto, farred; cyanospectra.algae)")
+    ap.add_argument("--import-cw2019b", nargs=3, metavar=("MMC1", "MMC2", "MMC3"),
+                    help="convert the Clementson & Wojtasiewicz 2019b Excel files into data/validation_cw2019b.json")
+    ap.add_argument("--validate-algae", action="store_true",
+                    help="fit the Clementson & Wojtasiewicz cultures and compare with HPLC (writes the .report.json)")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--maxiter", type=int, default=60)
     a = ap.parse_args(argv)
-    if a.extend:
+    from . import algae
+    if a.algae:
+        rep = algae.build_libraries(write=not a.no_write)
+    elif a.import_cw2019b:
+        rep = algae.import_cw2019b(*a.import_cw2019b, write=not a.no_write)
+    elif a.validate_algae:
+        rep = algae.validate_cw2019b(write=not a.no_write)["summary"]
+    elif a.extend:
         rep = extend(write=not a.no_write)
     elif a.methods:
         rep = evaluate_methods(write=not a.no_write)

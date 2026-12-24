@@ -59,6 +59,14 @@ This copy is maintained independently of the original repository (developer deci
   `Chl a/b` when Chl b is present.
 - Records may carry `calibrated: False` (literature shape with the cyanobacterial transform): the PE record of
   the Synechocystis library and the whole green library (`build_reference --extend`).
+- 2026-12-24, algal groups: `PIGMENTS` gained `Chlc`, `Chld`, `Chlf`, `Fuco` (fucoxanthin), `Perid` (peridinin)
+  with generic bands (parametric library regenerated; earlier records unchanged). `pigments` now holds
+  `COLORS`, `BAND_START`, `ON_REQUEST`, `PIGMENTATION_LIBRARIES` and pigmentations chld, chlf, red, crypto,
+  diatom, hapto, dino, euglena, eustig. `default_model_pigments` keeps the cyanobacterial default. `derived`:
+  "Chl" = all chlorophylls; new ratios PE/Chl, Chl c/Chl a, Chl d/Chl a, Chl f/Chl a, Fuco/Chl a, Perid/Chl a.
+  New module `algae.py` builds the approximate libraries chromista, red, crypto, farred
+  (`build_reference --algae`) and checks them against Clementson & Wojtasiewicz 2019 filter-pad spectra with
+  HPLC (`--import-cw2019b MMC1 MMC2 MMC3`, `--validate-algae`). Records may carry `template_start`.
 - `reference.gauss_template(lib, pigment)`: a reference spectrum as a few Gaussians (deterministic, cached).
 - `invivo.py`: in vitro spectra (PhotochemCAD Chl a; Thrane 2015 Gauss-peak carotenoids;
   PC and APC band models fixed by the Bennett & Bogorad cross-terms) and the in vivo transform
@@ -98,3 +106,8 @@ This copy is maintained independently of the original repository (developer deci
 | `data/chla_photochemcad.json` | PhotochemCAD 2 (Du et al. 1998; Dixon et al. 2005), Strain et al. 1963 extinction, via OMLC | freely available spectral database; cite the sources |
 | `data/reference_library_synechocystis.json` | built by `build_reference.py` (+ PE via `--extend`) | CyanoTools |
 | `data/reference_library_green.json` | built by `build_reference.py --extend` (Thrane 2015 Chl b, lutein, violaxanthin, neoxanthin) | CyanoTools; Thrane data CC BY 4.0 |
+| `data/gps_thrane2015.json` (2026-12-24 additions) | Chl c1, Chl c2, fucoxanthin, peridinin, diadinoxanthin, alloxanthin from the same S1 File | CC BY 4.0 |
+| `data/chld_chlf_photochemcad.json` | PhotochemCAD (Taniguchi & Lindsey 2021): NCHL024 Chl d and NCHL033 Chl f in methanol; ε from Li et al. 2012 | free download and further use; cite the sources |
+| `data/reference_library_{chromista,red,crypto,farred}.json` | built by `algae.build_libraries()` (`build_reference --algae`) | CyanoTools; Thrane data CC BY 4.0 |
+| `data/validation_cw2019b.json` | Clementson & Wojtasiewicz 2019, Data in Brief 25: 104020 (mmc1–3), resampled to 1 nm | CC BY 4.0 |
+| `data/validation_cw2019b.report.json` | written by `algae.validate_cw2019b()` | CyanoTools |

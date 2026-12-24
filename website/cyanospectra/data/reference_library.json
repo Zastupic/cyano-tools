@@ -43,6 +43,71 @@
    ]
   },
   {
+   "id": "chlc_invivo_model",
+   "pigment": "Chlc",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 460.0,
+     "fwhm": 32.0,
+     "height": 1.0
+    },
+    {
+     "centre": 586.0,
+     "fwhm": 24.0,
+     "height": 0.1
+    },
+    {
+     "centre": 636.0,
+     "fwhm": 20.0,
+     "height": 0.16
+    }
+   ]
+  },
+  {
+   "id": "chld_invivo_model",
+   "pigment": "Chld",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 410.0,
+     "fwhm": 30.0,
+     "height": 0.7
+    },
+    {
+     "centre": 711.0,
+     "fwhm": 24.0,
+     "height": 1.0
+    }
+   ]
+  },
+  {
+   "id": "chlf_invivo_model",
+   "pigment": "Chlf",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 415.0,
+     "fwhm": 30.0,
+     "height": 0.85
+    },
+    {
+     "centre": 722.0,
+     "fwhm": 26.0,
+     "height": 1.0
+    }
+   ]
+  },
+  {
    "id": "car_invivo_model",
    "pigment": "Car",
    "origin": "in vivo (parametric model)",
@@ -64,6 +129,56 @@
      "centre": 500.0,
      "fwhm": 24.0,
      "height": 0.7
+    }
+   ]
+  },
+  {
+   "id": "fuco_invivo_model",
+   "pigment": "Fuco",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 465.0,
+     "fwhm": 30.0,
+     "height": 0.8
+    },
+    {
+     "centre": 500.0,
+     "fwhm": 36.0,
+     "height": 1.0
+    },
+    {
+     "centre": 540.0,
+     "fwhm": 26.0,
+     "height": 0.45
+    }
+   ]
+  },
+  {
+   "id": "perid_invivo_model",
+   "pigment": "Perid",
+   "origin": "in vivo (parametric model)",
+   "solvent": null,
+   "method": "Gaussian band model at the in vivo band positions of the project overview",
+   "source": "Project overview band table; NOT a measurement - replace by measured spectra",
+   "bands": [
+    {
+     "centre": 470.0,
+     "fwhm": 30.0,
+     "height": 0.7
+    },
+    {
+     "centre": 500.0,
+     "fwhm": 38.0,
+     "height": 1.0
+    },
+    {
+     "centre": 535.0,
+     "fwhm": 26.0,
+     "height": 0.45
     }
    ]
   },

@@ -35,7 +35,7 @@ MAX_POINTS = 3000
 MAX_UNC_N = 50
 MAX_UNC_WORK = 3000          # samples x draws per request
 MODES = ("whole", "chl_car", "pbs")
-LIBRARIES = ("synechocystis", "parametric", "green")
+LIBRARIES = ("synechocystis", "parametric", "green", "chromista", "red", "crypto", "farred")
 METHODS = ("gaussian", "nnls", "both")
 # what each choice runs (first = the method shown by default). The reference-spectra fit (NNLS) is the
 # default (developer decision 2026-12-24: "offered as the default method of spectra fitting"); it is
@@ -48,11 +48,41 @@ PIGMENTATIONS = tuple(cs.pigments.PIGMENTATION)
 # shift, width factor per pigment); 'free' = independent generic bands (the band editor)
 BAND_MODES = ("shapes", "free")
 # libraries usable with each pigmentation (the first is the fallback)
-PIGMENTATION_LIBRARIES = {"pbs": ("synechocystis", "parametric"), "pbs_pe": ("synechocystis", "parametric"),
-                          "chl_car": ("synechocystis", "parametric", "green"), "green": ("green", "parametric")}
+PIGMENTATION_LIBRARIES = cs.pigments.PIGMENTATION_LIBRARIES
 LIBRARY_LABELS = {"synechocystis": "Reference spectra (Synechocystis, calibrated on extracts)",
                   "green": "Reference spectra (green algae / plants, approximate)",
+                  "chromista": "Reference spectra (algae with Chl c, approximate)",
+                  "red": "Reference spectra (red algae, approximate)",
+                  "crypto": "Reference spectra (cryptophytes, approximate)",
+                  "farred": "Reference spectra (cyanobacteria with Chl d / Chl f, approximate)",
                   "parametric": "Generic bands (nominal positions, relative areas only)"}
+# the Reference spectra select (order = display order) and the short name used in summaries
+LIBRARY_OPTIONS = (("synechocystis", "Cyanobacteria: Synechocystis PCC 6803 (\u00b5g mL\u207b\u00b9)", "Synechocystis PCC 6803"),
+                   ("farred", "Cyanobacteria with Chl d / Chl f (\u00b5g mL\u207b\u00b9, approximate)", "Chl d / Chl f cyanobacteria (approximate)"),
+                   ("red", "Red algae (\u00b5g mL\u207b\u00b9, approximate)", "red algae (approximate)"),
+                   ("crypto", "Cryptophytes (\u00b5g mL\u207b\u00b9, approximate)", "cryptophytes (approximate)"),
+                   ("chromista", "Algae with Chl c (\u00b5g mL\u207b\u00b9, approximate)", "algae with Chl c (approximate)"),
+                   ("green", "Green algae / plants (\u00b5g mL\u207b\u00b9, approximate)", "green algae / plants (approximate)"),
+                   ("parametric", "Generic bands (relative areas only)", "Generic bands"))
+_CAL = ("The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were "
+        "calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of Fuente et al. 2021, "
+        "Photosynth Res 147:75\u201390).")
+_LIT = ("Literature spectra (sources) moved to their in vivo positions; Chl a{extra} and the shift and broadening of the "
+        "carotenoid pool are those calibrated on <em>Synechocystis</em>, assumed here. Not calibrated on {what}: amounts are "
+        "indicative.")
+LIBRARY_NOTES = {
+    "synechocystis": _CAL,
+    "green": _LIT.format(extra="", what="green cells"),
+    "chromista": _LIT.format(extra="", what="algal cells") + (" In larger cells the pigment package effect flattens the bands, "
+                                                            "so absolute amounts are less reliable than ratios."),
+    "red": _LIT.format(extra=", phycocyanin, allophycocyanin", what="red algal cells"),
+    "crypto": _LIT.format(extra="", what="cryptophyte cells"),
+    "farred": _LIT.format(extra=", carotenoids, phycocyanin, allophycocyanin", what="Chl d / Chl f cells") +
+              " Chl f absorbs up to about 750 nm: measure to 800 nm and extend the fit range.",
+    "parametric": ("Generic bands: one to three Gaussian bands per pigment at nominal in vivo positions (original cyanospectra "
+                   "library), each of unit area. Results are relative band areas, so ratios are not on the scale of extract "
+                   "(mass) ratios."),
+}
 BASELINES = ("power_law", "offset", "none")
 SCATTERING = ("none", "power_law", "offset_750")
 GROUP_MODES = ("auto", "first_number", "trailing", "none")
@@ -60,6 +90,8 @@ TURBIDITY = {"720": 720.0, "750": 750.0, "none": None}
 WL_LIMITS = (300.0, 900.0)
 # expected Chl a red maximum (nm): in vivo cyanobacteria / methanol extract
 WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
+# the red maximum of cells with Chl d / Chl f lies further in the red (Chl d ~711 nm, Chl f ~722 nm in vivo)
+PIGMENTATION_CHL_PEAK = {"chld": (670.0, 725.0), "chlf": (670.0, 735.0)}
 METHANOL_CHL_PEAK = (660.0, 670.0)
 # validated default fit range (docs/absorption_spectra.md: 400-450 nm degrades Car/Chl)
 DEFAULT_RANGE = (450.0, 750.0)
@@ -78,6 +110,7 @@ FREEDOM = {1: (5.0, (0.6, 1.6)), 2: (10.0, (0.36, 2.56)), 3: (15.0, (0.216, 4.1)
 FREEDOM_SHAPES = {1: (5.0, (0.8, 1.25)), 2: (10.0, (0.65, 1.55)), 3: (15.0, (0.5, 2.0)), 5: (25.0, (0.4, 2.5)),
                   0: (60.0, (0.25, 4.0))}
 MAX_BANDS = 16
+MAX_BANDS_IN = 64          # bands read from a request (the editor may send every pigment's bands)
 BAND_LIMITS = {"centre": (350.0, 800.0), "fwhm": (4.0, 150.0)}
 _NAME_RE = re.compile(r"[^\w\s.,()+\-/#:%µ]", re.UNICODE)
 
@@ -131,7 +164,7 @@ def clean_settings(raw) -> dict:
     except (TypeError, ValueError):
         f = 1
     s["freedom"] = f if f in FREEDOM else 1
-    s["bands"] = clean_bands(raw.get("bands"))
+    s["bands"] = clean_bands(raw.get("bands"), cs.pigments.PIGMENTATION[s["pigmentation"]])
     if s["bands"] and raw.get("band_mode") not in BAND_MODES:
         s["band_mode"] = "free"           # edited bands are free bands (the band editor's model)
     if isinstance(raw.get("blank"), str) and raw["blank"].strip():
@@ -159,14 +192,18 @@ def model_info(settings: dict) -> dict:
             "ratio_keys": ratio_keys(settings["pigmentation"]), "band_mode": settings["band_mode"]}
 
 
-def clean_bands(raw):
+def clean_bands(raw, pigments=None):
     """User band list -> library band dicts, or None (= nominal bands). Whitelisted and clamped:
-    pigment from PIGMENTS, centre/FWHM within BAND_LIMITS, at most MAX_BANDS, names regenerated."""
+    pigment from PIGMENTS (and from `pigments`, the pigmentation, when given: bands of other pigments are
+    dropped before the cap), centre/FWHM within BAND_LIMITS, at most MAX_BANDS, names regenerated."""
     if not isinstance(raw, list) or not raw:
         return None
+    allowed = set(cs.pigments.PIGMENTS) if pigments is None else set(pigments) & set(cs.pigments.PIGMENTS)
     out, seen = [], set()
-    for b in raw[:MAX_BANDS]:
-        if not isinstance(b, dict) or b.get("pigment") not in cs.pigments.PIGMENTS:
+    for b in raw[:MAX_BANDS_IN]:
+        if len(out) >= MAX_BANDS:
+            break
+        if not isinstance(b, dict) or b.get("pigment") not in allowed:
             continue
         c = _num(b.get("centre"), *BAND_LIMITS["centre"], None)
         f = _num(b.get("fwhm"), *BAND_LIMITS["fwhm"], None)
@@ -367,6 +404,11 @@ def suggested_groups(names) -> dict:
     return {"groups": groups, "mode": mode}
 
 
+def chl_peak_range(settings: dict) -> tuple:
+    """Expected red maximum of whole cells for the QC peak-position check (depends on the pigmentation)."""
+    return PIGMENTATION_CHL_PEAK.get(settings.get("pigmentation"), WHOLE_CELL_CHL_PEAK)
+
+
 def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
     """Whole cells without fitting: data QC, groups, measurement check. Deconvolution is its own step
     (Deconvolution tab -> /api/absorption_analyze with fit: true), as in the 77 K tool."""
@@ -377,7 +419,7 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
     groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
     sub = {"wavelength": sp["wavelength"], "samples": {n: sp["samples"][n] for n in names},
            "source": sp.get("source") or {}}
-    qc = cs.run_qc(sub, groups=groups, saturation=settings["saturation"], chl_peak_range=WHOLE_CELL_CHL_PEAK)
+    qc = cs.run_qc(sub, groups=groups, saturation=settings["saturation"], chl_peak_range=chl_peak_range(settings))
     lo, hi = settings["range"]
     wl = sp["wavelength"]
     grid = wl[(wl >= min(lo, DISPLAY_FROM)) & (wl <= hi)]
@@ -426,7 +468,7 @@ def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
                "metadata": {n: {"group": g} for n, g in groups.items()},
                "library": settings["library"], "pigmentation": settings["pigmentation"],
                "preprocessing": pre, "deconvolution": dec,
-               "qc": {"saturation": settings["saturation"], "chl_peak_range": WHOLE_CELL_CHL_PEAK},
+               "qc": {"saturation": settings["saturation"], "chl_peak_range": chl_peak_range(settings)},
                "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
                "interpret": False}
     res = cs.analyze(payload)
@@ -520,6 +562,7 @@ def reference_payload(name: str) -> dict:
         wl = np.arange(350.0, 801.0)
         _ref_cache[name] = {
             "name": name, "label": LIBRARY_LABELS.get(name, name), "version": lib.version, "units": lib.units,
+            "note": LIBRARY_NOTES.get(name, ""),
             "description": lib.description, "wavelength": wl.tolist(),
             "spectra": {p: _r(lib.render(wl, p)) for p in lib.pigments()},
             "sources": {s["pigment"]: s.get("source", "") for s in lib.spectra},
@@ -912,7 +955,46 @@ def _json_field(name):
 def absorption_page():
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
-                           default_bands=default_bands(), pigmentation=pigmentation_payload())
+                           default_bands=default_bands(), pigmentation=pigmentation_payload(),
+                           pigments=pigments_payload(), library_options=LIBRARY_OPTIONS)
+
+
+def pigments_payload() -> dict:
+    """Pigment order, labels, colours and band-editor start positions for the page (single source:
+    cyanospectra.pigments)."""
+    P = cs.pigments
+    return {"order": list(P.PIGMENTS), "labels": dict(P.LABELS), "colors": dict(P.COLORS),
+            "band_start": dict(P.BAND_START)}
+
+
+# a check quantity counts as reliable when tool / HPLC is within these bounds (and r >= CHECK_MIN_R if n >= 3)
+CHECK_RATIO = (0.75, 1.33)
+CHECK_MIN_R = 0.8
+CHECK_MIN_N = 3
+
+
+def pigmentation_check(pigmentation: str) -> list:
+    """Agreement of the default fit with HPLC for this pigmentation (Clementson & Wojtasiewicz 2019 cultures,
+    cyanospectra.algae report): [{quantity, n, ratio, r, status: ok | poor | few}]."""
+    L = cs.pigments.LABELS
+    out = []
+    for q, v in cs.algae.validation_note(pigmentation).items():
+        num = q.split("/")[0].split(" (")[0]
+        if q.startswith("Chl a ("):
+            label = "Chl a (absolute)"
+        elif num == "Car" and {"Fuco", "Perid"} & set(cs.pigments.PIGMENTATION[pigmentation]):
+            label = "Other carotenoids / Chl a"
+        else:
+            label = f"{L.get(num, num)} / Chl a"
+        ratio, r, n = v["median_pred_over_obs"], v.get("pearson_r"), v["n"]
+        if n < CHECK_MIN_N:
+            status = "few"          # too few cultures to judge
+        elif CHECK_RATIO[0] <= ratio <= CHECK_RATIO[1] and (r is None or r >= CHECK_MIN_R):
+            status = "ok"
+        else:
+            status = "poor"
+        out.append({"quantity": label, "n": n, "ratio": ratio, "r": r, "status": status})
+    return out
 
 
 def pigmentation_payload() -> dict:
@@ -920,7 +1002,8 @@ def pigmentation_payload() -> dict:
     P = cs.pigments
     return {k: {"pigments": list(P.PIGMENTATION[k]), "ratios": list(P.PIGMENTATION_RATIOS[k]),
                 "label": P.PIGMENTATION_LABELS[k], "group": P.PIGMENTATION_GROUPS[k],
-                "examples": P.PIGMENTATION_EXAMPLES[k], "libraries": list(PIGMENTATION_LIBRARIES[k])}
+                "examples": P.PIGMENTATION_EXAMPLES[k], "libraries": list(PIGMENTATION_LIBRARIES[k]),
+                "check": pigmentation_check(k)}
             for k in P.PIGMENTATION}
 
 

@@ -657,3 +657,35 @@ def test_fit_plot_from_400_nm_components_not_stacked(abs_page):
     assert chk["fitRange"] == [450, 750]
     assert page.locator("#abs-fit-stats").text_content().startswith("fit 450\u2013750 nm")
     no_errors(page)
+
+
+def test_algal_pigmentation_uses_its_library_and_shows_the_hplc_check(abs_page):
+    """2026-12-24: algal groups (Chl c algae, red algae, cryptophytes, Chl d / f cyanobacteria) with their
+    approximate libraries; next to the select, the agreement with HPLC on cultures of the group."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    page.select_option("#abs-pigmentation", "diatom")
+    assert page.locator("#abs-library").input_value() == "chromista"
+    assert page.locator("#abs-library option[value='synechocystis']").is_disabled()
+    page.wait_for_function("document.querySelectorAll('#abs-ref-table tbody tr').length === 4", timeout=10000)
+    txt = page.locator("#abs-ref-table").text_content()
+    assert "Fucoxanthin" in txt and "Chl c" in txt
+    assert page.locator("#abs-ref-table .badge-success").count() == 0      # none claimed as calibrated
+    assert page.locator("#abs-ref-table .badge-warning").count() == 4
+    assert "package effect" in page.locator("#abs-ref-note").text_content()
+    chk = page.locator("#abs-pigm-check").text_content()
+    assert "Checked on 3 cultures" in chk and "Fucoxanthin / Chl a agrees" in chk and "Chl c / Chl a not reliable" in chk
+    shown = page.evaluate("Array.from(document.querySelectorAll('#abs-band-pigment option')).filter(o => !o.hidden).map(o => o.value)")
+    assert shown == ["Chl", "Chlc", "Car", "Fuco"]
+    page.select_option("#abs-pigmentation", "dino")
+    assert "Peridinin / Chl a agrees" in page.locator("#abs-pigm-check").text_content()
+    page.select_option("#abs-pigmentation", "chld")
+    assert page.locator("#abs-library").input_value() == "farred"
+    assert page.locator("#abs-pigm-check").text_content() == ""
+    page.select_option("#abs-pigmentation", "diatom")
+    fit_all(page)
+    res = page.evaluate("ABS._state.results.whole")
+    assert res["library"]["name"] == "chromista" and set(res["pigments_model"]) <= {"Chl", "Chlc", "Car", "Fuco"}
+    assert "Fuco/Chl a" in res["ratio_keys"] and "PC/Chl" not in res["ratio_keys"]
+    no_errors(page)

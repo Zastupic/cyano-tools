@@ -648,14 +648,15 @@
               {%- if ns.grp is not none %}</optgroup>{% endif %}
             </select>
             <span class="small text-muted" id="abs-pigm-hint"></span>
+            <span class="small" id="abs-pigm-check"></span>
           </div>
           <div class="d-flex align-items-center" style="gap:.4rem">
             <label class="small font-weight-bold mb-0" for="abs-library">Reference spectra
               <i class="fa fa-question-circle-o text-muted" title="In vivo spectra of the single pigments per µg (shown in the panel below, with their sources). 'Fit with reference spectra' fits the measurement with them; Gaussian pigment shapes are built from them."></i></label>
             <select id="abs-library" class="form-control form-control-sm" style="width:auto">
-              <option value="synechocystis">Cyanobacteria: Synechocystis PCC 6803 (µg mL⁻¹)</option>
-              <option value="green">Green algae / plants (µg mL⁻¹, approximate)</option>
-              <option value="parametric">Generic bands (relative areas only)</option>
+              {%- for key, label, short in library_options %}
+              <option value="{{ key }}">{{ label }}</option>
+              {%- endfor %}
             </select>
           </div>
           <div class="d-flex align-items-center abs-gauss-only" style="gap:.4rem">
@@ -709,8 +710,7 @@
           <span class="text-muted font-weight-bold mr-1" title="Starting centre of each band; μ / σ lock the centre / width, × removes the band">Bands (nm):</span>
           <span id="abs-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
           <select id="abs-band-pigment" class="form-control form-control-sm" style="width:auto; font-size:.8rem" aria-label="Pigment of the new band">
-            <option value="Chl">Chl a</option><option value="Car">Carotenoids</option><option value="PC">Phycocyanin</option>
-            <option value="APC">Allophycocyanin</option><option value="PE">Phycoerythrin</option><option value="Chlb">Chl b</option>
+            {%- for key in pigments.order %}<option value="{{ key }}">{{ pigments.labels[key] }}</option>{% endfor %}
           </select>
           <button class="btn btn-sm btn-outline-secondary py-0 px-2" id="abs-band-add" style="font-size:.8rem"><i class="fa fa-plus"></i> Add</button>
           <button class="btn btn-sm btn-link py-0 px-1" id="abs-band-reset" style="font-size:.8rem">Reset</button>
@@ -931,6 +931,8 @@
 <script>
   window.ABS_DEFAULT_BANDS = {{ default_bands|tojson }};
   window.ABS_PIGMENTATION = {{ pigmentation|tojson }};
+  window.ABS_PIGMENTS = {{ pigments|tojson }};
+  window.ABS_LIBRARY_NAMES = {{ library_options|tojson }};
   window.ABS_EXAMPLES = {
     whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}",
     chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael.xlsx') }}",

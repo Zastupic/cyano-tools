@@ -24,6 +24,11 @@ LIBRARIES = {
     "parametric": DATA_DIR / "reference_library.json",
     "synechocystis": DATA_DIR / "reference_library_synechocystis.json",
     "green": DATA_DIR / "reference_library_green.json",
+    # CyanoTools 2026-12-24, approximate (cyanospectra.algae)
+    "chromista": DATA_DIR / "reference_library_chromista.json",
+    "red": DATA_DIR / "reference_library_red.json",
+    "crypto": DATA_DIR / "reference_library_crypto.json",
+    "farred": DATA_DIR / "reference_library_farred.json",
 }
 UNIT_AREA, MASS_SPECIFIC = "unit_area", "mass_specific"
 _FINE = np.arange(300.0, 901.0)
@@ -194,7 +199,8 @@ def gauss_template(lib: "ReferenceLibrary", pigment: str) -> dict:
         bands = [{"centre": float(b["centre"]), "fwhm": float(b["fwhm"]), "height": float(b["height"]) * scale}
                  for b in rec["bands"]]
     else:
-        c0 = np.asarray(TEMPLATE_START.get(pigment) or (float(wl[np.argmax(y)]),), float)
+        # a record may carry its own start positions (e.g. phycoerythrins of different shape per library)
+        c0 = np.asarray(rec.get("template_start") or TEMPLATE_START.get(pigment) or (float(wl[np.argmax(y)]),), float)
         n, ymax = c0.size, float(y.max())
         k = 2.0 * np.sqrt(2.0 * np.log(2.0))
         x0 = np.r_[[max(float(np.interp(c, wl, y)), ymax * 0.05) for c in c0], c0, np.full(n, 25.0)]

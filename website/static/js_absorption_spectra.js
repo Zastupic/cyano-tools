@@ -7,11 +7,16 @@
  */
 'use strict';
 const ABS = (() => {
-  // pigment colours: domain convention, validated (dataviz validate_palette.js, light surface)
-  const COLORS = { Chl: '#2e8b57', Chlb: '#7a9a01', Car: '#c98a00', PC: '#3b7dd8', APC: '#a0399b', PE: '#d6455d' };
-  const PIG_ORDER = ['Chl', 'Chlb', 'Car', 'PE', 'PC', 'APC'];
+  // pigment order, labels, colours (domain convention) and band starts: single source cyanospectra.pigments (server payload)
+  const PIGS = window.ABS_PIGMENTS || {
+    order: ['Chl', 'Chlb', 'Car', 'PE', 'PC', 'APC'],
+    labels: { Chl: 'Chl a', Chlb: 'Chl b', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin' },
+    colors: { Chl: '#2e8b57', Chlb: '#7a9a01', Car: '#c98a00', PC: '#3b7dd8', APC: '#a0399b', PE: '#d6455d' },
+    band_start: { Chl: 680, Chlb: 650, Car: 480, PC: 620, APC: 650, PE: 565 } };
+  const COLORS = PIGS.colors;
+  const PIG_ORDER = PIGS.order;
   const byPig = (a, b) => (PIG_ORDER.indexOf(a.split('_')[0]) - PIG_ORDER.indexOf(b.split('_')[0])) || a.localeCompare(b, undefined, { numeric: true });
-  const LABELS = { Chl: 'Chl a', Chlb: 'Chl b', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin', PE: 'Phycoerythrin' };
+  const LABELS = PIGS.labels;
   // categorical slots (fixed order, never cycled); more groups -> neutral lines
   const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
   const NEUTRAL = '#8a94a0';
@@ -21,7 +26,8 @@ const ABS = (() => {
   // ratios compared with extracts (Validate tab); the ratios shown per fit follow the pigmentation (res.ratio_keys)
   const RATIOS = ['Car/Chl', 'PC/Chl', 'APC/PC', 'PBS/Chl'];
   const PIGM = () => window.ABS_PIGMENTATION || { pbs: { pigments: ['Chl', 'Car', 'PC', 'APC'], ratios: RATIOS, libraries: ['synechocystis', 'parametric'] } };
-  const LIB_LABEL = { synechocystis: 'Synechocystis PCC 6803', green: 'green algae / plants (approximate)', parametric: 'Generic bands' };
+  const LIB_LABEL = Object.fromEntries((window.ABS_LIBRARY_NAMES || [['synechocystis', '', 'Synechocystis PCC 6803'],
+    ['green', '', 'green algae / plants (approximate)'], ['parametric', '', 'Generic bands']]).map(o => [o[0], o[2]]));
   const MODE_HINT = {
     auto: 'Recognised from the band positions (red chlorophyll maximum at 670–705 nm: whole cells; at 655–670 nm: '
       + 'methanol extract; maximum at 600–640 nm: PBS extract). You can change it after the analysis.',
@@ -119,10 +125,22 @@ const ABS = (() => {
     const def = PIGM()[p]; if (!def) return;
     $('abs-pigmentation').value = p;
     $('abs-pigm-hint').textContent = def.examples || '';
+    renderPigmCheck(def);
     const lib = $('abs-library');
     Array.from(lib.options).forEach(o => { o.disabled = !def.libraries.includes(o.value); });
     if (!def.libraries.includes(lib.value)) lib.value = def.libraries[0];
     syncBandPigments();
+  }
+  // agreement with HPLC on cultures of this group (Clementson & Wojtasiewicz 2019), shown next to the pigmentation
+  function renderPigmCheck(def) {
+    const box = $('abs-pigm-check'); if (!box) return;
+    const chk = (def.check || []).filter(c => !c.quantity.startsWith('Chl a ('));
+    if (!chk.length) { box.innerHTML = ''; return; }
+    const word = { ok: 'agrees', poor: 'not reliable', few: 'too few cultures' };
+    const cls = { ok: 'text-success', poor: 'text-danger', few: 'text-muted' };
+    const n = Math.max(...(def.check || []).map(c => c.n));
+    box.innerHTML = `<span class="text-muted" title="Default fit (reference spectra, 450–750 nm) of filter-pad spectra of cultures, compared with HPLC (Clementson &amp; Wojtasiewicz 2019, Data in Brief 25:104020). Tool / HPLC ratio of the medians; r = Pearson correlation.">Checked on ${n} culture${n > 1 ? 's' : ''}:</span> ` +
+      chk.map(c => `<span class="${cls[c.status]}" title="tool / HPLC ${fmt(c.ratio, 2)}${c.r == null ? '' : ', r ' + fmt(c.r, 2)}, n ${c.n}">${esc(c.quantity)} ${word[c.status]}</span>`).join(' · ');
   }
   // the add-band pigment list follows the pigmentation
   function syncBandPigments() {
@@ -663,13 +681,11 @@ const ABS = (() => {
     const cal = ref.calibrated || {};
     const status = p => ref.name === 'parametric' ? '<span class="badge badge-light border">generic band</span>'
       : cal[p] ? '<span class="badge badge-success" title="In vivo shape calibrated on whole-cell spectra and extracts of Synechocystis sp. PCC 6803">calibrated</span>'
-        : '<span class="badge badge-warning text-dark" title="Literature shape with the cyanobacterial in vivo transform; not calibrated on cells of this kind">approximate</span>';
+        : '<span class="badge badge-warning text-dark" title="Literature shape moved to its in vivo position; not calibrated on cells of this kind">approximate</span>';
     $('abs-ref-table').innerHTML = '<thead><tr><th>Pigment</th><th>Status</th><th>Source</th></tr></thead><tbody>' +
       used.map(p => `<tr><td class="text-nowrap"><span class="abs-legend-dot" style="background:${COLORS[p] || NEUTRAL}"></span>${esc(LABELS[p] || p)}</td>` +
         `<td>${status(p)}</td><td class="small">${linkify((ref.sources || {})[p] || '')}</td></tr>`).join('') + '</tbody>';
-    $('abs-ref-note').innerHTML = ref.name === 'parametric'
-      ? 'Generic bands: one to three Gaussian bands per pigment at nominal in vivo positions (original cyanospectra library), each of unit area. Results are relative band areas, so ratios are not on the scale of extract (mass) ratios.'
-      : 'The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of Fuente et al. 2021, Photosynth Res 147:75–90).';
+    $('abs-ref-note').innerHTML = ref.note || '';  // server text (LIBRARY_NOTES), trusted markup
     renderReference(ref, used);
   }
   // doi:… in a source string -> link (text escaped first)
@@ -836,7 +852,7 @@ const ABS = (() => {
   }
 
   // ──────────────────────────────────────────────────────────── deconvolution step (whole cells)
-  const BAND_START = { Chl: 680, Chlb: 650, Car: 480, PC: 620, APC: 650, PE: 565 };
+  const BAND_START = PIGS.band_start;
   function batchBands() { if (!st.bands) st.bands = clone(window.ABS_DEFAULT_BANDS || []); return st.bands; }
   function gaussianOn() { return $('abs-method').value !== 'nnls'; }
   // class, not style.display: several of these rows are Bootstrap .d-flex (display:flex !important)
@@ -1611,7 +1627,7 @@ const ABS = (() => {
     $('abs-val-warn').innerHTML = !massBasis(w)
       ? '<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>The whole cells were fitted with <strong>Generic bands</strong>: ' +
         'their ratios are ratios of band areas, not of µg, so they cannot match extract (mass) ratios in scale (only the correlation r is meaningful). ' +
-        'Choose the <em>Synechocystis</em> reference spectra in the Deconvolution tab for mass ratios.</div>'
+        'Choose reference spectra (not Generic bands) in the Deconvolution tab for mass ratios.</div>'
       : `<div class="small text-muted mb-2">Whole cells: ${esc(methodLabel(methodOf(w), w))}, reference spectra ${esc(LIB_LABEL[w.library.name] || w.library.name)}.</div>`;
     Object.keys(st.charts).filter(k => k.startsWith('val')).forEach(destroy);
     RATIOS.forEach((k, i) => {

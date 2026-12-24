@@ -5,10 +5,7 @@ from matplotlib.figure import Figure
 import io
 from ._utils import as_spectra
 from .preprocessing import derivative as _derivative, difference as _difference
-from .pigments import LABELS
-
-# validated against a white surface (CVD separation); same values as js_absorption_spectra.js
-COLORS = {"Chl": "#2e8b57", "Car": "#c98a00", "PC": "#3b7dd8", "APC": "#a0399b", "PE": "#d6455d"}
+from .pigments import LABELS, COLORS  # noqa: F401  (COLORS re-exported; also sent to the page)
 
 
 def _pick(sp, samples):

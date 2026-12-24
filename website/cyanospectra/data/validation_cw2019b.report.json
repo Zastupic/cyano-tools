@@ -1,0 +1,967 @@
+{
+ "source": "Clementson LA, Wojtasiewicz B (2019) Dataset on the in vivo absorption characteristics and pigment composition of various phytoplankton species. Data in Brief 25: 104020, doi:10.1016/j.dib.2019.104020. CC BY 4.0. Files mmc1.xlsx (particulate absorption, beta-corrected filter pad, m^-1, no null-point correction), mmc2.xlsx (phytoplankton absorption, experiment 2), mmc3.xlsx (HPLC pigments, ug/L), https://ars.els-cdn.com/content/image/1-s2.0-S2352340919303737-mmc{1,2,3}.xlsx",
+ "protocol": {
+  "range": [
+   450.0,
+   750.0
+  ],
+  "null_point": 750.0,
+  "baseline": "none",
+  "spectrum": "a_p"
+ },
+ "basis": "independent: the in vivo spectra were not fitted to these data",
+ "summary": {
+  "nnls": {
+   "diatom|Car/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.0,
+    "median_abs_log_error": 13.816
+   },
+   "diatom|Chl a (ug/L)": {
+    "n": 3,
+    "median_pred_over_obs": 0.818,
+    "median_abs_log_error": 0.313,
+    "pearson_r": 0.991
+   },
+   "diatom|Chlc/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.5,
+    "median_abs_log_error": 0.694,
+    "pearson_r": 0.474
+   },
+   "diatom|Fuco/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.924,
+    "median_abs_log_error": 0.079,
+    "pearson_r": 0.867
+   },
+   "dino|Car/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.0,
+    "median_abs_log_error": 13.816,
+    "pearson_r": 0.578
+   },
+   "dino|Chl a (ug/L)": {
+    "n": 11,
+    "median_pred_over_obs": 0.867,
+    "median_abs_log_error": 0.243,
+    "pearson_r": 0.848
+   },
+   "dino|Chlc/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.325,
+    "median_abs_log_error": 1.125,
+    "pearson_r": 0.656
+   },
+   "dino|Perid/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.998,
+    "median_abs_log_error": 0.098,
+    "pearson_r": 0.939
+   },
+   "eustig|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 1.567,
+    "median_abs_log_error": 0.449
+   },
+   "eustig|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 2.267,
+    "median_abs_log_error": 0.818
+   },
+   "green|Car/Chl a": {
+    "n": 2,
+    "median_pred_over_obs": 1.052,
+    "median_abs_log_error": 0.152
+   },
+   "green|Chl a (ug/L)": {
+    "n": 2,
+    "median_pred_over_obs": 0.79,
+    "median_abs_log_error": 0.236
+   },
+   "green|Chlb/Chl a": {
+    "n": 2,
+    "median_pred_over_obs": 1.627,
+    "median_abs_log_error": 0.487
+   },
+   "hapto|Car/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.105,
+    "median_abs_log_error": 2.253,
+    "pearson_r": 0.157
+   },
+   "hapto|Chl a (ug/L)": {
+    "n": 3,
+    "median_pred_over_obs": 1.074,
+    "median_abs_log_error": 0.072,
+    "pearson_r": 1.0
+   },
+   "hapto|Chlc/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.543,
+    "median_abs_log_error": 0.611,
+    "pearson_r": 0.901
+   },
+   "hapto|Fuco/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.85,
+    "median_abs_log_error": 0.336,
+    "pearson_r": 0.997
+   },
+   "pbs_pe|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 1.105,
+    "median_abs_log_error": 0.1
+   },
+   "pbs_pe|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 1.959,
+    "median_abs_log_error": 0.672
+   },
+   "red|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 2.402,
+    "median_abs_log_error": 0.876
+   },
+   "red|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 1.436,
+    "median_abs_log_error": 0.362
+   }
+  },
+  "gaussian": {
+   "diatom|Car/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.0,
+    "median_abs_log_error": 13.816
+   },
+   "diatom|Chl a (ug/L)": {
+    "n": 3,
+    "median_pred_over_obs": 0.881,
+    "median_abs_log_error": 0.264,
+    "pearson_r": 0.992
+   },
+   "diatom|Chlc/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.67,
+    "median_abs_log_error": 0.4,
+    "pearson_r": 0.416
+   },
+   "diatom|Fuco/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.845,
+    "median_abs_log_error": 0.168,
+    "pearson_r": 0.807
+   },
+   "dino|Car/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.0,
+    "median_abs_log_error": 13.816,
+    "pearson_r": 0.598
+   },
+   "dino|Chl a (ug/L)": {
+    "n": 11,
+    "median_pred_over_obs": 0.889,
+    "median_abs_log_error": 0.189,
+    "pearson_r": 0.847
+   },
+   "dino|Chlc/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.447,
+    "median_abs_log_error": 0.805,
+    "pearson_r": 0.675
+   },
+   "dino|Perid/Chl a": {
+    "n": 11,
+    "median_pred_over_obs": 0.923,
+    "median_abs_log_error": 0.129,
+    "pearson_r": 0.936
+   },
+   "eustig|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 1.497,
+    "median_abs_log_error": 0.404
+   },
+   "eustig|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 2.414,
+    "median_abs_log_error": 0.881
+   },
+   "green|Car/Chl a": {
+    "n": 2,
+    "median_pred_over_obs": 0.137,
+    "median_abs_log_error": 2.132
+   },
+   "green|Chl a (ug/L)": {
+    "n": 2,
+    "median_pred_over_obs": 0.57,
+    "median_abs_log_error": 0.562
+   },
+   "green|Chlb/Chl a": {
+    "n": 2,
+    "median_pred_over_obs": 3.3,
+    "median_abs_log_error": 1.194
+   },
+   "hapto|Car/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.0,
+    "median_abs_log_error": 13.816,
+    "pearson_r": 1.0
+   },
+   "hapto|Chl a (ug/L)": {
+    "n": 3,
+    "median_pred_over_obs": 1.092,
+    "median_abs_log_error": 0.088,
+    "pearson_r": 1.0
+   },
+   "hapto|Chlc/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.738,
+    "median_abs_log_error": 0.304,
+    "pearson_r": 0.931
+   },
+   "hapto|Fuco/Chl a": {
+    "n": 3,
+    "median_pred_over_obs": 0.702,
+    "median_abs_log_error": 0.353,
+    "pearson_r": 0.998
+   },
+   "pbs_pe|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 0.95,
+    "median_abs_log_error": 0.051
+   },
+   "pbs_pe|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 2.178,
+    "median_abs_log_error": 0.778
+   },
+   "red|Car/Chl a": {
+    "n": 1,
+    "median_pred_over_obs": 2.08,
+    "median_abs_log_error": 0.732
+   },
+   "red|Chl a (ug/L)": {
+    "n": 1,
+    "median_pred_over_obs": 1.588,
+    "median_abs_log_error": 0.462
+   }
+  }
+ },
+ "strains": [
+  {
+   "name": "Dunaliella tertiolecta",
+   "code": "CS-175",
+   "class": "Chlorophyceae",
+   "pigmentation": "green",
+   "library": "green",
+   "hplc": {
+    "Chl": 52.6306,
+    "Chlb": 21.8779,
+    "Car": 21.043
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.91548,
+     "conc_ug_L": {
+      "Chl": 45.9177,
+      "Chlb": 30.5804,
+      "Car": 22.4778
+     }
+    },
+    "gaussian": {
+     "r2": 0.97918,
+     "conc_ug_L": {
+      "Chl": 37.4172,
+      "Chlb": 42.3867,
+      "Car": 17.3339
+     }
+    }
+   }
+  },
+  {
+   "name": "Emiliania huxleyi",
+   "code": "CS-57",
+   "class": "Prymnesiaphyceae",
+   "pigmentation": "hapto",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 26.0947,
+    "Chlc": 15.3967,
+    "Fuco": 23.5995,
+    "Car": 1.8271
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.96274,
+     "conc_ug_L": {
+      "Chl": 28.0996,
+      "Chlc": 6.4792,
+      "Car": 0.0,
+      "Fuco": 18.1558
+     }
+    },
+    "gaussian": {
+     "r2": 0.98898,
+     "conc_ug_L": {
+      "Chl": 28.4927,
+      "Chlc": 9.0318,
+      "Car": 0.0,
+      "Fuco": 15.4817
+     }
+    }
+   }
+  },
+  {
+   "name": "Pavlova lutheri",
+   "code": "CS-23",
+   "class": "Prymnesiaphyceae",
+   "pigmentation": "hapto",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 46.1289,
+    "Chlc": 4.4834,
+    "Fuco": 11.0823,
+    "Car": 9.1998
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.95966,
+     "conc_ug_L": {
+      "Chl": 49.5565,
+      "Chlc": 5.9868,
+      "Car": 1.0384,
+      "Fuco": 16.8972
+     }
+    },
+    "gaussian": {
+     "r2": 0.99496,
+     "conc_ug_L": {
+      "Chl": 51.0728,
+      "Chlc": 5.9905,
+      "Car": 7.4936,
+      "Fuco": 13.9267
+     }
+    }
+   }
+  },
+  {
+   "name": "Porphyridium purpureum",
+   "code": "CS-25",
+   "class": "Rhodophyceae",
+   "pigmentation": "red",
+   "library": "red",
+   "hplc": {
+    "Chl": 7.3643,
+    "Car": 2.4706
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.78566,
+     "conc_ug_L": {
+      "Chl": 10.5715,
+      "Car": 8.5202,
+      "PE": 132.4842,
+      "PC": 38.6734,
+      "APC": 23.6667
+     }
+    },
+    "gaussian": {
+     "r2": 0.93737,
+     "conc_ug_L": {
+      "Chl": 11.6916,
+      "Car": 8.1575,
+      "PE": 140.0392,
+      "PC": 48.6098,
+      "APC": 8.1054
+     }
+    }
+   }
+  },
+  {
+   "name": "Chaetoceros socialis",
+   "code": "CS-236",
+   "class": "Bacillariophyceae",
+   "pigmentation": "diatom",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 9.6731,
+    "Chlc": 2.1981,
+    "Fuco": 3.6348,
+    "Car": 0.7233
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.91588,
+     "conc_ug_L": {
+      "Chl": 13.227,
+      "Chlc": 2.4473,
+      "Car": 0.0,
+      "Fuco": 5.0559
+     }
+    },
+    "gaussian": {
+     "r2": 0.97869,
+     "conc_ug_L": {
+      "Chl": 13.9617,
+      "Chlc": 3.0994,
+      "Car": 0.0,
+      "Fuco": 4.9327
+     }
+    }
+   }
+  },
+  {
+   "name": "T.oceanica",
+   "code": "CS-67",
+   "class": "Bacillariophyceae",
+   "pigmentation": "diatom",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 2.6705,
+    "Chlc": 0.4263,
+    "Fuco": 1.3475,
+    "Car": 0.206
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.75983,
+     "conc_ug_L": {
+      "Chl": 2.1847,
+      "Chlc": 0.1743,
+      "Car": 0.0,
+      "Fuco": 1.0184
+     }
+    },
+    "gaussian": {
+     "r2": 0.89071,
+     "conc_ug_L": {
+      "Chl": 2.3524,
+      "Chlc": 0.2517,
+      "Car": 0.0,
+      "Fuco": 1.003
+     }
+    }
+   }
+  },
+  {
+   "name": "Tetraselmis sp.",
+   "code": "CS-87",
+   "class": "Prasinophyceae",
+   "pigmentation": "green",
+   "library": "green",
+   "hplc": {
+    "Chl": 4.0131,
+    "Chlb": 2.452,
+    "Car": 1.0871
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.75234,
+     "conc_ug_L": {
+      "Chl": 2.87,
+      "Chlb": 2.8983,
+      "Car": 0.7029
+     }
+    },
+    "gaussian": {
+     "r2": 0.89971,
+     "conc_ug_L": {
+      "Chl": 1.8331,
+      "Chlb": 4.4758,
+      "Car": 0.0081
+     }
+    }
+   }
+  },
+  {
+   "name": "H.niei",
+   "code": "CS-89",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 5.4712,
+    "Chlc": 1.8426,
+    "Perid": 4.2035,
+    "Car": 0.5675
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.95838,
+     "conc_ug_L": {
+      "Chl": 4.8145,
+      "Chlc": 0.6364,
+      "Car": 0.0,
+      "Perid": 4.078
+     }
+    },
+    "gaussian": {
+     "r2": 0.99295,
+     "conc_ug_L": {
+      "Chl": 4.9556,
+      "Chlc": 0.89,
+      "Car": 0.0,
+      "Perid": 3.9254
+     }
+    }
+   }
+  },
+  {
+   "name": "Synechococcus sp.",
+   "code": "CS-94",
+   "class": "Cyanophyceae",
+   "pigmentation": "pbs_pe",
+   "library": "synechocystis",
+   "hplc": {
+    "Chl": 6.2713,
+    "Car": 3.3536
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.97374,
+     "conc_ug_L": {
+      "Chl": 12.2852,
+      "Car": 7.262,
+      "PC": 105.024,
+      "APC": 40.8553,
+      "PE": 20.0535
+     }
+    },
+    "gaussian": {
+     "r2": 0.99206,
+     "conc_ug_L": {
+      "Chl": 13.6559,
+      "Car": 6.9403,
+      "PC": 114.6661,
+      "APC": 23.0006,
+      "PE": 16.9483
+     }
+    }
+   }
+  },
+  {
+   "name": "D.brightwelli",
+   "code": "CS-131",
+   "class": "Bacillariophyceae",
+   "pigmentation": "diatom",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 4.0389,
+    "Chlc": 0.9486,
+    "Fuco": 1.9616,
+    "Car": 0.2459
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.79524,
+     "conc_ug_L": {
+      "Chl": 2.8571,
+      "Chlc": 0.2489,
+      "Car": 0.0,
+      "Fuco": 1.184
+     }
+    },
+    "gaussian": {
+     "r2": 0.90874,
+     "conc_ug_L": {
+      "Chl": 3.1007,
+      "Chlc": 0.331,
+      "Car": 0.0,
+      "Fuco": 1.1599
+     }
+    }
+   }
+  },
+  {
+   "name": "N.oculata",
+   "code": "CS-189",
+   "class": "Eustigmataceae",
+   "pigmentation": "eustig",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 6.4553,
+    "Car": 1.9274
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.80434,
+     "conc_ug_L": {
+      "Chl": 14.6327,
+      "Car": 6.8476
+     }
+    },
+    "gaussian": {
+     "r2": 0.91334,
+     "conc_ug_L": {
+      "Chl": 15.5846,
+      "Car": 6.9677
+     }
+    }
+   }
+  },
+  {
+   "name": "A. margalefi",
+   "code": "CS 322",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 644.3192,
+    "Chlc": 132.3625,
+    "Perid": 502.7259,
+    "Car": 151.9274
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.96219,
+     "conc_ug_L": {
+      "Chl": 500.6438,
+      "Chlc": 38.1553,
+      "Car": 0.0,
+      "Perid": 357.5489
+     }
+    },
+    "gaussian": {
+     "r2": 0.99575,
+     "conc_ug_L": {
+      "Chl": 507.6905,
+      "Chlc": 62.2379,
+      "Car": 0.0,
+      "Perid": 341.3378
+     }
+    }
+   }
+  },
+  {
+   "name": "A. minutum",
+   "code": "CS 323/2",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 713.0632,
+    "Chlc": 318.4298,
+    "Perid": 542.658,
+    "Car": 174.9229
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.96366,
+     "conc_ug_L": {
+      "Chl": 1168.1638,
+      "Chlc": 149.7181,
+      "Car": 0.0,
+      "Perid": 887.2684
+     }
+    },
+    "gaussian": {
+     "r2": 0.99486,
+     "conc_ug_L": {
+      "Chl": 1200.3542,
+      "Chlc": 210.5129,
+      "Car": 0.0,
+      "Perid": 843.2781
+     }
+    }
+   }
+  },
+  {
+   "name": "A. affine",
+   "code": "CS 312/2",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 980.6311,
+    "Chlc": 293.2105,
+    "Perid": 749.1312,
+    "Car": 187.092
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.95908,
+     "conc_ug_L": {
+      "Chl": 796.604,
+      "Chlc": 96.6029,
+      "Car": 0.0,
+      "Perid": 588.6649
+     }
+    },
+    "gaussian": {
+     "r2": 0.99422,
+     "conc_ug_L": {
+      "Chl": 812.7575,
+      "Chlc": 134.7059,
+      "Car": 0.0,
+      "Perid": 571.1616
+     }
+    }
+   }
+  },
+  {
+   "name": "A. catenella",
+   "code": "CS 313/1",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 525.2376,
+    "Chlc": 188.5282,
+    "Perid": 401.4222,
+    "Car": 120.7622
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.96307,
+     "conc_ug_L": {
+      "Chl": 482.7964,
+      "Chlc": 56.2503,
+      "Car": 0.0,
+      "Perid": 387.7129
+     }
+    },
+    "gaussian": {
+     "r2": 0.9934,
+     "conc_ug_L": {
+      "Chl": 499.1892,
+      "Chlc": 80.0821,
+      "Car": 0.0,
+      "Perid": 371.7924
+     }
+    }
+   }
+  },
+  {
+   "name": "A. tamarense",
+   "code": "CS 298",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 123.9823,
+    "Chlc": 35.3335,
+    "Perid": 76.6494,
+    "Car": 23.8585
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.90466,
+     "conc_ug_L": {
+      "Chl": 97.2024,
+      "Chlc": 7.3071,
+      "Car": 0.0,
+      "Perid": 52.9224
+     }
+    },
+    "gaussian": {
+     "r2": 0.96997,
+     "conc_ug_L": {
+      "Chl": 102.6561,
+      "Chlc": 10.138,
+      "Car": 0.0,
+      "Perid": 51.4826
+     }
+    }
+   }
+  },
+  {
+   "name": "Woloszynskia sp.",
+   "code": "CS 341",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 300.8152,
+    "Chlc": 85.714,
+    "Perid": 170.9699,
+    "Car": 109.8315
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.97167,
+     "conc_ug_L": {
+      "Chl": 569.7835,
+      "Chlc": 74.9954,
+      "Car": 0.0,
+      "Perid": 348.4617
+     }
+    },
+    "gaussian": {
+     "r2": 0.9957,
+     "conc_ug_L": {
+      "Chl": 584.3347,
+      "Chlc": 89.0694,
+      "Car": 22.796,
+      "Perid": 324.57
+     }
+    }
+   }
+  },
+  {
+   "name": "G. catenatum",
+   "code": "CS305",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 610.6652,
+    "Chlc": 181.8985,
+    "Perid": 215.2167,
+    "Car": 188.0421
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.94278,
+     "conc_ug_L": {
+      "Chl": 446.8936,
+      "Chlc": 60.8376,
+      "Car": 0.0,
+      "Perid": 203.4777
+     }
+    },
+    "gaussian": {
+     "r2": 0.98962,
+     "conc_ug_L": {
+      "Chl": 468.413,
+      "Chlc": 77.0855,
+      "Car": 0.0,
+      "Perid": 187.8013
+     }
+    }
+   }
+  },
+  {
+   "name": "G. catenatum",
+   "code": "CS 309/2",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 72.0589,
+    "Chlc": 18.4221,
+    "Perid": 20.5323,
+    "Car": 24.0816
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.89703,
+     "conc_ug_L": {
+      "Chl": 72.1078,
+      "Chlc": 5.8473,
+      "Car": 0.0,
+      "Perid": 28.2965
+     }
+    },
+    "gaussian": {
+     "r2": 0.97248,
+     "conc_ug_L": {
+      "Chl": 77.7027,
+      "Chlc": 7.6661,
+      "Car": 0.0,
+      "Perid": 26.0208
+     }
+    }
+   }
+  },
+  {
+   "name": "G. catenatum",
+   "code": "CS 309/3",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 58.9716,
+    "Chlc": 12.5336,
+    "Perid": 16.4852,
+    "Car": 24.445
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.92122,
+     "conc_ug_L": {
+      "Chl": 41.2827,
+      "Chlc": 0.0,
+      "Car": 29.4733,
+      "Perid": 8.8669
+     }
+    },
+    "gaussian": {
+     "r2": 0.95222,
+     "conc_ug_L": {
+      "Chl": 41.5256,
+      "Chlc": 0.0,
+      "Car": 34.9005,
+      "Perid": 3.9075
+     }
+    }
+   }
+  },
+  {
+   "name": "Phaeocystis 4-5",
+   "code": "AAD",
+   "class": "Prymnesiaphyceae",
+   "pigmentation": "hapto",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 1418.5734,
+    "Chlc": 731.2876,
+    "Fuco": 907.681,
+    "Car": 102.779
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.97702,
+     "conc_ug_L": {
+      "Chl": 1479.2365,
+      "Chlc": 414.012,
+      "Car": 49.7451,
+      "Fuco": 804.7635
+     }
+    },
+    "gaussian": {
+     "r2": 0.99731,
+     "conc_ug_L": {
+      "Chl": 1474.0011,
+      "Chlc": 560.8439,
+      "Car": 0.0,
+      "Fuco": 662.4786
+     }
+    }
+   }
+  },
+  {
+   "name": "P. micans",
+   "code": "CS 27",
+   "class": "Dinophyceae",
+   "pigmentation": "dino",
+   "library": "chromista",
+   "hplc": {
+    "Chl": 670.8877,
+    "Chlc": 194.1194,
+    "Perid": 356.5786,
+    "Car": 161.637
+   },
+   "methods": {
+    "nnls": {
+     "r2": 0.9293,
+     "conc_ug_L": {
+      "Chl": 581.3444,
+      "Chlc": 46.4208,
+      "Car": 0.0,
+      "Perid": 277.0368
+     }
+    },
+    "gaussian": {
+     "r2": 0.98486,
+     "conc_ug_L": {
+      "Chl": 596.7212,
+      "Chlc": 65.5884,
+      "Car": 0.0,
+      "Perid": 265.0334
+     }
+    }
+   }
+  }
+ ]
+}
