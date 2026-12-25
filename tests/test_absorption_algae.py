@@ -72,7 +72,9 @@ BANDS = [("chromista", "Chlc", 455, 466), ("chromista", "Fuco", 482, 495), ("chr
 @pytest.mark.parametrize("name,pig,lo,hi", BANDS)
 def test_in_vivo_band_maxima(name, pig, lo, hi):
     y = cs.get_library(name).render(WL, pig)
-    assert lo <= WL[np.argmax(y)] <= hi
+    # the band in its own region: Chl a's Soret band can be the taller one (400-750 nm calibration, 2026-12-25)
+    m = (WL >= lo - 40) & (WL <= hi + 40)
+    assert lo <= WL[m][np.argmax(y[m])] <= hi
 
 
 def test_chl_c_has_its_q_band_and_red_pe_its_563_shoulder():

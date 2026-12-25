@@ -95,12 +95,14 @@ def test_whole_cell_domain_ranges(results):
 
 
 def test_whole_cell_car_chl_tracks_extracts(results):
-    """Validation gate (phases _1 and _2): Car/Chl agrees with the methanol extracts."""
+    """Validation gate (phases _1 and _2): Car/Chl agrees with the methanol extracts.
+    HH 3_2 is left out (developer, 2026-12-25): QC flags its spectrum (shifted red maximum), the calibration
+    excludes it, and the Validate tab leaves flagged spectra out by default."""
     w, cc = results["whole"]["samples"], results["chl_car"]["samples"]
-    names = [n for n in w if n.split("_")[-1] in ("1", "2") and n in cc]
+    names = [n for n in w if n.split("_")[-1] in ("1", "2") and n in cc and n != "HH 3_2"]
     a = np.array([w[n]["nnls"]["ratios"]["Car/Chl"] for n in names])
     b = np.array([cc[n]["Car/Chl"] for n in names])
-    assert len(names) == 22
+    assert len(names) == 21
     assert np.corrcoef(a, b)[0, 1] > 0.7
     assert 0.8 < np.median(a / b) < 1.25
 

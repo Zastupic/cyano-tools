@@ -263,7 +263,7 @@
           {% if validation %}<p>Agreement of whole-cell ratios with extracts of the same cultures (Pearson r):</p>
           <table class="table table-sm table-bordered abs-table" style="width:auto">
             <thead class="thead-light"><tr><th>Ratio</th>
-              <th title="Calibrated on one growth phase, tested on the other; fit range 450–750 nm">Fit with reference spectra (cross-validated, 450–750 nm)</th>
+              <th title="Calibrated on one growth phase, tested on the other; fit range 400–750 nm">Fit with reference spectra (default; cross-validated)</th>
               {% if validation_gauss %}<th title="Same data the method was checked on (in-sample)">Gaussian pigment shapes (in-sample)</th>{% endif %}</tr></thead>
             <tbody>{% for k, v in validation.items() %}<tr><td>{{ k }}</td>
               <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td>
@@ -701,8 +701,8 @@
               <div class="input-group-append"><span class="input-group-text">nm</span></div>
             </div>
             <small class="text-muted d-block mt-1">400–750 nm uses the whole measured spectrum, including the Chl Soret
-              band. Below 450 nm scattering is largest and the bands overlap strongly: if carotenoids look implausible, try
-              450–750 nm (the range the reference spectra were calibrated on).</small>
+              band; the reference spectra were calibrated on this range. Narrow it only if your spectra are noisy or
+              distorted at short wavelengths (scattering is largest there).</small>
           </div>
           <div class="col-md-8 mb-1">
             <label class="mb-1 font-weight-bold" for="abs-baseline">Turbidity (scattering) correction</label>

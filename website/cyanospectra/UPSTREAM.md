@@ -67,6 +67,8 @@ This copy is maintained independently of the original repository (developer deci
   New module `algae.py` builds the approximate libraries chromista, red, crypto, farred
   (`build_reference --algae`) and checks them against Clementson & Wojtasiewicz 2019 filter-pad spectra with
   HPLC (`--import-cw2019b MMC1 MMC2 MMC3`, `--validate-algae`). Records may carry `template_start`.
+- 2026-12-25: the Synechocystis library is calibrated on 400–750 nm (was 450–750; `build_reference.FIT_RANGE`),
+  version 2.0.0 (2.1.0 after `--extend`); the algal libraries were rebuilt from it.
 - `reference.gauss_template(lib, pigment)`: a reference spectrum as a few Gaussians (deterministic, cached).
 - `invivo.py`: in vitro spectra (PhotochemCAD Chl a; Thrane 2015 Gauss-peak carotenoids;
   PC and APC band models fixed by the Bennett & Bogorad cross-terms) and the in vivo transform
