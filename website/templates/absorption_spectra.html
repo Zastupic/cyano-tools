@@ -365,15 +365,18 @@
         &#9654; Try with example data
       </button>
       <a id="abs-example-link" style="font-size:0.82em; color:#888; margin-left:4px;" download
-         href="{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}"
+         href="{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael_exponential.xlsx') }}"
          title="Download the example file">&#11015; example file</a>
       <small id="abs-busy-msg" class="text-muted ml-3" role="status" aria-live="polite"></small>
       <div id="abs-error" class="alert alert-danger mt-2 mb-0 py-1 px-2 w-100" style="display:none"></div>
     </div>
     <small class="text-muted d-block mt-2">Example data: whole-cell spectra (or, if you choose an extract in step 3,
       the extracts of the same cultures) of <em>Synechocystis</em> sp. PCC 6803 WT grown at low/high light
-      (1st letter) × low/high CO₂ (2nd letter); names are <code>condition replicate_phase</code>
-      (1 exponential, 2 early linear, 3 linear phase). Courtesy of T. Danišová, DoAB CzechGlobe.</small>
+      (1st letter) × low/high CO₂ (2nd letter), sampled in the exponential growth phase; names are
+      <code>condition replicate_1</code> (three replicates, two for HL). Cultures from Zavřel et al. 2021, Monitoring
+      fitness and productivity in cyanobacteria batch cultures, <em>Algal Research</em> 56: 102328
+      (<a href="https://doi.org/10.1016/j.algal.2021.102328" target="_blank" rel="noopener">doi:10.1016/j.algal.2021.102328</a>).
+      Courtesy of T. Danišová, DoAB CzechGlobe.</small>
   </div>
 </div>
 
@@ -947,9 +950,9 @@
   window.ABS_PIGMENTS = {{ pigments|tojson }};
   window.ABS_LIBRARY_NAMES = {{ library_options|tojson }};
   window.ABS_EXAMPLES = {
-    whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael.xlsx') }}",
-    chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael.xlsx') }}",
-    pbs: "{{ url_for('static', filename='files/examples/absorption/pbs_extracts_izrael.xlsx') }}"
+    whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael_exponential.xlsx') }}",
+    chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael_exponential.xlsx') }}",
+    pbs: "{{ url_for('static', filename='files/examples/absorption/pbs_extracts_izrael_exponential.xlsx') }}"
   };
 </script>
 <script src="{{ url_for('static', filename='js_export_common.js') }}"></script>

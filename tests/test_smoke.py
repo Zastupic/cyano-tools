@@ -221,3 +221,20 @@ class TestPageRendering:
     def test_page_loads(self, client, path):
         resp = client.get(path)
         assert resp.status_code == 200, f"GET {path} returned {resp.status_code}"
+
+
+class TestAbsorptionExponentialExamples:
+    """2026-12-25: the example button serves the exponential-phase subset of the example data."""
+
+    @pytest.mark.parametrize("mode,fname,n", [
+        ("whole", "whole_cells_izrael_exponential.xlsx", 11),
+        ("chl_car", "chl_car_extracts_izrael_exponential.xlsx", 11),
+        ("pbs", "pbs_extracts_izrael_exponential.xlsx", 10),
+    ])
+    def test_example_upload(self, client, mode, fname, n):
+        path = os.path.join(EXAMPLES, "absorption", fname)
+        resp = _upload_files(client, "/api/absorption_process", "files", [path], extra_fields={"mode": mode})
+        assert resp.status_code == 200, f"Absorption upload failed: {resp.data[:500]}"
+        j = resp.get_json()
+        assert j["status"] == "ok" and j["mode"] == mode
+        assert len(j["samples"]) == n and all(s.endswith("_1") for s in j["samples"])

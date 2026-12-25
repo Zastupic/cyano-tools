@@ -31,10 +31,18 @@ def abs_page(page):
     return page
 
 
+FULL_EXAMPLE = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx",
+                "pbs": "pbs_extracts_izrael.xlsx"}
+
+
 def load_example(page, mode="whole"):
-    if mode != "whole":  # step 3 is a dropdown since the 2026-12-23 UI audit (was a button group)
-        page.select_option("#abs-mode-select", mode)
-    page.locator("#abs-example-btn").click()
+    """The full example dataset (33 cultures, three growth phases) through the file input. Since 2026-12-25 the
+    "Try with example data" button loads only the exponential-phase subset (test_example_button_loads_...);
+    the tests below keep checking the full dataset (groups, phases, flagged spectra)."""
+    page.select_option("#abs-mode-select", mode)  # step 3 is a dropdown since the 2026-12-23 UI audit
+    page.set_input_files("#abs-files", str(Path(__file__).resolve().parents[2] / "website" / "static" / "files"
+                                           / "examples" / "absorption" / FULL_EXAMPLE[mode]))
+    page.locator("#abs-analyze").click()
     page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
 
 
@@ -610,7 +618,12 @@ def test_validate_filters_and_generic_band_warning(abs_page):
     page = abs_page
     load_example(page)
     open_tab(page, "tab-validate")
-    page.locator("#abs-val-example").click()
+    # the full extract files (three phases); the "example" button loads the exponential phase only (2026-12-25)
+    for m in ("chl_car", "pbs"):
+        page.set_input_files(f".abs-val-file[data-mode='{m}']", str(EX_DIR / FULL_EXAMPLE[m]))
+        page.wait_for_function(f"ABS._state.results.{m} !== undefined && !ABS._state.busy", timeout=60000)
+    fit_all(page)
+    page.locator("#abs-val-run").click()
     page.wait_for_function("ABS._state.lastVal && !ABS._state.busy", timeout=180000)
     assert page.locator(".abs-val-sfx").count() == 3                      # _1, _2, _3
     excluded = page.locator("#abs-val-excluded").text_content()
@@ -714,4 +727,21 @@ def test_organism_leads_the_batch_panel_and_sources_are_compact(abs_page):
     assert src.locator("details").count() == 1 and not src.locator("details > div").is_visible()
     src.locator("summary").click()
     assert src.locator("details > div").is_visible()
+    no_errors(page)
+
+
+@pytest.mark.parametrize("mode,n", [("whole", 11), ("chl_car", 11), ("pbs", 10)])
+def test_example_button_loads_the_exponential_phase(abs_page, mode, n):
+    """2026-12-25: the example button loads the exponential-phase cultures only (replicate_1; HL has two
+    replicates, the PBS extract of HH 3_1 is missing), cited to Zavrel et al. 2021 Algal Res 56: 102328."""
+    page = abs_page
+    if mode != "whole":
+        page.select_option("#abs-mode-select", mode)
+    assert "exponential" in page.locator("#abs-example-link").get_attribute("href")
+    assert "10.1016/j.algal.2021.102328" in page.content()
+    page.locator("#abs-example-btn").click()
+    page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
+    names = page.evaluate(f"Object.keys(ABS._state.results['{mode}'].samples)")
+    assert len(names) == n and all(x.endswith("_1") for x in names)
+    assert {x.split()[0] for x in names} == {"HH", "HL", "LH", "LL"}
     no_errors(page)
