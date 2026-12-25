@@ -551,3 +551,38 @@ def test_reference_endpoint(client):
     assert "Bennett" in ref["sources"]["PC"] and ref["label"].startswith("Reference spectra")
     assert client.get("/api/absorption_reference?library=green").get_json()["reference"]["calibrated"]["Chlb"] is False
     assert client.get("/api/absorption_reference?library=../x").status_code == 400
+
+
+# ---------------------------------------------------------------- extract equations shown with their papers
+def test_equation_text_is_written_from_the_coefficients():
+    """2026-12-25: the page shows the equations and links the papers. The text is generated from the
+    coefficients in extracts.py; pinned here to the wording the page used before (hand-written)."""
+    from website.cyanospectra import extracts as E
+    cc = E.equation_info("chl_car")
+    assert cc["formulas"] == ["Chl a = 12.9447 (A665 − A720)", "Car = [1000 (A470 − A720) − 2.86 Chl a] / 221"]
+    assert cc["doi"] == "10.21769/BioProtoc.1467" and cc["doi"] in cc["citation"] and cc["unit"] == "µg mL⁻¹"
+    pb = E.equation_info("pbs")
+    assert pb["formulas"] == ["PC = (A615 − 0.474 A652) / 5.34", "APC = (A652 − 0.208 A615) / 5.09"]
+    assert pb["doi"] == "10.1083/jcb.58.2.419" and pb["doi"] in pb["citation"] and pb["unit"] == "mg mL⁻¹"
+    assert "shown in µg mL⁻¹" in pb["unit_note"] and "shown" not in cc["unit_note"]
+    assert E.equation_info("pbs", include_pe=True)["formulas"][2] == "PE = (A562 − 2.41 PC − 0.849 APC) / 9.62"
+    assert E.equation_info("chl_car", turbidity_nm=None)["formulas"][0] == "Chl a = 12.9447 A665"
+    assert E.equation_info("chl_car", turbidity_nm=750.0)["formulas"][0] == "Chl a = 12.9447 (A665 − A750)"
+
+
+def test_extract_response_carries_the_equation_and_doi(results, client):
+    for mode, doi in (("chl_car", "10.21769/BioProtoc.1467"), ("pbs", "10.1083/jcb.58.2.419")):
+        e = results[mode]["equation_info"]
+        assert e["doi"] == doi and e["formulas"] and results[mode]["equation"] == e["citation"]
+    sp = results["pbs"]["spectra"]
+    j = client.post("/api/absorption_analyze", json={"mode": "pbs", "spectra": sp,
+                                                     "settings": {"include_pe": True, "turbidity": "none"}}).get_json()
+    assert j["equation_info"]["formulas"][2].startswith("PE = ") and j["equation_info"]["turbidity"] == "no turbidity correction"
+
+
+def test_how_it_works_links_the_extract_papers(client):
+    html = client.get("/absorption").get_data(as_text=True)
+    start = html.index('id="abs-how-extracts"')
+    block = html[start:html.index("</p>", start)]
+    assert 'href="https://doi.org/10.21769/BioProtoc.1467"' in block and 'href="https://doi.org/10.1083/jcb.58.2.419"' in block
+    assert "Chl a = 12.9447 (A665 − A720)" in block and "PC = (A615 − 0.474 A652) / 5.34" in block

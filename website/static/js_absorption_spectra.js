@@ -1125,8 +1125,18 @@ const ABS = (() => {
     const note = mode === 'whole'
       ? (massBasis(res) ? 'Concentrations are µg mL⁻¹ of the measured suspension for a 1 cm path (multiply by your dilution factor for the culture). Ratios are mass ratios.'
                         : 'Parametric library: amounts are band areas (absorbance × nm) and ratios are area ratios, comparable between samples but not mass ratios.')
-      : `Equation: ${res.equation}`;
-    $('abs-units-note').textContent = note;
+      : null;
+    if (note) $('abs-units-note').textContent = note;
+    else $('abs-units-note').innerHTML = equationNote(res);
+  }
+
+  // extract modes: the equations as used (from the server, written from the coefficients) + where they come from
+  function equationNote(res) {
+    const e = res.equation_info;
+    if (!e) return `Equation: ${linkify(res.equation || '')}`;
+    return `<span class="abs-eq">Equation: ${e.formulas.map(esc).join('; ')}</span> ` +
+      `(${esc(e.unit_note)}; ${esc(e.turbidity)}). Culture concentration = extract concentration × ` +
+      'dilution × solvent volume / culture volume / path length (volumes in the Data &amp; QC tab).';
   }
 
   const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
@@ -1223,7 +1233,7 @@ const ABS = (() => {
   // where the numbers come from (Pigments & ratios tab)
   function sourceNote(mode, res) {
     const s = res.settings || {};
-    if (mode !== 'whole') return `<i class="fa fa-calculator mr-1"></i>Values from the <strong>extract equations</strong> (no deconvolution): ${esc(res.equation || '')}`;
+    if (mode !== 'whole') return `<i class="fa fa-calculator mr-1"></i>Values from the <strong>extract equations</strong> (no deconvolution): ${linkify(res.equation || '')}`;
     const m = methodOf(res);
     const pigs = (res.pigments_model || []).map(p => LABELS[p] || p).join(', ');
     const how = m === 'nnls' ? 'fit with the reference spectra of the pigments' : (s.band_mode === 'free' ? 'free Gaussian bands' : 'Gaussian pigment shapes');
@@ -1488,6 +1498,7 @@ const ABS = (() => {
     }
     return [
       `Pigments were calculated with: ${res.equation}`,
+      res.equation_info ? `Equations: ${res.equation_info.formulas.join('; ')} (${res.equation_info.unit_note}).` : '',
       `Turbidity correction: ${s.turbidity === 'none' ? 'none' : 'absorbance at ' + s.turbidity + ' nm subtracted'}.`,
       'Culture concentration = extract concentration × dilution × solvent volume / culture volume / path length.',
       groups,
@@ -1795,7 +1806,8 @@ const ABS = (() => {
       ['Gaussian constraints', s.freedom === 0 ? 'free' : `${s.freedom}× nominal`],
       ['Gaussian bands', s.band_mode === 'free' ? pigmBands(s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ') : 'reference-spectrum templates'],
       ['Manually adjusted samples', (s.band_mode === 'free' && Object.keys(st.adjBands).join(', ')) || 'none']);
-    else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation]);
+    else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
+      ...(res.equation_info ? [['Equations used', res.equation_info.formulas.join('; ')]] : []));
     return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
   }
 

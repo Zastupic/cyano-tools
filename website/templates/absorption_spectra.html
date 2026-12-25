@@ -212,11 +212,14 @@
           </ul>
           <p>Both methods are always computed, so they can be compared in the Deconvolution tab; the method chosen in
             the batch panel is the one shown in the Pigments &amp; ratios tab and exported first.</p>
-          <p><strong>Chl/Car extract</strong> (methanol): Chl a = 12.9447 (A665 − A720); Car = [1000 (A470 − A720) −
-            2.86 Chl a] / 221 (µg mL⁻¹; Zavřel et al. 2015).<br>
-          <strong>PBS extract</strong> (aqueous): PC = (A615 − 0.474 A652) / 5.34; APC = (A652 − 0.208 A615) / 5.09
-            (mg mL⁻¹; Bennett &amp; Bogorad 1973). Dilution notes such as <code>10x diluted</code> above a column
-            header are read automatically.</p>
+          {% set eq_cc = extract_equations.chl_car %}{% set eq_pbs = extract_equations.pbs %}
+          <p id="abs-how-extracts"><strong>Chl/Car extract</strong> (methanol): {{ eq_cc.formulas|join('; ') }}
+            ({{ eq_cc.unit }}; <a href="https://doi.org/{{ eq_cc.doi }}" target="_blank" rel="noopener"
+            title="{{ eq_cc.citation }}">{{ eq_cc.short }}</a>).<br>
+          <strong>PBS extract</strong> (aqueous): {{ eq_pbs.formulas|join('; ') }}
+            ({{ eq_pbs.unit }}, results shown in µg mL⁻¹; <a href="https://doi.org/{{ eq_pbs.doi }}" target="_blank"
+            rel="noopener" title="{{ eq_pbs.citation }}">{{ eq_pbs.short }}</a>); {{ eq_pbs.turbidity }}.
+            Dilution notes such as <code>10x diluted</code> above a column header are read automatically.</p>
           <p class="mb-0"><strong>Culture concentration</strong> = extract concentration × dilution × solvent volume /
             culture volume / path length. Defaults are 1 mL solvent, 1 mL culture and 1 cm; edit them per sample in
             the <em>Data &amp; QC</em> tab.</p>

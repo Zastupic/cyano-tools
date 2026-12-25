@@ -658,7 +658,8 @@ def analyze_extract(sp: dict, kind: str, settings: dict, sample_settings: dict, 
                                     saturation=1e9, chl_peak_range=METHANOL_CHL_PEAK)
                if f["code"] == "PEAK_POSITION"]
     return {"mode": kind, "samples": samples, "qc": qc, "groups": groups, "group_mode": mode,
-            "equation": out["equation"], "files": sp.get("files") or {}, "blank": used_blank,
+            "equation": out["equation"], "equation_info": out["equation_info"],
+            "files": sp.get("files") or {}, "blank": used_blank,
             "settings": settings,
             "coefficients": (extracts.chl_car_specific_absorption() if kind == "chl_car"
                              else extracts.pbs_specific_absorption())}
@@ -985,7 +986,9 @@ def absorption_page():
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),
                            pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
-                           examples=example_files(), example_conditions=EXAMPLE_CONDITIONS)
+                           examples=example_files(), example_conditions=EXAMPLE_CONDITIONS,
+                           extract_equations={k: extracts.equation_info(k, turbidity_nm=TURBIDITY[DEFAULTS["turbidity"]])
+                                              for k in ("chl_car", "pbs")})
 
 
 def pigments_payload() -> dict:

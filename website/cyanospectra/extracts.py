@@ -37,6 +37,9 @@ ZAVREL_2015_METHANOL = {
     "wavelengths": {"chl": 665.0, "car": 470.0},
     "citation": "Zavřel T, Sinetova MA, Červený J (2015) Measurement of chlorophyll a and carotenoids "
                 "concentration in cyanobacteria. Bio-protocol 5(9): e1467. doi:10.21769/BioProtoc.1467",
+    "short": "Zavřel et al. 2015, Bio-protocol 5(9): e1467",
+    "doi": "10.21769/BioProtoc.1467",
+    "unit": "µg mL⁻¹",
 }
 
 BENNETT_BOGORAD_1973 = {
@@ -49,11 +52,53 @@ BENNETT_BOGORAD_1973 = {
     "wavelengths": {"pc": 615.0, "apc": 652.0, "pe": 562.0},
     "citation": "Bennett A, Bogorad L (1973) Complementary chromatic adaptation in a filamentous blue-green "
                 "alga. J Cell Biol 58: 419-435. doi:10.1083/jcb.58.2.419",
+    "short": "Bennett & Bogorad 1973, J Cell Biol 58: 419–435",
+    "doi": "10.1083/jcb.58.2.419",
+    "unit": "mg mL⁻¹",
 }
 
 CHL_CAR_EQUATIONS = {ZAVREL_2015_METHANOL["id"]: ZAVREL_2015_METHANOL}
 PBS_EQUATIONS = {BENNETT_BOGORAD_1973["id"]: BENNETT_BOGORAD_1973}
+DEFAULT_EQUATION = {"chl_car": ZAVREL_2015_METHANOL["id"], "pbs": BENNETT_BOGORAD_1973["id"]}
 DEFAULT_SATURATION = 1.5
+
+
+# --------------------------------------------------------------------------- equation text
+def _n(v: float) -> str:
+    return f"{abs(v):g}"
+
+
+def equation_info(kind: str, equation: str | None = None, turbidity_nm: float | None = 720.0,
+                  include_pe: bool = False) -> dict:
+    """The equations as displayed text, written from the coefficients above (so the page and the
+    numbers cannot diverge), with the citation and its DOI.
+
+    Returns {'citation', 'short', 'doi', 'unit', 'unit_note', 'formulas': [str], 'turbidity': str}.
+    """
+    eq = (CHL_CAR_EQUATIONS if kind == "chl_car" else PBS_EQUATIONS)[equation or DEFAULT_EQUATION[kind]]
+    t = f"A{turbidity_nm:.0f}" if turbidity_nm else ""
+    if kind == "chl_car":
+        w_chl, w_car = (f"{eq['wavelengths'][k]:.0f}" for k in ("chl", "car"))
+        div = _n(1000.0 / eq["car_per_A470"])
+        cross = _n(eq["chl_a_cross_470"])
+        if t:
+            formulas = [f"Chl a = {_n(eq['chl_a_per_A665'])} (A{w_chl} − {t})",
+                        f"Car = [1000 (A{w_car} − {t}) − {cross} Chl a] / {div}"]
+            turb = f"{t} subtracted for turbidity"
+        else:
+            formulas = [f"Chl a = {_n(eq['chl_a_per_A665'])} A{w_chl}",
+                        f"Car = (1000 A{w_car} − {cross} Chl a) / {div}"]
+            turb = "no turbidity correction"
+    else:
+        w_pc, w_apc, w_pe = (f"{eq['wavelengths'][k]:.0f}" for k in ("pc", "apc", "pe"))
+        formulas = [f"PC = (A{w_pc} − {_n(eq['pc_A652'])} A{w_apc}) / {_n(eq['pc_div'])}",
+                    f"APC = (A{w_apc} − {_n(eq['apc_A615'])} A{w_pc}) / {_n(eq['apc_div'])}"]
+        if include_pe:
+            formulas.append(f"PE = (A{w_pe} − {_n(eq['pe_pc'])} PC − {_n(eq['pe_apc'])} APC) / {_n(eq['pe_div'])}")
+        turb = f"{t} subtracted from each absorbance for turbidity" if t else "no turbidity correction"
+    unit_note = f"{eq['unit']} of extract, 1 cm path" + ("" if eq["unit"] == "µg mL⁻¹" else "; results shown in µg mL⁻¹")
+    return {"citation": eq["citation"], "short": eq["short"], "doi": eq["doi"], "unit": eq["unit"],
+            "unit_note": unit_note, "formulas": formulas, "turbidity": turb}
 
 
 # --------------------------------------------------------------------------- specific absorption
@@ -213,6 +258,5 @@ def analyze_extracts(spectra: dict, kind: str, equation: str | None = None, turb
                         for k in keys if k in r}
         flags += r.pop("flags")
         out[name] = r
-    return {"kind": kind, "samples": out, "flags": flags,
-            "equation": (CHL_CAR_EQUATIONS if kind == "chl_car" else PBS_EQUATIONS)[
-                equation or ("zavrel2015_methanol" if kind == "chl_car" else "bennett_bogorad_1973")]["citation"]}
+    info = equation_info(kind, equation, turbidity_nm, include_pe)
+    return {"kind": kind, "samples": out, "flags": flags, "equation": info["citation"], "equation_info": info}

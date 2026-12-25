@@ -783,3 +783,20 @@ def test_example_description_is_collapsed_and_lists_the_files(abs_page):
     assert any(h.endswith("High light, high CO2 - whole cells.xlsx") for h in hrefs)
     assert any(h.endswith("Low light, low CO2 - PBS extract.xlsx") for h in hrefs)
     no_errors(page)
+
+
+@pytest.mark.parametrize("mode,doi,formula", [("chl_car", "10.21769/BioProtoc.1467", "Chl a = 12.9447 (A665 − A720)"),
+                                              ("pbs", "10.1083/jcb.58.2.419", "PC = (A615 − 0.474 A652) / 5.34")])
+def test_extract_results_link_the_paper_and_show_the_equation(abs_page, mode, doi, formula):
+    """2026-12-25: Pigments & ratios tab of an extract: the source line links the paper (DOI), the line below
+    shows the equations used."""
+    page = abs_page
+    page.locator(f"#abs-example-btn-{mode}").click()
+    page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
+    open_tab(page, "tab-pigments")
+    note = page.locator("#abs-source-note")
+    assert "extract equations" in note.text_content()
+    assert note.locator(f"a[href='https://doi.org/{doi}']").count() == 1
+    units = page.locator("#abs-units-note").text_content()
+    assert units.startswith("Equation: ") and formula in units
+    no_errors(page)
