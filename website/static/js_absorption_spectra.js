@@ -147,7 +147,7 @@ const ABS = (() => {
       box.innerHTML = `<span class="text-muted">Not checked: only ${n} culture${n > 1 ? 's' : ''} of this group in the test dataset (Clementson &amp; Wojtasiewicz 2019).</span>`;
       return;
     }
-    box.innerHTML = `<span class="text-muted" title="Default fit (reference spectra, 450–750 nm) of filter-pad spectra of cultures, compared with HPLC (Clementson &amp; Wojtasiewicz 2019, Data in Brief 25:104020). Tool / HPLC ratio of the medians; r = Pearson correlation.">Checked on ${n} culture${n > 1 ? 's' : ''}:</span> ` +
+    box.innerHTML = `<span class="text-muted" title="Fit with reference spectra (450–750 nm) of filter-pad spectra of cultures, compared with HPLC (Clementson &amp; Wojtasiewicz 2019, Data in Brief 25:104020). Tool / HPLC ratio of the medians; r = Pearson correlation.">Checked on ${n} culture${n > 1 ? 's' : ''}:</span> ` +
       chk.map(c => `<span class="${cls[c.status]}" title="tool / HPLC ${fmt(c.ratio, 2)}${c.r == null ? '' : ', r ' + fmt(c.r, 2)}, n ${c.n}">${esc(c.quantity)} ${word[c.status]}</span>`).join(' · ');
   }
   // the add-band pigment list follows the pigmentation
@@ -720,7 +720,7 @@ const ABS = (() => {
     lineLegend(opt); opt.scales.y.min = 0;  // spectra are non-negative: no grace below 0
     if (norm) normalisedY(opt);
     st.charts.ref = new Chart($('abs-ref-chart'), { type: 'line', data: { datasets: ds }, options: opt,
-      plugins: [fitRangeShade((st.results.whole || {}).fit_range || [parseFloat($('abs-range-lo').value) || 450, 750])] });
+      plugins: [fitRangeShade((st.results.whole || {}).fit_range || [parseFloat($('abs-range-lo').value) || 400, 750])] });
   }
 
   // ──────────────────────────────────────────────────────────── groups tab (explicit, as in the 77 K / OJIP tools)

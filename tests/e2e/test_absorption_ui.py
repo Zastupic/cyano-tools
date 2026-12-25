@@ -483,7 +483,7 @@ def test_methods_text_and_copy_table(abs_page):
     page.locator("#abs-methods-btn").click()
     page.wait_for_selector("#abs-methods-modal.show", timeout=5000)
     text = page.locator("#abs-methods-text").input_value()
-    assert "Gaussian bands" in text and "450 and 750 nm" in text
+    assert "Gaussian bands" in text and "400 and 750 nm" in text            # default fit range since 2026-12-25
     page.locator("#abs-methods-copy").click()
     assert "Copied!" in page.locator("#abs-methods-copy").text_content()
     page.keyboard.press("Escape")
@@ -667,8 +667,8 @@ def test_fit_plot_from_400_nm_components_not_stacked(abs_page):
     assert chk["n"] == 4 and all(f == chk["bi"] for f in chk["fills"])   # every pigment fills to the baseline
     assert chk["maxDiff"] < 1e-12                                            # height above baseline = its own component
     assert chk["xmin"] == 400 and chk["residXmin"] == 400 and chk["refXmin"] == 400
-    assert chk["fitRange"] == [450, 750]
-    assert page.locator("#abs-fit-stats").text_content().startswith("fit 450\u2013750 nm")
+    assert chk["fitRange"] == [400, 750]                                     # default 400-750 since 2026-12-25
+    assert page.locator("#abs-fit-stats").text_content().startswith("fit 400\u2013750 nm")
     no_errors(page)
 
 

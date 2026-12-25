@@ -54,9 +54,9 @@ def test_whole_cell_response_shape(results):
     assert j["status"] == "ok" and j["mode"] == "whole"
     assert j["library"]["name"] == "synechocystis" and j["ratio_basis"] == "mass"
     assert len(j["samples"]) == 33
-    assert j["settings"]["range"] == [450.0, 750.0]
-    # fits are shown from 400 nm (2026-12-24; was the fit range) and fitted on 450-750 nm
-    assert j["wavelength"][0] == 400 and j["wavelength"][-1] == 750 and j["fit_range"] == [450.0, 750.0]
+    assert j["settings"]["range"] == [400.0, 750.0]                 # default fit range since 2026-12-25 (was 450)
+    # fits are shown from 400 nm (2026-12-24) and fitted on the default 400-750 nm
+    assert j["wavelength"][0] == 400 and j["wavelength"][-1] == 750 and j["fit_range"] == [400.0, 750.0]
     s = j["samples"]["LL 1_1"]["nnls"]
     assert set(s) >= {"pigments", "ratios", "fit", "observed", "fitted", "residual", "baseline", "components"}
     assert len(s["observed"]) == len(j["wavelength"])

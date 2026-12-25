@@ -263,7 +263,7 @@
           {% if validation %}<p>Agreement of whole-cell ratios with extracts of the same cultures (Pearson r):</p>
           <table class="table table-sm table-bordered abs-table" style="width:auto">
             <thead class="thead-light"><tr><th>Ratio</th>
-              <th title="Calibrated on one growth phase, tested on the other">Fit with reference spectra (default; cross-validated)</th>
+              <th title="Calibrated on one growth phase, tested on the other; fit range 450–750 nm">Fit with reference spectra (cross-validated, 450–750 nm)</th>
               {% if validation_gauss %}<th title="Same data the method was checked on (in-sample)">Gaussian pigment shapes (in-sample)</th>{% endif %}</tr></thead>
             <tbody>{% for k, v in validation.items() %}<tr><td>{{ k }}</td>
               <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td>
@@ -695,13 +695,14 @@
           <div class="col-md-4 mb-1">
             <label class="mb-1 font-weight-bold d-block" for="abs-range-lo">Fit range</label>
             <div class="input-group input-group-sm abs-range">
-              <input type="number" id="abs-range-lo" class="form-control form-control-sm" value="450" min="300" max="900" step="1" aria-label="Fit range from (nm)">
+              <input type="number" id="abs-range-lo" class="form-control form-control-sm" value="400" min="300" max="900" step="1" aria-label="Fit range from (nm)">
               <div class="input-group-prepend input-group-append"><span class="input-group-text">to</span></div>
               <input type="number" id="abs-range-hi" class="form-control form-control-sm" value="750" min="300" max="900" step="1" aria-label="Fit range to (nm)">
               <div class="input-group-append"><span class="input-group-text">nm</span></div>
             </div>
-            <small class="text-muted d-block mt-1">450–750 nm covers all pigment bands except the Chl Soret maximum;
-              below 450 nm scattering is largest and the bands overlap strongly.</small>
+            <small class="text-muted d-block mt-1">400–750 nm uses the whole measured spectrum, including the Chl Soret
+              band. Below 450 nm scattering is largest and the bands overlap strongly: if carotenoids look implausible, try
+              450–750 nm (the range the reference spectra were calibrated on).</small>
           </div>
           <div class="col-md-8 mb-1">
             <label class="mb-1 font-weight-bold" for="abs-baseline">Turbidity (scattering) correction</label>

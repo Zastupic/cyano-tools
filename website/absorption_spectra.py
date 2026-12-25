@@ -93,8 +93,9 @@ WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
 # the red maximum of cells with Chl d / Chl f lies further in the red (Chl d ~711 nm, Chl f ~722 nm in vivo)
 PIGMENTATION_CHL_PEAK = {"chld": (670.0, 725.0), "chlf": (670.0, 735.0)}
 METHANOL_CHL_PEAK = (660.0, 670.0)
-# validated default fit range (docs/absorption_spectra.md: 400-450 nm degrades Car/Chl)
-DEFAULT_RANGE = (450.0, 750.0)
+# default fit range: the whole measured range (developer, 2026-12-25). The reference spectra were calibrated and
+# checked on 450-750 nm; from 400 nm Car/Chl vs extracts is less accurate (docs/absorption_spectra.md)
+DEFAULT_RANGE = (400.0, 750.0)
 # whole-cell fit plots start here even when the fit starts later (400-450 nm shown, marked "not fitted")
 DISPLAY_FROM = 400.0
 DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pigments.DEFAULT_PIGMENTATION,
