@@ -30,6 +30,10 @@ jobs:
           pip install -r requirements.txt
           pip install pytest ruff
 
+      # the smoke/infrastructure set includes browser tests (tests/e2e: Excel download checks)
+      - name: Install Playwright browser
+        run: python -m playwright install --with-deps chromium
+
       - name: Lint with Ruff
         run: ruff check website/ tests/
 
