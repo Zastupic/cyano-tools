@@ -16,8 +16,9 @@ from website import absorption_spectra as A
 pytestmark = pytest.mark.absorption
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-EX = os.path.join(ROOT, "website", "static", "files", "examples", "absorption")
-FILES = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx", "pbs": "pbs_extracts_izrael.xlsx"}
+EX = os.path.join(ROOT, "website", "cyanospectra", "data", "calibration")   # full three-phase example dataset
+FILES = {"whole": "synechocystis_whole_cells_3_phases.xlsx", "chl_car": "synechocystis_methanol_extracts_3_phases.xlsx",
+         "pbs": "synechocystis_pbs_extracts_3_phases.xlsx"}
 
 
 def _post(client, mode, files, settings=None, text=None):

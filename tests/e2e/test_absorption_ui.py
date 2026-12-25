@@ -31,8 +31,10 @@ def abs_page(page):
     return page
 
 
-FULL_EXAMPLE = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx",
-                "pbs": "pbs_extracts_izrael.xlsx"}
+# the full three-phase example dataset (moved to the calibration data and renamed, 2026-12-25)
+CAL_DIR = Path(__file__).resolve().parents[2] / "website" / "cyanospectra" / "data" / "calibration"
+FULL_EXAMPLE = {"whole": "synechocystis_whole_cells_3_phases.xlsx", "chl_car": "synechocystis_methanol_extracts_3_phases.xlsx",
+                "pbs": "synechocystis_pbs_extracts_3_phases.xlsx"}
 
 
 def load_example(page, mode="whole"):
@@ -40,8 +42,7 @@ def load_example(page, mode="whole"):
     "Try with example data" button loads only the exponential-phase subset (test_example_button_loads_...);
     the tests below keep checking the full dataset (groups, phases, flagged spectra)."""
     page.select_option("#abs-mode-select", mode)  # step 3 is a dropdown since the 2026-12-23 UI audit
-    page.set_input_files("#abs-files", str(Path(__file__).resolve().parents[2] / "website" / "static" / "files"
-                                           / "examples" / "absorption" / FULL_EXAMPLE[mode]))
+    page.set_input_files("#abs-files", str(CAL_DIR / FULL_EXAMPLE[mode]))
     page.locator("#abs-analyze").click()
     page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
 
@@ -157,7 +158,7 @@ def test_whole_cell_xlsx_follows_export_standard(abs_page):
     auto_groups(page)
     fit_all(page)
     name, wb = download_xlsx(page)
-    assert name.startswith("absorption_whole_whole_cells_izrael_") and name.endswith(".xlsx")
+    assert name.startswith("absorption_whole_synechocystis_whole_cells_3_phases_") and name.endswith(".xlsx")
     problems = check_workbook(wb, level="strict", wide_sheets=WIDE, summary_sheets=SUMMARY)
     assert not problems, "\n".join(problems)
     assert wb.sheetnames[:3] == ["Info", "Results", "Results_long"]
@@ -212,13 +213,13 @@ def test_pbs_extract_xlsx(abs_page):
 
 
 # ---------------------------------------------------------------- upload card + settings bar (UI audit 2026-12-23)
-EX_DIR = Path(__file__).resolve().parents[2] / "website" / "static" / "files" / "examples" / "absorption"
+EX_DIR = CAL_DIR   # full three-phase files (were in static/files/examples/absorption until 2026-12-25)
 
 
 def test_upload_auto_detects_measurement_type(abs_page):
     page = abs_page
     assert page.locator("#abs-mode-select").input_value() == "auto"
-    page.set_input_files("#abs-files", str(EX_DIR / "pbs_extracts_izrael.xlsx"))
+    page.set_input_files("#abs-files", str(EX_DIR / "synechocystis_pbs_extracts_3_phases.xlsx"))
     page.locator("#abs-analyze").click()
     page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
     assert page.locator("#abs-mode-bar").input_value() == "pbs"
@@ -234,7 +235,7 @@ def test_upload_auto_detects_measurement_type(abs_page):
 def test_mismatch_banner_reanalyses(abs_page):
     page = abs_page
     page.select_option("#abs-mode-select", "pbs")
-    page.set_input_files("#abs-files", str(EX_DIR / "chl_car_extracts_izrael.xlsx"))
+    page.set_input_files("#abs-files", str(EX_DIR / "synechocystis_methanol_extracts_3_phases.xlsx"))
     page.locator("#abs-analyze").click()
     page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
     page.wait_for_selector("#abs-mismatch-btn", state="visible", timeout=5000)
@@ -364,7 +365,7 @@ def test_validate_tab_loads_extracts_next_to_whole_cells(abs_page):
     load_example(page)
     open_tab(page, "tab-validate")
     assert "not loaded" in page.locator("#abs-val-st-chl_car").text_content()
-    page.set_input_files(".abs-val-file[data-mode='chl_car']", str(EX_DIR / "chl_car_extracts_izrael.xlsx"))
+    page.set_input_files(".abs-val-file[data-mode='chl_car']", str(EX_DIR / "synechocystis_methanol_extracts_3_phases.xlsx"))
     page.wait_for_function("ABS._state.results.chl_car !== undefined && !ABS._state.busy", timeout=60000)
     assert page.evaluate("ABS._state.mode") == "whole"  # the shown dataset does not change
     assert "samples loaded" in page.locator("#abs-val-st-chl_car").text_content()
@@ -737,7 +738,7 @@ def test_example_button_loads_the_exponential_phase(abs_page, mode, n):
     page = abs_page
     # one button per method since 2026-12-25 (was one button following step 3); it sets step 3 itself
     btn, link = ("#abs-example-btn", "#abs-example-link") if mode == "whole" else (f"#abs-example-btn-{mode}", f"#abs-example-link-{mode}")
-    assert "exponential" in page.locator(link).get_attribute("href")
+    assert page.locator(link).get_attribute("href").endswith(".zip")    # four files per method since 2026-12-25
     assert "10.1016/j.algal.2021.102328" in page.content()
     page.locator(btn).click()
     page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
@@ -753,14 +754,32 @@ def test_each_method_has_its_own_example_button(abs_page):
     page = abs_page
     links = {m: page.locator(sel).get_attribute("href") for m, sel in
              (("whole", "#abs-example-link"), ("chl_car", "#abs-example-link-chl_car"), ("pbs", "#abs-example-link-pbs"))}
-    assert "whole_cells" in links["whole"] and "chl_car" in links["chl_car"] and "pbs_extracts" in links["pbs"]
+    from urllib.parse import unquote
+    links = {m: unquote(v) for m, v in links.items()}
+    assert links["whole"].endswith("whole cells.zip") and links["chl_car"].endswith("methanol extracts.zip")
+    assert links["pbs"].endswith("PBS extracts.zip")
     html = page.content()
     assert "10.21769/BioProtoc.1467" in html and "10.3791/58076" in html
     page.locator("#abs-example-btn-pbs").click()
     page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
     assert page.locator("#abs-mode-select").input_value() == "pbs"
-    assert page.locator("#abs-example-link").get_attribute("href") == links["whole"]
+    assert unquote(page.locator("#abs-example-link").get_attribute("href")) == links["whole"]
     page.locator("#abs-example-btn-chl_car").click()
     page.wait_for_function("ABS._state.results.chl_car !== undefined", timeout=60000)
     assert page.locator("#abs-mode-select").input_value() == "chl_car"
+    no_errors(page)
+
+
+def test_example_description_is_collapsed_and_lists_the_files(abs_page):
+    """2026-12-25: the example-data description is a collapsible (closed by default) with one file per growth
+    condition and method; file names say the condition (no 'izrael')."""
+    page = abs_page
+    assert not page.locator("#abs-example-info").is_visible()
+    page.locator("a[href='#abs-example-info']").click()
+    page.wait_for_selector("#abs-example-info.show", timeout=5000)
+    assert "10.1016/j.algal.2021.102328" in page.locator("#abs-example-info").inner_html()
+    hrefs = page.evaluate("Array.from(document.querySelectorAll('#abs-example-info a[download]')).map(a => decodeURIComponent(a.href))")
+    assert len(hrefs) == 12 and not any("izrael" in h.lower() for h in hrefs)
+    assert any(h.endswith("High light, high CO2 - whole cells.xlsx") for h in hrefs)
+    assert any(h.endswith("Low light, low CO2 - PBS extract.xlsx") for h in hrefs)
     no_errors(page)

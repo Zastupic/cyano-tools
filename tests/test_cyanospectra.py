@@ -20,7 +20,7 @@ from website.cyanospectra.synthetic import generate_spectrum, generate_dataset
 pytestmark = pytest.mark.absorption
 
 WL = np.arange(400.0, 751.0)
-EXAMPLES = Path(__file__).resolve().parents[1] / "website" / "static" / "files" / "examples" / "absorption"
+EXAMPLES = Path(__file__).resolve().parents[1] / "website" / "cyanospectra" / "data" / "calibration"  # full example dataset
 
 
 # =============================================================================== Part 1: upstream
@@ -304,12 +304,12 @@ def test_merge_spectra_combines_files():
 
 
 def test_izrael_example_files_parse():
-    whole = cs.parse_table((EXAMPLES / "whole_cells_izrael.xlsx").read_bytes())
+    whole = cs.parse_table((EXAMPLES / "synechocystis_whole_cells_3_phases.xlsx").read_bytes())
     assert len(whole["samples"]) == 33 and "Blank" in whole["blanks"]
     assert whole["wavelength"][0] == 400 and whole["wavelength"][-1] == 750
     assert {f["sample"] for f in whole["source"]["findings"] if f["code"] == "EMPTY_COLUMN"} == \
         {"HL 3_1", "HL 3_2", "HL 3_3"}
-    pbs = cs.parse_table((EXAMPLES / "pbs_extracts_izrael.xlsx").read_bytes())
+    pbs = cs.parse_table((EXAMPLES / "synechocystis_pbs_extracts_3_phases.xlsx").read_bytes())
     assert pbs["wavelength"][0] == 500
     assert {f["sample"] for f in pbs["source"]["findings"] if f["code"] == "PARTIAL_COLUMN"} == {"HL 1_2", "HH 3_1"}
     dil = {n: m["dilution"] for n, m in pbs["metadata"].items()}
@@ -380,7 +380,7 @@ def test_extract_flags_saturation_and_missing_range():
 
 
 def test_analyze_extracts_reads_dilution_from_file_metadata():
-    sp = cs.parse_table((EXAMPLES / "pbs_extracts_izrael.xlsx").read_bytes())
+    sp = cs.parse_table((EXAMPLES / "synechocystis_pbs_extracts_3_phases.xlsx").read_bytes())
     out = extracts.analyze_extracts(sp, "pbs")["samples"]
     s = out["LL 1_3"]
     assert s["settings"]["dilution"] == 10

@@ -5,8 +5,8 @@
     python -m website.cyanospectra.build_reference --extend   # add the approximate spectra (PE; green set)
 
 Calibration data: the Izrael dataset (Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells,
-methanol extracts, PBS extracts; T. Danisova), shipped as example data in
-website/static/files/examples/absorption/.
+methanol extracts, PBS extracts; T. Danisova), all three growth phases, kept in
+website/cyanospectra/data/calibration/ (the page's example buttons serve the exponential-phase cultures).
 
 Two calibration steps, both cross-validated (calibrate on phase _1, test on _2, and vice versa; the
 shipped library is calibrated on _1 + _2; phase _3 is not used, decision D9):
@@ -32,9 +32,9 @@ from .qc import run_qc
 from .reference import ReferenceLibrary, LIBRARIES, get_library, MASS_SPECIFIC
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = ROOT / "website" / "static" / "files" / "examples" / "absorption"
-FILES = {"whole": "whole_cells_izrael.xlsx", "chl_car": "chl_car_extracts_izrael.xlsx",
-         "pbs": "pbs_extracts_izrael.xlsx"}
+EXAMPLES = Path(__file__).parent / "data" / "calibration"   # full three-phase dataset (not served)
+FILES = {"whole": "synechocystis_whole_cells_3_phases.xlsx", "chl_car": "synechocystis_methanol_extracts_3_phases.xlsx",
+         "pbs": "synechocystis_pbs_extracts_3_phases.xlsx"}
 RATIOS = ("Car/Chl", "APC/PC", "PC/Chl", "PBS/Chl")
 # 2026-12-25: calibrated on 400-750 nm, the tool's default fit range (developer). With the earlier 450-750
 # calibration a 400 nm fit gave Car/Chl ~15 % low; recalibrated on 400-750 the cross-validation matches the

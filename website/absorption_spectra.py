@@ -64,6 +64,21 @@ LIBRARY_OPTIONS = (("synechocystis", "Cyanobacteria: Synechocystis PCC 6803 (\u0
                    ("chromista", "Algae with Chl c (\u00b5g mL\u207b\u00b9, approximate)", "algae with Chl c (approximate)"),
                    ("green", "Green algae / plants (\u00b5g mL\u207b\u00b9, approximate)", "green algae / plants (approximate)"),
                    ("parametric", "Generic bands (relative areas only)", "Generic bands"))
+# "Try with example data": exponential-phase cultures, one file per growth condition and method
+# (static/files/examples/absorption/); the button loads the four files of its method together
+EXAMPLE_DIR = "files/examples/absorption/"
+EXAMPLE_CONDITIONS = ("High light, high CO2", "High light, low CO2", "Low light, high CO2", "Low light, low CO2")
+EXAMPLE_METHODS = {"whole": ("whole cells", "whole cells"), "chl_car": ("methanol extract", "methanol extracts"),
+                   "pbs": ("PBS extract", "PBS extracts")}
+
+
+def example_files() -> dict:
+    """{mode: {'label', 'files': [static paths], 'zip': static path}} for the example buttons and their links."""
+    return {m: {"label": plural, "files": [f"{EXAMPLE_DIR}{c} - {one}.xlsx" for c in EXAMPLE_CONDITIONS],
+                "zip": f"{EXAMPLE_DIR}Synechocystis example - {plural}.zip"}
+            for m, (one, plural) in EXAMPLE_METHODS.items()}
+
+
 _CAL = ("The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were "
         "calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of Fuente et al. 2021, "
         "Photosynth Res 147:75\u201390).")
@@ -969,7 +984,8 @@ def absorption_page():
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),
-                           pigments=pigments_payload(), library_options=LIBRARY_OPTIONS)
+                           pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
+                           examples=example_files(), example_conditions=EXAMPLE_CONDITIONS)
 
 
 def pigments_payload() -> dict:

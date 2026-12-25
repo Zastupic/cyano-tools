@@ -364,25 +364,29 @@
       </button>
       <span class="d-inline-flex flex-wrap align-items-center abs-examples" style="gap:.3rem .5rem">
         <span class="small text-muted">&#9654; Try with example data:</span>
-        <span class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn" data-example="whole"
-            onclick="ABS.loadExampleData(this)" title="Spectra of cell suspensions: deconvolution into pigments">Whole cells</button>
-          <a id="abs-example-link" class="abs-ex-dl" download title="Download the whole-cell example file"
-             href="{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael_exponential.xlsx') }}">&#11015;</a></span>
-        <span class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn-chl_car" data-example="chl_car"
-            onclick="ABS.loadExampleData(this)" title="Chlorophyll a and carotenoids in methanol extracts (Zavřel et al. 2015, Bio-protocol)">Methanol extracts (Chl a, Car)</button>
-          <a id="abs-example-link-chl_car" class="abs-ex-dl" download title="Download the methanol-extract example file"
-             href="{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael_exponential.xlsx') }}">&#11015;</a></span>
-        <span class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn-pbs" data-example="pbs"
-            onclick="ABS.loadExampleData(this)" title="Phycocyanin and allophycocyanin in phosphate-buffer extracts (Zavřel et al. 2018, JoVE)">PBS extracts (PC, APC)</button>
-          <a id="abs-example-link-pbs" class="abs-ex-dl" download title="Download the PBS-extract example file"
-             href="{{ url_for('static', filename='files/examples/absorption/pbs_extracts_izrael_exponential.xlsx') }}">&#11015;</a></span>
+        {%- set ex_titles = {"whole": "Spectra of cell suspensions: deconvolution into pigments",
+                             "chl_car": "Chlorophyll a and carotenoids in methanol extracts (Zavřel et al. 2015, Bio-protocol)",
+                             "pbs": "Phycocyanin and allophycocyanin in phosphate-buffer extracts (Zavřel et al. 2018, JoVE)"} %}
+        {%- set ex_names = {"whole": "Whole cells", "chl_car": "Methanol extracts (Chl a, Car)", "pbs": "PBS extracts (PC, APC)"} %}
+        {%- for m, ex in examples.items() %}
+        {%- set sfx = "" if m == "whole" else "-" ~ m %}
+        <span class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn{{ sfx }}" data-example="{{ m }}"
+            onclick="ABS.loadExampleData(this)" title="{{ ex_titles[m] }}">{{ ex_names[m] }}</button>
+          <a id="abs-example-link{{ sfx }}" class="abs-ex-dl" download title="Download the {{ ex.label }} example files (zip, one file per growth condition)"
+             href="{{ url_for('static', filename=ex.zip) }}">&#11015;</a></span>
+        {%- endfor %}
       </span>
       <small id="abs-busy-msg" class="text-muted ml-3" role="status" aria-live="polite"></small>
       <div id="abs-error" class="alert alert-danger mt-2 mb-0 py-1 px-2 w-100" style="display:none"></div>
     </div>
-    <small class="text-muted d-block mt-2">Example data: <em>Synechocystis</em> sp. PCC 6803 WT grown at low/high light
+    <a class="small d-inline-block mt-2" data-toggle="collapse" href="#abs-example-info" role="button" aria-expanded="false"
+       aria-controls="abs-example-info"><i class="fa fa-info-circle mr-1"></i>About the example data</a>
+    <div class="collapse" id="abs-example-info">
+      <div class="small text-muted mt-1">
+      <em>Synechocystis</em> sp. PCC 6803 WT grown at low/high light
       (1st letter) × low/high CO₂ (2nd letter), sampled in the exponential growth phase; names are
-      <code>condition replicate_1</code> (three replicates, two for HL). Cultures from Zavřel et al. 2021, Monitoring
+      <code>condition replicate_1</code> (three replicates, two for HL; no PBS extract of HH 3_1). One file per growth
+      condition and method (below); each button loads the four files of its method together. Cultures from Zavřel et al. 2021, Monitoring
       fitness and productivity in cyanobacteria batch cultures, <em>Algal Research</em> 56: 102328
       (<a href="https://doi.org/10.1016/j.algal.2021.102328" target="_blank" rel="noopener">doi:10.1016/j.algal.2021.102328</a>).
       The same cultures were measured three ways: whole cells (400–750 nm); methanol extracts, chlorophyll a and
@@ -392,7 +396,14 @@
       2018, <em>JoVE</em> 139: e58076, <a href="https://doi.org/10.3791/58076" target="_blank" rel="noopener">doi:10.3791/58076</a>).
       The extraction volumes of these examples were not recorded: amounts are computed for 1 mL of culture in 1 mL of
       solvent, as in the protocols, so the PC and APC amounts per culture are not to scale (ratios such as APC/PC are
-      unaffected). Courtesy of T. Danišová, DoAB CzechGlobe.</small>
+      unaffected). Courtesy of T. Danišová, DoAB CzechGlobe.
+      <table class="table table-sm table-bordered abs-table mt-2 mb-0" style="width:auto">
+        <thead class="thead-light"><tr><th>Growth condition</th>{% for m, ex in examples.items() %}<th>{{ ex.label[:1]|upper ~ ex.label[1:] }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for c in example_conditions %}{% set ci = loop.index0 %}<tr><td>{{ c|replace("CO2", "CO₂") }}</td>
+          {% for m, ex in examples.items() %}<td><a download href="{{ url_for('static', filename=ex.files[ci]) }}">&#11015; xlsx</a></td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -967,9 +978,9 @@
   window.ABS_PIGMENTS = {{ pigments|tojson }};
   window.ABS_LIBRARY_NAMES = {{ library_options|tojson }};
   window.ABS_EXAMPLES = {
-    whole: "{{ url_for('static', filename='files/examples/absorption/whole_cells_izrael_exponential.xlsx') }}",
-    chl_car: "{{ url_for('static', filename='files/examples/absorption/chl_car_extracts_izrael_exponential.xlsx') }}",
-    pbs: "{{ url_for('static', filename='files/examples/absorption/pbs_extracts_izrael_exponential.xlsx') }}"
+    {%- for m, ex in examples.items() %}
+    {{ m }}: [{% for f in ex.files %}"{{ url_for('static', filename=f) }}"{% if not loop.last %}, {% endif %}{% endfor %}]{% if not loop.last %},{% endif %}
+    {%- endfor %}
   };
 </script>
 <script src="{{ url_for('static', filename='js_export_common.js') }}"></script>

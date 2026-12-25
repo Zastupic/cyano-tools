@@ -304,12 +304,14 @@ const ABS = (() => {
     } catch (e) { showError(e.message); } finally { busy(false); }
   }
 
+  // the example files of one method (one per growth condition), as File objects
   async function fetchExample(mode) {
-    const url = window.ABS_EXAMPLES[mode];
-    const resp = await fetch(url);
-    if (!resp.ok) throw new Error('Could not load the example file.');
-    const blob = await resp.blob();
-    return new File([blob], url.split('/').pop(), { type: blob.type });
+    return Promise.all([].concat(window.ABS_EXAMPLES[mode]).map(async url => {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error('Could not load the example files.');
+      const blob = await resp.blob();
+      return new File([blob], decodeURIComponent(url.split('/').pop()), { type: blob.type });
+    }));
   }
 
   // one example button per method: it sets step 3 ("What did you measure?") and loads that method's example file
@@ -320,10 +322,10 @@ const ABS = (() => {
     showError(''); busy(true, LOAD_MSG);
     try {
       setFormat('table');
-      const file = await fetchExample(m);
-      const dt = new DataTransfer(); dt.items.add(file); $('abs-files').files = dt.files;
+      const files = await fetchExample(m);
+      const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); $('abs-files').files = dt.files;
       setFiles(dt.files);
-      const res = await postForm(m, [file], '');
+      const res = await postForm(m, files, '');
       acceptUpload(res);
     } catch (e) { showError(e.message); } finally { busy(false); if (btn) btn.disabled = false; }
   }
@@ -1678,8 +1680,7 @@ const ABS = (() => {
     btn.disabled = true; showError(''); busy(true, FIT_MSG);
     try {
       for (const m of ['whole', 'chl_car', 'pbs']) {
-        const f = await fetchExample(m);
-        const res = await postForm(m, [f], '');
+        const res = await postForm(m, await fetchExample(m), '');
         accept(m, res, true);
       }
       st.mode = 'whole'; setMode('whole');

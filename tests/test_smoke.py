@@ -176,12 +176,13 @@ class TestSigmaSmoke:
 class TestAbsorptionSmoke:
 
     @pytest.mark.parametrize("mode,fname", [
-        ("whole", "whole_cells_izrael.xlsx"),
-        ("chl_car", "chl_car_extracts_izrael.xlsx"),
-        ("pbs", "pbs_extracts_izrael.xlsx"),
+        ("whole", "synechocystis_whole_cells_3_phases.xlsx"),
+        ("chl_car", "synechocystis_methanol_extracts_3_phases.xlsx"),
+        ("pbs", "synechocystis_pbs_extracts_3_phases.xlsx"),
     ])
     def test_example_upload(self, client, mode, fname):
-        path = os.path.join(EXAMPLES, "absorption", fname)
+        # the full three-phase dataset (moved from the examples folder to the calibration data, 2026-12-25)
+        path = os.path.join(ROOT, "website", "cyanospectra", "data", "calibration", fname)
         resp = _upload_files(client, "/api/absorption_process", "files", [path], extra_fields={"mode": mode})
         assert resp.status_code == 200, f"Absorption upload failed: {resp.data[:500]}"
         j = resp.get_json()
@@ -224,17 +225,18 @@ class TestPageRendering:
 
 
 class TestAbsorptionExponentialExamples:
-    """2026-12-25: the example button serves the exponential-phase subset of the example data."""
+    """2026-12-25: the example buttons load the exponential-phase cultures, one file per growth condition."""
 
-    @pytest.mark.parametrize("mode,fname,n", [
-        ("whole", "whole_cells_izrael_exponential.xlsx", 11),
-        ("chl_car", "chl_car_extracts_izrael_exponential.xlsx", 11),
-        ("pbs", "pbs_extracts_izrael_exponential.xlsx", 10),
-    ])
-    def test_example_upload(self, client, mode, fname, n):
-        path = os.path.join(EXAMPLES, "absorption", fname)
-        resp = _upload_files(client, "/api/absorption_process", "files", [path], extra_fields={"mode": mode})
+    @pytest.mark.parametrize("mode,n", [("whole", 11), ("chl_car", 11), ("pbs", 10)])
+    def test_example_upload(self, client, mode, n):
+        from website.absorption_spectra import example_files
+        ex = example_files()[mode]
+        paths = [os.path.join(ROOT, "website", "static", *f.split("/")) for f in ex["files"]]
+        assert len(paths) == 4 and all(os.path.isfile(p) for p in paths)
+        assert os.path.isfile(os.path.join(ROOT, "website", "static", *ex["zip"].split("/")))
+        resp = _upload_files(client, "/api/absorption_process", "files", paths, extra_fields={"mode": mode})
         assert resp.status_code == 200, f"Absorption upload failed: {resp.data[:500]}"
         j = resp.get_json()
         assert j["status"] == "ok" and j["mode"] == mode
         assert len(j["samples"]) == n and all(s.endswith("_1") for s in j["samples"])
+        assert {s.split()[0] for s in j["samples"]} == {"HH", "HL", "LH", "LL"}
