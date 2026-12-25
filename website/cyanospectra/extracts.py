@@ -6,7 +6,7 @@ from here.
 
 Equations
 ---------
-Chl a and carotenoids, methanol extract (Zavrel, Sinetova & Cerveny 2015, Bio-protocol 5(15): e1467,
+Chl a and carotenoids, methanol extract (Zavrel, Sinetova & Cerveny 2015, Bio-protocol 5(9): e1467,
 doi:10.21769/BioProtoc.1467; Chl a after Ritchie 2006, carotenoids after Wellburn 1994):
     Chl a [ug/mL] = 12.9447 * (A665 - A720)
     Car   [ug/mL] = (1000 * (A470 - A720) - 2.86 * Chl a) / 221
@@ -36,7 +36,7 @@ ZAVREL_2015_METHANOL = {
     "chl_a_cross_470": 2.86,          # Chl a contribution term at 470 nm (x1000 scale)
     "wavelengths": {"chl": 665.0, "car": 470.0},
     "citation": "Zavřel T, Sinetova MA, Červený J (2015) Measurement of chlorophyll a and carotenoids "
-                "concentration in cyanobacteria. Bio-protocol 5(15): e1467. doi:10.21769/BioProtoc.1467",
+                "concentration in cyanobacteria. Bio-protocol 5(9): e1467. doi:10.21769/BioProtoc.1467",
 }
 
 BENNETT_BOGORAD_1973 = {

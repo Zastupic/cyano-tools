@@ -735,13 +735,32 @@ def test_example_button_loads_the_exponential_phase(abs_page, mode, n):
     """2026-12-25: the example button loads the exponential-phase cultures only (replicate_1; HL has two
     replicates, the PBS extract of HH 3_1 is missing), cited to Zavrel et al. 2021 Algal Res 56: 102328."""
     page = abs_page
-    if mode != "whole":
-        page.select_option("#abs-mode-select", mode)
-    assert "exponential" in page.locator("#abs-example-link").get_attribute("href")
+    # one button per method since 2026-12-25 (was one button following step 3); it sets step 3 itself
+    btn, link = ("#abs-example-btn", "#abs-example-link") if mode == "whole" else (f"#abs-example-btn-{mode}", f"#abs-example-link-{mode}")
+    assert "exponential" in page.locator(link).get_attribute("href")
     assert "10.1016/j.algal.2021.102328" in page.content()
-    page.locator("#abs-example-btn").click()
+    page.locator(btn).click()
     page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
     names = page.evaluate(f"Object.keys(ABS._state.results['{mode}'].samples)")
     assert len(names) == n and all(x.endswith("_1") for x in names)
     assert {x.split()[0] for x in names} == {"HH", "HL", "LH", "LL"}
+    no_errors(page)
+
+
+def test_each_method_has_its_own_example_button(abs_page):
+    """2026-12-25: whole cells, methanol extracts and PBS extracts each have a button and a download link; the
+    button sets step 3, the links do not change with it; the protocols are cited."""
+    page = abs_page
+    links = {m: page.locator(sel).get_attribute("href") for m, sel in
+             (("whole", "#abs-example-link"), ("chl_car", "#abs-example-link-chl_car"), ("pbs", "#abs-example-link-pbs"))}
+    assert "whole_cells" in links["whole"] and "chl_car" in links["chl_car"] and "pbs_extracts" in links["pbs"]
+    html = page.content()
+    assert "10.21769/BioProtoc.1467" in html and "10.3791/58076" in html
+    page.locator("#abs-example-btn-pbs").click()
+    page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
+    assert page.locator("#abs-mode-select").input_value() == "pbs"
+    assert page.locator("#abs-example-link").get_attribute("href") == links["whole"]
+    page.locator("#abs-example-btn-chl_car").click()
+    page.wait_for_function("ABS._state.results.chl_car !== undefined", timeout=60000)
+    assert page.locator("#abs-mode-select").input_value() == "chl_car"
     no_errors(page)

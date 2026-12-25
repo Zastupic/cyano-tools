@@ -96,8 +96,7 @@ const ABS = (() => {
   function uploadMode() { return $('abs-mode-select').value; }
   function onUploadModeChange() {
     const m = uploadMode();
-    $('abs-mode-hint').textContent = MODE_HINT[m];
-    $('abs-example-link').href = window.ABS_EXAMPLES[m === 'auto' ? 'whole' : m];
+    $('abs-mode-hint').textContent = MODE_HINT[m];   // each example button has its own download link
   }
   function setFormat(fmt) {
     $('abs-format').value = fmt;
@@ -313,9 +312,11 @@ const ABS = (() => {
     return new File([blob], url.split('/').pop(), { type: blob.type });
   }
 
+  // one example button per method: it sets step 3 ("What did you measure?") and loads that method's example file
   async function loadExampleData(btn) {
     if (btn) btn.disabled = true;
-    const m = uploadMode() === 'auto' ? 'whole' : uploadMode();
+    const m = (btn && btn.dataset.example) || (uploadMode() === 'auto' ? 'whole' : uploadMode());
+    if (uploadMode() !== m) { $('abs-mode-select').value = m; onUploadModeChange(); }
     showError(''); busy(true, LOAD_MSG);
     try {
       setFormat('table');
