@@ -60,21 +60,37 @@ PIGMENTATION_GROUPS = {"pbs": "Cyanobacteria", "pbs_pe": "Cyanobacteria", "chld"
                        "crypto": "Algae with phycobiliproteins", "diatom": "Algae with Chl c",
                        "hapto": "Algae with Chl c", "dino": "Algae with Chl c", "green": "Green lineage",
                        "euglena": "Green lineage", "eustig": "Other", "chl_car": "Other"}
+# typical organisms per pigmentation; *genus* is shown in italics on the page
 PIGMENTATION_EXAMPLES = {
-    "pbs": "e.g. Synechocystis, Synechococcus elongatus, Arthrospira",
-    "pbs_pe": "e.g. Nostoc, marine Synechococcus; the PE spectrum is approximate",
-    "chld": "e.g. Acaryochloris marina; Chl d spectrum approximate",
-    "chlf": "e.g. Chroococcidiopsis, Leptolyngbya grown in far-red light; Chl f absorbs up to ~750 nm: "
-            "measure to 800 nm and set the fit range to 800; approximate",
-    "red": "e.g. Porphyridium, Porphyra, Gracilaria; phycoerythrin spectrum approximate",
-    "crypto": "e.g. Rhodomonas, Cryptomonas (phycoerythrin 545); approximate",
-    "diatom": "e.g. Phaeodactylum, Thalassiosira, Chaetoceros, kelps, Fucus; approximate",
-    "hapto": "e.g. Emiliania, Phaeocystis, Isochrysis, Pavlova; approximate",
-    "dino": "e.g. Symbiodinium, Alexandrium, Amphidinium; approximate",
-    "green": "e.g. Chlamydomonas, Chlorella, leaves; approximate spectra",
-    "euglena": "e.g. Euglena gracilis; green-lineage spectra, approximate",
-    "eustig": "e.g. Nannochloropsis, Microchloropsis; approximate",
-    "chl_car": "e.g. phycobilisome-less cyanobacterial mutants",
+    "pbs": "*Synechocystis*, *Synechococcus elongatus*, *Arthrospira* (Spirulina)",
+    "pbs_pe": "*Nostoc*, marine *Synechococcus*, *Trichodesmium*",
+    "chld": "*Acaryochloris marina*",
+    "chlf": "*Chroococcidiopsis*, *Leptolyngbya*, *Synechococcus* PCC 7335 grown in far-red light",
+    "red": "*Porphyridium*, *Porphyra* / *Pyropia* (nori), *Gracilaria*, *Galdieria*",
+    "crypto": "*Rhodomonas*, *Cryptomonas*, *Guillardia*",
+    "diatom": "*Phaeodactylum*, *Thalassiosira*, *Chaetoceros*; brown algae: kelps, *Fucus*",
+    "hapto": "*Emiliania*, *Phaeocystis*, *Isochrysis*, *Pavlova*",
+    "dino": "*Symbiodinium*, *Alexandrium*, *Amphidinium*",
+    "green": "*Chlamydomonas*, *Chlorella*, *Desmodesmus*, leaves",
+    "euglena": "*Euglena gracilis*",
+    "eustig": "*Nannochloropsis*, *Microchloropsis*",
+    "chl_car": "phycobilisome-less cyanobacterial mutants",
+}
+# what is approximate for each pigmentation (shown next to the examples); "" = calibrated
+PIGMENTATION_NOTES = {
+    "pbs": "",
+    "pbs_pe": "phycoerythrin spectrum approximate",
+    "chld": "Chl d spectrum approximate",
+    "chlf": "Chl f spectrum approximate; Chl f absorbs up to ~750 nm: measure to 800 nm and fit to 800 nm",
+    "red": "phycoerythrin spectrum approximate",
+    "crypto": "phycoerythrin 545 and Chl c spectra approximate",
+    "diatom": "Chl c and fucoxanthin spectra approximate",
+    "hapto": "Chl c and fucoxanthin spectra approximate",
+    "dino": "Chl c and peridinin spectra approximate",
+    "green": "Chl b and carotenoid spectra approximate",
+    "euglena": "Chl b and carotenoid spectra approximate",
+    "eustig": "spectra approximate (not calibrated on these cells)",
+    "chl_car": "",
 }
 # ratios that make sense for each pigmentation (order = display order)
 PIGMENTATION_RATIOS = {

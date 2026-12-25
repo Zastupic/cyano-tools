@@ -668,7 +668,9 @@ def test_algal_pigmentation_uses_its_library_and_shows_the_hplc_check(abs_page):
     page.select_option("#abs-pigmentation", "diatom")
     assert page.locator("#abs-library").input_value() == "chromista"
     assert page.locator("#abs-library option[value='synechocystis']").is_disabled()
-    page.wait_for_function("document.querySelectorAll('#abs-ref-table tbody tr').length === 4", timeout=10000)
+    # cyanobacteria also show 4 rows: wait for the new library's table, not only the row count
+    page.wait_for_function("document.querySelectorAll('#abs-ref-table tbody tr').length === 4 && "
+                           "document.getElementById('abs-ref-table').textContent.includes('Fucoxanthin')", timeout=10000)
     txt = page.locator("#abs-ref-table").text_content()
     assert "Fucoxanthin" in txt and "Chl c" in txt
     assert page.locator("#abs-ref-table .badge-success").count() == 0      # none claimed as calibrated
@@ -688,4 +690,28 @@ def test_algal_pigmentation_uses_its_library_and_shows_the_hplc_check(abs_page):
     res = page.evaluate("ABS._state.results.whole")
     assert res["library"]["name"] == "chromista" and set(res["pigments_model"]) <= {"Chl", "Chlc", "Car", "Fuco"}
     assert "Fuco/Chl a" in res["ratio_keys"] and "PC/Chl" not in res["ratio_keys"]
+    no_errors(page)
+
+
+def test_organism_leads_the_batch_panel_and_sources_are_compact(abs_page):
+    """2026-12-25: the organism choice heads the batch panel with typical organisms (genera in italics) and
+    what is approximate; the spectra set sits small in the reference panel; sources show the citations
+    with the full text behind "details"."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    first = page.evaluate("document.querySelector('.abs-batch .abs-organism select').id")
+    assert first == "abs-pigmentation"
+    assert page.locator("#abs-ref-panel #abs-library").count() == 1           # moved out of the batch panel
+    assert page.locator(".abs-batch #abs-library").count() == 0
+    hint = page.locator("#abs-pigm-hint")
+    assert "Synechocystis" in hint.locator("em").first.text_content() and "calibrated spectra" in hint.text_content()
+    page.select_option("#abs-pigmentation", "red")
+    assert "Porphyridium" in hint.text_content() and "phycoerythrin spectrum approximate" in hint.text_content()
+    assert "Not checked" in page.locator("#abs-pigm-check").text_content()
+    page.wait_for_function("document.getElementById('abs-ref-table').textContent.includes('Glazer & Hixson 1977')", timeout=10000)
+    src = page.locator("#abs-ref-table td.abs-src").first
+    assert src.locator("details").count() == 1 and not src.locator("details > div").is_visible()
+    src.locator("summary").click()
+    assert src.locator("details > div").is_visible()
     no_errors(page)

@@ -39,11 +39,13 @@ Reference implementations: `ex_em_spectra_analysis.html` (device gallery, settin
   bar** above the tabs (EEM `#eem-global-settings-bar` pattern: uppercase labels, segmented
   `ojip-seg-ctrl` for 2–3 options, `<select>` for more). Changing it **re-runs automatically**.
 - **Fitting / deconvolution is its own tab and step** (EEM 77 K pattern), never part of the upload: upload
-  only reads the data. The tab has a green *Batch* panel holding everything the fit depends on (method,
-  reference set, constraints `1× / 2× / 3× / 5× / free`, fit range, baseline, the band chips with
-  centre input + μ/σ lock + remove + add/reset) and one **Fit all samples** button that turns into
+  only reads the data. The tab has a green *Batch* panel holding everything the fit depends on. It opens with
+  the **organism choice** (the decision biologists make: typical organisms in italics + what is approximate;
+  developer, 2026-12-25), then method, constraints `1× / 2× / 3× / 5× / free`, fit range, baseline, the band chips with
+  centre input + μ/σ lock + remove + add/reset, and one **Fit all samples** button that turns into
   **Refit all samples**, with progress (`k / n`) while it runs. Changing a batch setting marks the results
-  stale (note: "click Refit all") instead of refitting silently. Results: flagged-samples alert,
+  stale (note: "click Refit all") instead of refitting silently. A technical choice that follows from the organism (absorption:
+  the reference spectra set) sits small in the panel it explains (the reference-spectra card header). Results: flagged-samples alert,
   collapsible *Fit details* table (R² badge, status, *Adjust*), a thumbnail per sample (click = inspect),
   and a detail card with an **Adjust this sample** band editor + *Refit this sample* ("adjusted" badge).
   Tabs that need the fit show an empty state with a link to the fitting tab.

@@ -124,7 +124,11 @@ const ABS = (() => {
   function setPigmentation(p) {
     const def = PIGM()[p]; if (!def) return;
     $('abs-pigmentation').value = p;
-    $('abs-pigm-hint').textContent = def.examples || '';
+    // typical organisms (*genus* in italics) and what is approximate for this group
+    $('abs-pigm-hint').innerHTML = (def.examples ? '<span class="text-muted">Typical organisms:</span> ' +
+      esc(def.examples).replace(/\*([^*]+)\*/g, '<em>$1</em>') : '') +
+      (def.note ? ` <span class="badge badge-warning text-dark font-weight-normal ml-1" title="Not calibrated on cells of this group: amounts are indicative">${esc(def.note)}</span>`
+        : ' <span class="badge badge-success font-weight-normal ml-1" title="Reference spectra calibrated on whole cells and extracts of Synechocystis sp. PCC 6803">calibrated spectra</span>');
     renderPigmCheck(def);
     const lib = $('abs-library');
     Array.from(lib.options).forEach(o => { o.disabled = !def.libraries.includes(o.value); });
@@ -139,6 +143,10 @@ const ABS = (() => {
     const word = { ok: 'agrees', poor: 'not reliable', few: 'too few cultures' };
     const cls = { ok: 'text-success', poor: 'text-danger', few: 'text-muted' };
     const n = Math.max(...(def.check || []).map(c => c.n));
+    if (chk.every(c => c.status === 'few')) {
+      box.innerHTML = `<span class="text-muted">Not checked: only ${n} culture${n > 1 ? 's' : ''} of this group in the test dataset (Clementson &amp; Wojtasiewicz 2019).</span>`;
+      return;
+    }
     box.innerHTML = `<span class="text-muted" title="Default fit (reference spectra, 450–750 nm) of filter-pad spectra of cultures, compared with HPLC (Clementson &amp; Wojtasiewicz 2019, Data in Brief 25:104020). Tool / HPLC ratio of the medians; r = Pearson correlation.">Checked on ${n} culture${n > 1 ? 's' : ''}:</span> ` +
       chk.map(c => `<span class="${cls[c.status]}" title="tool / HPLC ${fmt(c.ratio, 2)}${c.r == null ? '' : ', r ' + fmt(c.r, 2)}, n ${c.n}">${esc(c.quantity)} ${word[c.status]}</span>`).join(' · ');
   }
@@ -676,17 +684,25 @@ const ABS = (() => {
     const allowed = (PIGM()[pigm] || {}).pigments || Object.keys(ref.spectra);
     const used = Object.keys(ref.spectra).filter(p => allowed.includes(p)).sort(byPig);
     const mass = ref.units === 'mass_specific';
-    $('abs-ref-banner').textContent = `${ref.label || ref.name} · v${ref.version} · ${mass ? 'per µg mL⁻¹ (1 cm): fitted weights are concentrations' : 'unit area: fitted weights are relative band areas'}` +
+    $('abs-ref-banner').textContent = (mass ? 'per µg mL⁻¹, 1 cm' : 'unit area (relative)') +
       (st.refPreview && res && res.fitted ? ' · used at the next fit' : '');
+    $('abs-ref-banner').title = `${ref.label || ref.name}, version ${ref.version}: ` +
+      (mass ? 'absorbance per µg mL⁻¹ in 1 cm, so the fitted weights are concentrations' : 'each spectrum has unit area, so the fitted weights are relative band areas');
     const cal = ref.calibrated || {};
     const status = p => ref.name === 'parametric' ? '<span class="badge badge-light border">generic band</span>'
       : cal[p] ? '<span class="badge badge-success" title="In vivo shape calibrated on whole-cell spectra and extracts of Synechocystis sp. PCC 6803">calibrated</span>'
         : '<span class="badge badge-warning text-dark" title="Literature shape moved to its in vivo position; not calibrated on cells of this kind">approximate</span>';
     $('abs-ref-table').innerHTML = '<thead><tr><th>Pigment</th><th>Status</th><th>Source</th></tr></thead><tbody>' +
       used.map(p => `<tr><td class="text-nowrap"><span class="abs-legend-dot" style="background:${COLORS[p] || NEUTRAL}"></span>${esc(LABELS[p] || p)}</td>` +
-        `<td>${status(p)}</td><td class="small">${linkify((ref.sources || {})[p] || '')}</td></tr>`).join('') + '</tbody>';
+        `<td>${status(p)}</td><td class="abs-src">${sourceCell(((ref.sources_short || {})[p]) || '', (ref.sources || {})[p] || '')}</td></tr>`).join('') + '</tbody>';
     $('abs-ref-note').innerHTML = ref.note || '';  // server text (LIBRARY_NOTES), trusted markup
     renderReference(ref, used);
+  }
+  // compact source: the citations, with the full text (and its DOI links) behind "details"
+  function sourceCell(short, full) {
+    if (!full) return '';
+    if (!short) return `<details><summary>generic band · details</summary><div>${linkify(full)}</div></details>`;
+    return `${esc(short)} <details><summary>details</summary><div>${linkify(full)}</div></details>`;
   }
   // doi:… in a source string -> link (text escaped first)
   function linkify(t) { return esc(t).replace(/doi:(10\.[^\s,;)]+)/g, (m, d) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener">doi:${d}</a>`); }

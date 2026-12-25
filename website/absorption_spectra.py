@@ -553,6 +553,17 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
 
 
 _ref_cache = {}
+_CITE = re.compile(r"PhotochemCAD(?: 2)?|[A-Z][a-z\u00e0-\u017e]+(?: et al\.| & [A-Z][a-z\u00e0-\u017e]+)? (?:19|20)\d\d")
+
+
+def short_source(text: str) -> str:
+    """'PhotochemCAD 2 · Strain et al. 1963 · Zavrel et al. 2015': the databases and citations named in a
+    record's source text, in order, for the compact Source column (the full text stays available)."""
+    found = list(dict.fromkeys(_CITE.findall(text or "")))
+    # "Li 2012" next to "Li et al. 2012": keep the fuller form
+    found = [c for c in found if not any(o != c and o.startswith(c.split(" ")[0] + " et al.") and o.endswith(c[-4:])
+                                         for o in found)]
+    return " \u00b7 ".join(found)
 
 
 def reference_payload(name: str) -> dict:
@@ -566,6 +577,7 @@ def reference_payload(name: str) -> dict:
             "description": lib.description, "wavelength": wl.tolist(),
             "spectra": {p: _r(lib.render(wl, p)) for p in lib.pigments()},
             "sources": {s["pigment"]: s.get("source", "") for s in lib.spectra},
+            "sources_short": {s["pigment"]: short_source(s.get("source", "")) for s in lib.spectra},
             "transforms": {s["pigment"]: s.get("transform", "") for s in lib.spectra},
             # calibrated = scaled on measured extracts of this dataset; False = literature shape, approximate
             "calibrated": {s["pigment"]: bool(s.get("calibrated", "calibration" in s)) for s in lib.spectra},
@@ -1002,7 +1014,7 @@ def pigmentation_payload() -> dict:
     P = cs.pigments
     return {k: {"pigments": list(P.PIGMENTATION[k]), "ratios": list(P.PIGMENTATION_RATIOS[k]),
                 "label": P.PIGMENTATION_LABELS[k], "group": P.PIGMENTATION_GROUPS[k],
-                "examples": P.PIGMENTATION_EXAMPLES[k], "libraries": list(PIGMENTATION_LIBRARIES[k]),
+                "examples": P.PIGMENTATION_EXAMPLES[k], "note": P.PIGMENTATION_NOTES[k], "libraries": list(PIGMENTATION_LIBRARIES[k]),
                 "check": pigmentation_check(k)}
             for k in P.PIGMENTATION}
 

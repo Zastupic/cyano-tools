@@ -176,7 +176,7 @@ def test_page_offers_the_new_groups_and_libraries(client):
     for k in NEW_GROUPS:
         assert f'value="{k}"' in html, k
     for k in NEW_LIBS:
-        assert f'<option value="{k}">' in html, k
+        assert f'<option value="{k}" title="' in html, k   # spectra-set select (title since 2026-12-25)
     assert "Diatoms and brown algae" in html and "window.ABS_PIGMENTS" in html
     assert '<option value="Fuco">Fucoxanthin</option>' in html
 
@@ -226,3 +226,22 @@ def test_band_cap_applies_after_dropping_other_pigments():
     assert any(b["name"] == "Chl_678" for b in out)
     out = A.clean_settings({"bands": bands, "pigmentation": "diatom"})["bands"]
     assert {b["pigment"] for b in out} == {"Chl", "Chlc", "Car", "Fuco"}
+
+
+def test_short_source_lists_the_citations():
+    s = A.short_source("Chl a: PhotochemCAD 2 (diethyl ether; Strain et al. 1963 extinction); Zavrel et al. 2015 "
+                       "Bio-protocol; Li 2012 spectrum; Li et al. 2012 coefficients; Bennett & Bogorad 1973")
+    assert s == "PhotochemCAD 2 \u00b7 Strain et al. 1963 \u00b7 Zavrel et al. 2015 \u00b7 Li et al. 2012 \u00b7 Bennett & Bogorad 1973"
+    ref = A.reference_payload("synechocystis")
+    assert ref["sources_short"]["PC"] == "Bennett & Bogorad 1973"
+    assert all(len(v) < len(ref["sources"][p]) for p, v in ref["sources_short"].items())
+
+
+def test_every_pigmentation_has_examples_and_a_caveat_entry():
+    from website.cyanospectra.pigments import PIGMENTATION_EXAMPLES, PIGMENTATION_NOTES
+    for k in PIGMENTATION:
+        assert PIGMENTATION_EXAMPLES[k] and k in PIGMENTATION_NOTES
+        # groups whose spectra are not all calibrated say so
+        approx = any(not cs.get_library(PIGMENTATION_LIBRARIES[k][0]).select(p).get("calibrated", True)
+                     for p in PIGMENTATION[k] if p in cs.get_library(PIGMENTATION_LIBRARIES[k][0]).pigments())
+        assert bool(PIGMENTATION_NOTES[k]) == approx, k
