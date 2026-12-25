@@ -8,6 +8,7 @@ CyanoTools patches (see UPSTREAM.md):
 - Empty and partial columns are dropped with structured findings instead of failing the file.
 - Columns named ``blank`` are kept apart in ``spectra['blanks']``.
 - Shimadzu UVProbe-style text (preamble + ``"Wavelength nm.","Abs."``) is recognised.
+- ``pick_sheet``: in a workbook with one sheet per measurement type, the sheet named for the type.
 """
 from __future__ import annotations
 import io
@@ -256,6 +257,25 @@ def _decode(b: bytes) -> str:
 
 def is_excel_bytes(b: bytes) -> bool:
     return b[:2] == b"PK" or b[:4] == b"\xd0\xcf\x11\xe0"
+
+
+# one workbook can hold all three measurements of the same cultures, one sheet each (as the example file):
+# the sheet whose name contains one of these words is read for that measurement type
+SHEET_KEYWORDS = {"whole": ("whole",), "chl_car": ("methanol", "chl"), "pbs": ("pbs", "phycobili", "aqueous")}
+
+
+def pick_sheet(b: bytes, kind: str | None):
+    """Sheet to read for a measurement type: the one named for it (SHEET_KEYWORDS), else the first."""
+    words = SHEET_KEYWORDS.get(kind or "")
+    if not words or not is_excel_bytes(b):
+        return 0
+    try:
+        names = pd.ExcelFile(io.BytesIO(b)).sheet_names
+    except Exception:
+        return 0
+    if len(names) < 2:
+        return 0
+    return next((n for n in names if any(w in str(n).lower() for w in words)), 0)
 
 
 def parse_excel_bytes(b: bytes, sheet_name=0, step: float = 1.0) -> dict:

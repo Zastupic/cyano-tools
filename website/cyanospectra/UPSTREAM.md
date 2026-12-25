@@ -22,6 +22,9 @@ This copy is maintained independently of the original repository (developer deci
 - `ReferenceLibrary.from_json`: a `Path` is read, a string is always JSON text.
 
 ## Parsing
+- `pick_sheet(raw, kind)` (2026-12-25): in a workbook with one sheet per measurement type, the sheet whose name
+  contains a `SHEET_KEYWORDS` word for `kind`; otherwise the first sheet (upstream always read the first).
+  `examples.py` (new) builds the page's example workbook in that layout from `data/calibration/`.
 - One grid reader (`_from_grid`) for Excel and text: annotation rows above the header become
   per-column metadata; `"10x diluted"` sets `metadata[name]["dilution"]`.
 - Empty columns (`EMPTY_COLUMN`, info) and partial columns covering < 50 % of the widest column

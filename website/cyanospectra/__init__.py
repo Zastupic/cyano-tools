@@ -17,7 +17,7 @@ from .benchmark import run_benchmark, run_condition
 from .interpretation import interpret_ratios
 from .pipeline import analyze, export_excel, to_json, from_json, method_disagreement
 from ._utils import group_of, suggest_group_mode
-from . import extracts, viz, pigments, algae
+from . import extracts, viz, pigments, algae, examples
 
 __version__ = "0.1.0+cyanotools.1"
 __all__ = [n for n in dir() if not n.startswith("_")]

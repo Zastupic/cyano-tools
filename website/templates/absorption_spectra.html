@@ -63,8 +63,15 @@
   .abs-lib-select { width: auto; max-width: 19rem; font-size: .78rem !important; }
   /* the organism choice leads the batch panel: the decision biologists make */
   .abs-ex-dl { font-size: .82em; color: #888; margin-left: 2px; }
-  .abs-organism { background: #fff; border: 1px solid #b2dbb2; border-left: 4px solid #1a7a1a; border-radius: 6px; padding: .5rem .75rem; }
-  .abs-organism-label { font-weight: 700; font-size: 1rem; display: block; }
+  /* dark box (as the settings bar): the main choice of the panel stands out (developer, 2026-12-25) */
+  .abs-organism { background: linear-gradient(135deg, #0f4d2a 0%, #1a6b3c 100%); color: #fff; border-radius: 8px;
+                  padding: .6rem .85rem; box-shadow: 0 3px 10px rgba(15,77,42,.25); }
+  .abs-organism-label { font-weight: 700; font-size: 1.05rem; display: block; color: #fff; }
+  .abs-organism-label .fa-leaf { color: #8fe3a8 !important; }
+  .abs-organism .text-muted { color: #cfe8d8 !important; }
+  .abs-organism .text-success { color: #9ff0b5 !important; }
+  .abs-organism .text-danger { color: #ffc2c2 !important; }
+  .abs-organism em { color: #fff; }
   select.abs-organism-select { max-width: 40rem; font-weight: 600; }
   .abs-organism-info { font-size: .88rem; }
   /* css_main.css sets .form-control {font-size:16px; padding:.5rem}, which overflows Bootstrap's -sm height */
@@ -371,13 +378,13 @@
                              "chl_car": "Chlorophyll a and carotenoids in methanol extracts (Zavřel et al. 2015, Bio-protocol)",
                              "pbs": "Phycocyanin and allophycocyanin in phosphate-buffer extracts (Zavřel et al. 2018, JoVE)"} %}
         {%- set ex_names = {"whole": "Whole cells", "chl_car": "Methanol extracts (Chl a, Car)", "pbs": "PBS extracts (PC, APC)"} %}
-        {%- for m, ex in examples.items() %}
+        {%- for m in ("whole", "chl_car", "pbs") %}
         {%- set sfx = "" if m == "whole" else "-" ~ m %}
-        <span class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn{{ sfx }}" data-example="{{ m }}"
+        <button type="button" class="btn btn-sm btn-outline-success" id="abs-example-btn{{ sfx }}" data-example="{{ m }}"
             onclick="ABS.loadExampleData(this)" title="{{ ex_titles[m] }}">{{ ex_names[m] }}</button>
-          <a id="abs-example-link{{ sfx }}" class="abs-ex-dl" download title="Download the {{ ex.label }} example files (zip, one file per growth condition)"
-             href="{{ url_for('static', filename=ex.zip) }}">&#11015;</a></span>
         {%- endfor %}
+        <a id="abs-example-link" class="abs-ex-dl" download title="Download the example spectra: one Excel file, a sheet each for whole cells, methanol extracts and PBS extracts of the same cultures"
+           href="{{ url_for('static', filename=example.file) }}">&#11015; xlsx</a>
       </span>
       <small id="abs-busy-msg" class="text-muted ml-3" role="status" aria-live="polite"></small>
       <div id="abs-error" class="alert alert-danger mt-2 mb-0 py-1 px-2 w-100" style="display:none"></div>
@@ -388,11 +395,14 @@
       <div class="small text-muted mt-1">
       <em>Synechocystis</em> sp. PCC 6803 WT grown at low/high light
       (1st letter) × low/high CO₂ (2nd letter), sampled in the exponential growth phase; names are
-      <code>condition replicate_1</code> (three replicates, two for HL; no PBS extract of HH 3_1). One file per growth
-      condition and method (below); each button loads the four files of its method together. Cultures from Zavřel et al. 2021, Monitoring
+      <code>condition replicate_1</code> (three replicates, two for HL). One Excel file
+      (<a download href="{{ url_for('static', filename=example.file) }}">&#11015; {{ example.file.split('/')[-1] }}</a>)
+      holds the same ten cultures measured three ways, one sheet each: <em>{{ example.sheets.values()|join(', ') }}</em>
+      (HH 3_1 is left out: its PBS extract was only partly measured). Each button loads the file and reads the
+      sheet of its method; uploading the file yourself works the same way. Cultures from Zavřel et al. 2021, Monitoring
       fitness and productivity in cyanobacteria batch cultures, <em>Algal Research</em> 56: 102328
       (<a href="https://doi.org/10.1016/j.algal.2021.102328" target="_blank" rel="noopener">doi:10.1016/j.algal.2021.102328</a>).
-      The same cultures were measured three ways: whole cells (400–750 nm); methanol extracts, chlorophyll a and
+      Methods: whole cells, 400–750 nm; methanol extracts, chlorophyll a and
       carotenoids from A665, A470 and A720 (Zavřel et al. 2015, <em>Bio-protocol</em> 5(9): e1467,
       <a href="https://doi.org/10.21769/BioProtoc.1467" target="_blank" rel="noopener">doi:10.21769/BioProtoc.1467</a>);
       and phosphate-buffer (PBS) extracts, phycocyanin and allophycocyanin from A615, A652 and A720 (Zavřel et al.
@@ -400,11 +410,6 @@
       The extraction volumes of these examples were not recorded: amounts are computed for 1 mL of culture in 1 mL of
       solvent, as in the protocols, so the PC and APC amounts per culture are not to scale (ratios such as APC/PC are
       unaffected). Courtesy of T. Danišová, DoAB CzechGlobe.
-      <table class="table table-sm table-bordered abs-table mt-2 mb-0" style="width:auto">
-        <thead class="thead-light"><tr><th>Growth condition</th>{% for m, ex in examples.items() %}<th>{{ ex.label[:1]|upper ~ ex.label[1:] }}</th>{% endfor %}</tr></thead>
-        <tbody>{% for c in example_conditions %}{% set ci = loop.index0 %}<tr><td>{{ c|replace("CO2", "CO₂") }}</td>
-          {% for m, ex in examples.items() %}<td><a download href="{{ url_for('static', filename=ex.files[ci]) }}">&#11015; xlsx</a></td>{% endfor %}</tr>{% endfor %}</tbody>
-      </table>
       </div>
     </div>
   </div>
@@ -690,13 +695,12 @@
             <select id="abs-method" style="display:none" aria-hidden="true" tabindex="-1">
               <option value="nnls" selected>Fit with reference spectra</option>
               <option value="gaussian">Gaussian bands</option>
-              <option value="both">Both</option>
             </select>
             <div class="ojip-seg-ctrl" id="abs-method-btns" role="group" aria-label="Fitting method">
               <button type="button" class="btn btn-primary" data-method="nnls" aria-pressed="true" title="Sum of the in vivo spectra of the single pigments (shown below), scaled to match the measurement (non-negative least squares, NNLS). Recommended.">Reference spectra</button>
               <button type="button" class="btn btn-outline-primary" data-method="gaussian" aria-pressed="false" title="Bell-shaped bands per pigment: pigment shapes (from the reference spectra) or free bands">Gaussian bands</button>
-              <button type="button" class="btn btn-outline-primary" data-method="both" aria-pressed="false" title="Show both methods side by side in tables and export">Both</button>
             </div>
+            <span class="small text-muted" id="abs-method-hint" title="Switch the Method select of the sample view below to see the other fit; both are in the Excel export, and samples where they disagree are flagged">the other method is always computed too, for comparison</span>
           </div>
           <div class="d-flex align-items-center abs-gauss-only" style="gap:.4rem">
             <label class="small font-weight-bold mb-0" for="abs-band-mode">Gaussian model</label>
@@ -980,11 +984,7 @@
   window.ABS_PIGMENTATION = {{ pigmentation|tojson }};
   window.ABS_PIGMENTS = {{ pigments|tojson }};
   window.ABS_LIBRARY_NAMES = {{ library_options|tojson }};
-  window.ABS_EXAMPLES = {
-    {%- for m, ex in examples.items() %}
-    {{ m }}: [{% for f in ex.files %}"{{ url_for('static', filename=f) }}"{% if not loop.last %}, {% endif %}{% endfor %}]{% if not loop.last %},{% endif %}
-    {%- endfor %}
-  };
+  window.ABS_EXAMPLE_FILE = {{ url_for('static', filename=example.file)|tojson }};
 </script>
 <script src="{{ url_for('static', filename='js_export_common.js') }}"></script>
 <script src="{{ url_for('static', filename='js_absorption_spectra.js') }}"></script>

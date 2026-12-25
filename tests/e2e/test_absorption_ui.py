@@ -731,57 +731,59 @@ def test_organism_leads_the_batch_panel_and_sources_are_compact(abs_page):
     no_errors(page)
 
 
-@pytest.mark.parametrize("mode,n", [("whole", 11), ("chl_car", 11), ("pbs", 10)])
-def test_example_button_loads_the_exponential_phase(abs_page, mode, n):
-    """2026-12-25: the example button loads the exponential-phase cultures only (replicate_1; HL has two
-    replicates, the PBS extract of HH 3_1 is missing), cited to Zavrel et al. 2021 Algal Res 56: 102328."""
+@pytest.mark.parametrize("mode", ["whole", "chl_car", "pbs"])
+def test_example_button_loads_the_exponential_phase(abs_page, mode):
+    """2026-12-25: the example buttons load the exponential-phase cultures (replicate_1; HL has two
+    replicates), cited to Zavrel et al. 2021 Algal Res 56: 102328. Since the single-workbook change the same
+    ten cultures in every method (HH 3_1 left out: partial PBS extract); was 11 / 11 / 10."""
     page = abs_page
-    # one button per method since 2026-12-25 (was one button following step 3); it sets step 3 itself
-    btn, link = ("#abs-example-btn", "#abs-example-link") if mode == "whole" else (f"#abs-example-btn-{mode}", f"#abs-example-link-{mode}")
-    assert page.locator(link).get_attribute("href").endswith(".zip")    # four files per method since 2026-12-25
+    btn = "#abs-example-btn" if mode == "whole" else f"#abs-example-btn-{mode}"
+    assert page.locator("#abs-example-link").get_attribute("href").endswith(".xlsx")   # one workbook
     assert "10.1016/j.algal.2021.102328" in page.content()
     page.locator(btn).click()
     page.wait_for_function(f"ABS._state.results['{mode}'] !== undefined", timeout=60000)
     names = page.evaluate(f"Object.keys(ABS._state.results['{mode}'].samples)")
-    assert len(names) == n and all(x.endswith("_1") for x in names)
+    assert len(names) == 10 and all(x.endswith("_1") for x in names)
     assert {x.split()[0] for x in names} == {"HH", "HL", "LH", "LL"}
     no_errors(page)
 
 
 def test_each_method_has_its_own_example_button(abs_page):
-    """2026-12-25: whole cells, methanol extracts and PBS extracts each have a button and a download link; the
-    button sets step 3, the links do not change with it; the protocols are cited."""
+    """2026-12-25: whole cells, methanol extracts and PBS extracts each have a button; one download link (a
+    workbook with a sheet per method, was one zip per method); the button sets step 3; protocols cited."""
     page = abs_page
-    links = {m: page.locator(sel).get_attribute("href") for m, sel in
-             (("whole", "#abs-example-link"), ("chl_car", "#abs-example-link-chl_car"), ("pbs", "#abs-example-link-pbs"))}
     from urllib.parse import unquote
-    links = {m: unquote(v) for m, v in links.items()}
-    assert links["whole"].endswith("whole cells.zip") and links["chl_car"].endswith("methanol extracts.zip")
-    assert links["pbs"].endswith("PBS extracts.zip")
+    assert page.locator("a.abs-ex-dl").count() == 1
+    link = unquote(page.locator("#abs-example-link").get_attribute("href"))
+    assert link.endswith("Synechocystis example spectra.xlsx")
     html = page.content()
     assert "10.21769/BioProtoc.1467" in html and "10.3791/58076" in html
     page.locator("#abs-example-btn-pbs").click()
     page.wait_for_function("ABS._state.results.pbs !== undefined", timeout=60000)
     assert page.locator("#abs-mode-select").input_value() == "pbs"
-    assert unquote(page.locator("#abs-example-link").get_attribute("href")) == links["whole"]
     page.locator("#abs-example-btn-chl_car").click()
     page.wait_for_function("ABS._state.results.chl_car !== undefined", timeout=60000)
     assert page.locator("#abs-mode-select").input_value() == "chl_car"
+    # same cultures in both extracts (one workbook, a sheet each)
+    assert page.evaluate("Object.keys(ABS._state.results.pbs.samples).sort().join()") == \
+        page.evaluate("Object.keys(ABS._state.results.chl_car.samples).sort().join()")
     no_errors(page)
 
 
-def test_example_description_is_collapsed_and_lists_the_files(abs_page):
-    """2026-12-25: the example-data description is a collapsible (closed by default) with one file per growth
-    condition and method; file names say the condition (no 'izrael')."""
+def test_example_description_is_collapsed_and_names_the_workbook(abs_page):
+    """2026-12-25: the example-data description is a collapsible (closed by default); it links the single
+    workbook and names its sheets; no file name contains 'izrael'."""
     page = abs_page
     assert not page.locator("#abs-example-info").is_visible()
     page.locator("a[href='#abs-example-info']").click()
     page.wait_for_selector("#abs-example-info.show", timeout=5000)
-    assert "10.1016/j.algal.2021.102328" in page.locator("#abs-example-info").inner_html()
+    info = page.locator("#abs-example-info")
+    assert "10.1016/j.algal.2021.102328" in info.inner_html()
     hrefs = page.evaluate("Array.from(document.querySelectorAll('#abs-example-info a[download]')).map(a => decodeURIComponent(a.href))")
-    assert len(hrefs) == 12 and not any("izrael" in h.lower() for h in hrefs)
-    assert any(h.endswith("High light, high CO2 - whole cells.xlsx") for h in hrefs)
-    assert any(h.endswith("Low light, low CO2 - PBS extract.xlsx") for h in hrefs)
+    assert len(hrefs) == 1 and hrefs[0].endswith("Synechocystis example spectra.xlsx")
+    assert not any("izrael" in h.lower() for h in hrefs)
+    txt = info.text_content()
+    assert "Whole cells, Methanol extracts, PBS extracts" in txt and "HH 3_1" in txt
     no_errors(page)
 
 
@@ -799,4 +801,22 @@ def test_extract_results_link_the_paper_and_show_the_equation(abs_page, mode, do
     assert note.locator(f"a[href='https://doi.org/{doi}']").count() == 1
     units = page.locator("#abs-units-note").text_content()
     assert units.startswith("Equation: ") and formula in units
+    no_errors(page)
+
+
+def test_organism_box_is_dark_and_method_has_two_options(abs_page):
+    """2026-12-25 (developer): the organism choice is a dark box (stands out as the main choice); Method has
+    two options (Both removed) and says that the other method is always computed."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    bg = page.evaluate("getComputedStyle(document.querySelector('.abs-organism')).backgroundImage")
+    assert "linear-gradient" in bg
+    rgb = page.evaluate("getComputedStyle(document.querySelector('.abs-organism-label')).color")
+    assert rgb == "rgb(255, 255, 255)"
+    assert page.locator("#abs-method-btns button").count() == 2
+    assert page.locator("#abs-method-btns button[data-method='both']").count() == 0
+    assert "always computed" in page.locator("#abs-method-hint").text_content()
+    page.evaluate("ABS._state && document.querySelector('#abs-method-btns button[data-method=\"gaussian\"]').click()")
+    assert page.locator("#abs-method").input_value() == "gaussian"
     no_errors(page)

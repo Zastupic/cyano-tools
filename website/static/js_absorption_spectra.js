@@ -109,7 +109,10 @@ const ABS = (() => {
     updateAnalyzeBtn();
   }
 
+  // two methods; the other one is always computed too (cross-check). 'both' (removed 2026-12-25: it ran the same
+  // as 'nnls') may still come from saved settings
   function setMethod(m) {
+    if (m !== 'nnls' && m !== 'gaussian') m = 'nnls';
     $('abs-method').value = m;
     document.querySelectorAll('#abs-method-btns .btn').forEach(b => {
       const on = b.dataset.method === m;
@@ -304,14 +307,13 @@ const ABS = (() => {
     } catch (e) { showError(e.message); } finally { busy(false); }
   }
 
-  // the example files of one method (one per growth condition), as File objects
-  async function fetchExample(mode) {
-    return Promise.all([].concat(window.ABS_EXAMPLES[mode]).map(async url => {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error('Could not load the example files.');
-      const blob = await resp.blob();
-      return new File([blob], decodeURIComponent(url.split('/').pop()), { type: blob.type });
-    }));
+  // the example workbook (one sheet per method; the server reads the sheet of the posted mode), as a File
+  async function fetchExample() {
+    const url = window.ABS_EXAMPLE_FILE;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('Could not load the example file.');
+    const blob = await resp.blob();
+    return [new File([blob], decodeURIComponent(url.split('/').pop()), { type: blob.type })];
   }
 
   // one example button per method: it sets step 3 ("What did you measure?") and loads that method's example file
@@ -322,7 +324,7 @@ const ABS = (() => {
     showError(''); busy(true, LOAD_MSG);
     try {
       setFormat('table');
-      const files = await fetchExample(m);
+      const files = await fetchExample();
       const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); $('abs-files').files = dt.files;
       setFiles(dt.files);
       const res = await postForm(m, files, '');
@@ -1691,7 +1693,7 @@ const ABS = (() => {
     btn.disabled = true; showError(''); busy(true, FIT_MSG);
     try {
       for (const m of ['whole', 'chl_car', 'pbs']) {
-        const res = await postForm(m, await fetchExample(m), '');
+        const res = await postForm(m, await fetchExample(), '');
         accept(m, res, true);
       }
       st.mode = 'whole'; setMode('whole');

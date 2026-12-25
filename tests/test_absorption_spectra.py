@@ -586,3 +586,70 @@ def test_how_it_works_links_the_extract_papers(client):
     block = html[start:html.index("</p>", start)]
     assert 'href="https://doi.org/10.21769/BioProtoc.1467"' in block and 'href="https://doi.org/10.1083/jcb.58.2.419"' in block
     assert "Chl a = 12.9447 (A665 − A720)" in block and "PC = (A615 − 0.474 A652) / 5.34" in block
+
+
+# ---------------------------------------------------------------- example workbook (2026-12-25)
+def _xlsx(sheets):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name in sheets:
+        ws = wb.create_sheet(name)
+        ws.append(["nm", "S1"])
+        for w in range(400, 751, 10):
+            ws.append([w, 0.1])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_pick_sheet_reads_the_sheet_named_for_the_measurement():
+    from website.cyanospectra.parsing import pick_sheet
+    b = _xlsx(["Whole cells", "Methanol extracts", "PBS extracts", "About"])
+    assert [pick_sheet(b, k) for k in ("whole", "chl_car", "pbs")] == ["Whole cells", "Methanol extracts", "PBS extracts"]
+    assert pick_sheet(b, "auto") == 0 and pick_sheet(b, None) == 0          # auto-detect reads the first sheet
+    assert pick_sheet(_xlsx(["Sheet1", "Sheet2"]), "pbs") == 0               # no named sheet: the first, as before
+    assert pick_sheet(_xlsx(["Data"]), "chl_car") == 0
+    assert pick_sheet(b"nm\tS1\n400\t0.1\n", "pbs") == 0                     # text: no sheets
+
+
+def test_example_workbook_matches_the_calibration_data(tmp_path):
+    """The shipped workbook is what cyanospectra.examples builds from the calibration files: the same ten
+    exponential-phase cultures in each method sheet, values unchanged."""
+    import openpyxl
+    from website.cyanospectra import examples, parse_table
+    from website.cyanospectra.parsing import pick_sheet
+    shipped = os.path.join(ROOT, "website", "static", *A.example_files()["file"].split("/"))
+    rebuilt = tmp_path / "ex.xlsx"
+    rep = examples.build(rebuilt)
+    assert rep["samples"] == ["HH 1_1", "HH 2_1", "HL 1_1", "HL 2_1", "LH 1_1", "LH 2_1", "LH 3_1",
+                              "LL 1_1", "LL 2_1", "LL 3_1"]
+    a, b = openpyxl.load_workbook(shipped), openpyxl.load_workbook(rebuilt)
+    assert a.sheetnames == b.sheetnames == ["Whole cells", "Methanol extracts", "PBS extracts", "About"]
+    for name in examples.SHEETS.values():
+        assert list(a[name].values) == list(b[name].values)
+    raw = open(shipped, "rb").read()
+    for kind, f in FILES.items():
+        sp = parse_table(raw, sheet_name=pick_sheet(raw, kind))
+        full = parse_table(open(os.path.join(EX, f), "rb").read())
+        assert list(sp["samples"]) == rep["samples"] and list(sp["blanks"]) == ["Blank"]
+        for n in rep["samples"]:
+            np.testing.assert_allclose(sp["samples"][n], full["samples"][n], atol=1e-12)
+
+
+def test_workbook_upload_reads_the_sheet_of_the_chosen_method(client):
+    raw = open(os.path.join(ROOT, "website", "static", *A.example_files()["file"].split("/")), "rb").read()
+    for mode in ("chl_car", "pbs"):
+        j = _post(client, mode, [("example.xlsx", raw)]).get_json()
+        assert j["status"] == "ok" and j["mode"] == mode and not j["measurement_check"]["mismatch"]
+    j = _post(client, "auto", [("example.xlsx", raw)]).get_json()
+    assert j["mode"] == "whole"                                              # auto: first sheet
+
+
+def test_method_both_was_removed(client):
+    """2026-12-25 (developer): 'Both' ran the same as 'Reference spectra' (both methods always run); removed.
+    A saved 'both' falls back to the default."""
+    assert "both" not in A.METHODS and A.clean_settings({"method": "both"})["method"] == "nnls"
+    html = client.get("/absorption").get_data(as_text=True)
+    assert 'data-method="both"' not in html and '<option value="both">Both</option>' not in html
+    assert 'data-method="nnls"' in html and 'data-method="gaussian"' in html

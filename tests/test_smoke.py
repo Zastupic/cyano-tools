@@ -225,18 +225,19 @@ class TestPageRendering:
 
 
 class TestAbsorptionExponentialExamples:
-    """2026-12-25: the example buttons load the exponential-phase cultures, one file per growth condition."""
+    """2026-12-25: the example buttons load the exponential-phase cultures from one workbook (one sheet per
+    method, the same ten cultures in each; was one file per growth condition); the server reads the sheet of
+    the posted method."""
 
-    @pytest.mark.parametrize("mode,n", [("whole", 11), ("chl_car", 11), ("pbs", 10)])
-    def test_example_upload(self, client, mode, n):
+    @pytest.mark.parametrize("mode", ["whole", "chl_car", "pbs"])
+    def test_example_upload(self, client, mode):
         from website.absorption_spectra import example_files
-        ex = example_files()[mode]
-        paths = [os.path.join(ROOT, "website", "static", *f.split("/")) for f in ex["files"]]
-        assert len(paths) == 4 and all(os.path.isfile(p) for p in paths)
-        assert os.path.isfile(os.path.join(ROOT, "website", "static", *ex["zip"].split("/")))
-        resp = _upload_files(client, "/api/absorption_process", "files", paths, extra_fields={"mode": mode})
+        ex = example_files()
+        path = os.path.join(ROOT, "website", "static", *ex["file"].split("/"))
+        assert os.path.isfile(path) and path.endswith(".xlsx")
+        resp = _upload_files(client, "/api/absorption_process", "files", [path], extra_fields={"mode": mode})
         assert resp.status_code == 200, f"Absorption upload failed: {resp.data[:500]}"
         j = resp.get_json()
-        assert j["status"] == "ok" and j["mode"] == mode
-        assert len(j["samples"]) == n and all(s.endswith("_1") for s in j["samples"])
+        assert j["status"] == "ok" and j["mode"] == mode and not j["measurement_check"]["mismatch"]
+        assert len(j["samples"]) == 10 and all(s.endswith("_1") for s in j["samples"])
         assert {s.split()[0] for s in j["samples"]} == {"HH", "HL", "LH", "LL"}

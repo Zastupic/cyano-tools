@@ -36,12 +36,12 @@ MAX_UNC_N = 50
 MAX_UNC_WORK = 3000          # samples x draws per request
 MODES = ("whole", "chl_car", "pbs")
 LIBRARIES = ("synechocystis", "parametric", "green", "chromista", "red", "crypto", "farred")
-METHODS = ("gaussian", "nnls", "both")
+METHODS = ("gaussian", "nnls")   # "both" removed 2026-12-25 (developer): it ran the same as "nnls"
 # what each choice runs (first = the method shown by default). The reference-spectra fit (NNLS) is the
 # default (developer decision 2026-12-24: "offered as the default method of spectra fitting"); it is
 # the method the library was calibrated and cross-validated with. The other method always runs
 # alongside as the cross-check (METHOD_DISAGREEMENT).
-METHOD_RUNS = {"nnls": ["nnls", "gaussian"], "gaussian": ["gaussian", "nnls"], "both": ["nnls", "gaussian"]}
+METHOD_RUNS = {"nnls": ["nnls", "gaussian"], "gaussian": ["gaussian", "nnls"]}
 # organism pigmentation (as the 77 K tool's Chl / Chl+PC / Chl+PC+PE switch): pigments.PIGMENTATION
 PIGMENTATIONS = tuple(cs.pigments.PIGMENTATION)
 # Gaussian band model: 'shapes' = each pigment is its reference spectrum as tied Gaussians (amplitude,
@@ -64,19 +64,15 @@ LIBRARY_OPTIONS = (("synechocystis", "Cyanobacteria: Synechocystis PCC 6803 (\u0
                    ("chromista", "Algae with Chl c (\u00b5g mL\u207b\u00b9, approximate)", "algae with Chl c (approximate)"),
                    ("green", "Green algae / plants (\u00b5g mL\u207b\u00b9, approximate)", "green algae / plants (approximate)"),
                    ("parametric", "Generic bands (relative areas only)", "Generic bands"))
-# "Try with example data": exponential-phase cultures, one file per growth condition and method
-# (static/files/examples/absorption/); the button loads the four files of its method together
-EXAMPLE_DIR = "files/examples/absorption/"
-EXAMPLE_CONDITIONS = ("High light, high CO2", "High light, low CO2", "Low light, high CO2", "Low light, low CO2")
-EXAMPLE_METHODS = {"whole": ("whole cells", "whole cells"), "chl_car": ("methanol extract", "methanol extracts"),
-                   "pbs": ("PBS extract", "PBS extracts")}
+# "Try with example data": one workbook, the same exponential-phase cultures measured three ways, one sheet
+# per method (built by cyanospectra.examples). Each button uploads it with its method; the server reads the
+# sheet named for the method (parsing.pick_sheet), as it does for any user workbook laid out the same way.
+EXAMPLE_FILE = "files/examples/absorption/" + cs.examples.FILENAME
 
 
 def example_files() -> dict:
-    """{mode: {'label', 'files': [static paths], 'zip': static path}} for the example buttons and their links."""
-    return {m: {"label": plural, "files": [f"{EXAMPLE_DIR}{c} - {one}.xlsx" for c in EXAMPLE_CONDITIONS],
-                "zip": f"{EXAMPLE_DIR}Synechocystis example - {plural}.zip"}
-            for m, (one, plural) in EXAMPLE_METHODS.items()}
+    """{'file': static path, 'sheets': {mode: sheet name}} for the example buttons and the download link."""
+    return {"file": EXAMPLE_FILE, "sheets": dict(cs.examples.SHEETS)}
 
 
 _CAL = ("The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were "
@@ -278,7 +274,7 @@ def _r(a, digits=6):
 
 
 # --------------------------------------------------------------------------- parsing (uploads)
-def _parse_upload(name: str, raw: bytes) -> dict:
+def _parse_upload(name: str, raw: bytes, kind: str | None = None) -> dict:
     ext = os.path.splitext(name)[1].lower()
     if ext not in ALLOWED_EXT:
         raise InputError(f"{name}: unsupported file type (use .xlsx, .xls, .csv, .txt, .tsv)")
@@ -286,7 +282,8 @@ def _parse_upload(name: str, raw: bytes) -> dict:
         raise InputError(f"{name}: file larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     if ext in (".xlsx", ".xls", ".xlsm") and not cs.parsing.is_excel_bytes(raw):
         raise InputError(f"{name}: not a valid Excel file")
-    sp = cs.parse_table(raw)            # bytes only: never a path
+    # a workbook with one sheet per measurement type: read the sheet named for this type
+    sp = cs.parse_table(raw, sheet_name=cs.parsing.pick_sheet(raw, kind))   # bytes only: never a path
     stem = _clean_name(os.path.splitext(name)[0])
     # one generic column (e.g. Shimadzu 'Abs.' without a title): name it after the file
     if len(sp["samples"]) == 1:
@@ -301,8 +298,8 @@ def _parse_upload(name: str, raw: bytes) -> dict:
     return sp
 
 
-def parse_request_spectra() -> dict:
-    """Spectra from multipart files and/or pasted text, merged onto one grid."""
+def parse_request_spectra(kind: str | None = None) -> dict:
+    """Spectra from multipart files and/or pasted text, merged onto one grid (kind picks the workbook sheet)."""
     files = [f for f in request.files.getlist("files") if f and f.filename]
     text = request.form.get("text", "")
     if not files and not text.strip():
@@ -313,7 +310,7 @@ def parse_request_spectra() -> dict:
     for f in files:
         name = os.path.basename(f.filename)
         try:
-            sp = _parse_upload(name, f.read())
+            sp = _parse_upload(name, f.read(), kind)
         except InputError:
             raise
         except ValueError as e:
@@ -986,7 +983,7 @@ def absorption_page():
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),
                            pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
-                           examples=example_files(), example_conditions=EXAMPLE_CONDITIONS,
+                           example=example_files(),
                            extract_equations={k: extracts.equation_info(k, turbidity_nm=TURBIDITY[DEFAULTS["turbidity"]])
                                               for k in ("chl_car", "pbs")})
 
@@ -1063,7 +1060,7 @@ def absorption_process():
             raise InputError("unknown mode")
         settings = clean_settings(_json_field("settings"))
         sample_settings = _sample_settings(_json_field("sample_settings"))
-        sp = parse_request_spectra()
+        sp = parse_request_spectra(mode)
         if len(sp["samples"]) > MAX_SAMPLES:
             raise InputError(f"At most {MAX_SAMPLES} samples per analysis.")
         auto = mode == "auto"
