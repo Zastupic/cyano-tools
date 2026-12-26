@@ -1,0 +1,841 @@
+{
+ "dataset": "Izrael: Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells, methanol and PBS extracts of the same cultures; growth phases _1 and _2 (phase _3 not used: saturated extracts)",
+ "fit_range_nm": [
+  400.0,
+  750.0
+ ],
+ "excluded_samples": [
+  "HH 3_2"
+ ],
+ "library_version": "2.1.0",
+ "basis": "cross-validated: each phase fitted with the library calibrated on the other phase",
+ "whole_units": "ug/mL of the measured suspension, 1 cm (dilution of the whole-cell samples not recorded)",
+ "extract_units": "ug/mL culture, protocol volumes (PBS extraction volumes not recorded)",
+ "amplitude_factor_car": 0.522395323411305,
+ "points": [
+  {
+   "sample": "LL 1_2",
+   "phase": "2",
+   "condition": "LL",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 1.194,
+    "Car": 0.41783,
+    "PC": 9.3878,
+    "APC": 2.7956
+   },
+   "extract": {
+    "Chl": 5.4368,
+    "Car": 1.7396,
+    "PC": 332.92,
+    "APC": 65.661
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.34993,
+    "APC/PC": 0.29779,
+    "PC/Chl": 7.8622,
+    "PBS/Chl": 10.204
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.31997,
+    "APC/PC": 0.19723,
+    "PC/Chl": 61.235,
+    "PBS/Chl": 73.313
+   }
+  },
+  {
+   "sample": "LL 2_2",
+   "phase": "2",
+   "condition": "LL",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 1.0121,
+    "Car": 0.36236,
+    "PC": 7.9421,
+    "APC": 2.3862
+   },
+   "extract": {
+    "Chl": 6.1228,
+    "Car": 2.0972,
+    "PC": 385.89,
+    "APC": 83.678
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.35803,
+    "APC/PC": 0.30044,
+    "PC/Chl": 7.8472,
+    "PBS/Chl": 10.205
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.34253,
+    "APC/PC": 0.21684,
+    "PC/Chl": 63.025,
+    "PBS/Chl": 76.691
+   }
+  },
+  {
+   "sample": "LL 3_2",
+   "phase": "2",
+   "condition": "LL",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 1.0675,
+    "Car": 0.3902,
+    "PC": 8.418,
+    "APC": 2.5805
+   },
+   "extract": {
+    "Chl": 3.2621,
+    "Car": 1.1478,
+    "PC": 200.27,
+    "APC": 37.584
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.36554,
+    "APC/PC": 0.30654,
+    "PC/Chl": 7.886,
+    "PBS/Chl": 10.303
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.35187,
+    "APC/PC": 0.18767,
+    "PC/Chl": 61.393,
+    "PBS/Chl": 72.915
+   }
+  },
+  {
+   "sample": "LH 1_2",
+   "phase": "2",
+   "condition": "LH",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 0.74378,
+    "Car": 0.18498,
+    "PC": 6.4844,
+    "APC": 1.9053
+   },
+   "extract": {
+    "Chl": 5.0225,
+    "Car": 1.1703,
+    "PC": 375.37,
+    "APC": 88.275
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.24871,
+    "APC/PC": 0.29383,
+    "PC/Chl": 8.7182,
+    "PBS/Chl": 11.28
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.23301,
+    "APC/PC": 0.23517,
+    "PC/Chl": 74.737,
+    "PBS/Chl": 92.313
+   }
+  },
+  {
+   "sample": "LH 2_2",
+   "phase": "2",
+   "condition": "LH",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 1.0499,
+    "Car": 0.26836,
+    "PC": 8.9531,
+    "APC": 2.754
+   },
+   "extract": {
+    "Chl": 7.9739,
+    "Car": 1.8878,
+    "PC": 588.3,
+    "APC": 140.81
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.25559,
+    "APC/PC": 0.30761,
+    "PC/Chl": 8.5272,
+    "PBS/Chl": 11.15
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.23674,
+    "APC/PC": 0.23934,
+    "PC/Chl": 73.778,
+    "PBS/Chl": 91.436
+   }
+  },
+  {
+   "sample": "LH 3_2",
+   "phase": "2",
+   "condition": "LH",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 1.0379,
+    "Car": 0.23351,
+    "PC": 9.5482,
+    "APC": 3.053
+   },
+   "extract": {
+    "Chl": 6.6924,
+    "Car": 1.4881,
+    "PC": 455.06,
+    "APC": 135.7
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.22497,
+    "APC/PC": 0.31974,
+    "PC/Chl": 9.1993,
+    "PBS/Chl": 12.141
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.22235,
+    "APC/PC": 0.29821,
+    "PC/Chl": 67.996,
+    "PBS/Chl": 88.273
+   }
+  },
+  {
+   "sample": "HL 1_2",
+   "phase": "2",
+   "condition": "HL",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 0.64626,
+    "Car": 0.38338,
+    "PC": 6.109,
+    "APC": 2.1912
+   },
+   "extract": {
+    "Chl": 2.2524,
+    "Car": 1.3012
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.59323,
+    "APC/PC": 0.35869,
+    "PC/Chl": 9.4528,
+    "PBS/Chl": 12.843
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.57769
+   }
+  },
+  {
+   "sample": "HL 2_2",
+   "phase": "2",
+   "condition": "HL",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 0.65586,
+    "Car": 0.35924,
+    "PC": 6.0082,
+    "APC": 2.0882
+   },
+   "extract": {
+    "Chl": 2.8737,
+    "Car": 1.5691,
+    "PC": 229.6,
+    "APC": 45.529
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.54774,
+    "APC/PC": 0.34756,
+    "PC/Chl": 9.1608,
+    "PBS/Chl": 12.345
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.54603,
+    "APC/PC": 0.1983,
+    "PC/Chl": 79.895,
+    "PBS/Chl": 95.738
+   }
+  },
+  {
+   "sample": "HH 1_2",
+   "phase": "2",
+   "condition": "HH",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 0.74942,
+    "Car": 0.33412,
+    "PC": 5.5752,
+    "APC": 2.0075
+   },
+   "extract": {
+    "Chl": 5.1132,
+    "Car": 2.4044,
+    "PC": 350.15,
+    "APC": 99.269
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.44584,
+    "APC/PC": 0.36007,
+    "PC/Chl": 7.4394,
+    "PBS/Chl": 10.118
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.47024,
+    "APC/PC": 0.28351,
+    "PC/Chl": 68.48,
+    "PBS/Chl": 87.894
+   }
+  },
+  {
+   "sample": "HH 2_2",
+   "phase": "2",
+   "condition": "HH",
+   "fold": "calibrate_1_test_2",
+   "whole": {
+    "Chl": 0.67867,
+    "Car": 0.30285,
+    "PC": 4.851,
+    "APC": 2.0655
+   },
+   "extract": {
+    "Chl": 4.7248,
+    "Car": 2.3642,
+    "PC": 312.7,
+    "APC": 90.617
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.44624,
+    "APC/PC": 0.42579,
+    "PC/Chl": 7.1477,
+    "PBS/Chl": 10.191
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.50038,
+    "APC/PC": 0.28979,
+    "PC/Chl": 66.183,
+    "PBS/Chl": 85.362
+   }
+  },
+  {
+   "sample": "LL 1_1",
+   "phase": "1",
+   "condition": "LL",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 1.0864,
+    "Car": 0.29236,
+    "PC": 9.0766,
+    "APC": 3.0919
+   },
+   "extract": {
+    "Chl": 2.0582,
+    "Car": 0.55707,
+    "PC": 119.33,
+    "APC": 23.192
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.2691,
+    "APC/PC": 0.34064,
+    "PC/Chl": 8.3545,
+    "PBS/Chl": 11.2
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.27066,
+    "APC/PC": 0.19435,
+    "PC/Chl": 57.978,
+    "PBS/Chl": 69.246
+   }
+  },
+  {
+   "sample": "LL 2_1",
+   "phase": "1",
+   "condition": "LL",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.91988,
+    "Car": 0.22257,
+    "PC": 7.318,
+    "APC": 2.5772
+   },
+   "extract": {
+    "Chl": 1.877,
+    "Car": 0.54132,
+    "PC": 109.75,
+    "APC": 17.49
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.24195,
+    "APC/PC": 0.35218,
+    "PC/Chl": 7.9554,
+    "PBS/Chl": 10.757
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.2884,
+    "APC/PC": 0.15936,
+    "PC/Chl": 58.473,
+    "PBS/Chl": 67.792
+   }
+  },
+  {
+   "sample": "LL 3_1",
+   "phase": "1",
+   "condition": "LL",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.71259,
+    "Car": 0.19593,
+    "PC": 5.8091,
+    "APC": 2.1165
+   },
+   "extract": {
+    "Chl": 1.3592,
+    "Car": 0.35798,
+    "PC": 55.947,
+    "APC": 6.5635
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.27496,
+    "APC/PC": 0.36434,
+    "PC/Chl": 8.1521,
+    "PBS/Chl": 11.122
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.26337,
+    "APC/PC": 0.11732,
+    "PC/Chl": 41.162,
+    "PBS/Chl": 45.991
+   }
+  },
+  {
+   "sample": "LH 1_1",
+   "phase": "1",
+   "condition": "LH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.84332,
+    "Car": 0.22524,
+    "PC": 8.0158,
+    "APC": 2.5063
+   },
+   "extract": {
+    "Chl": 1.4498,
+    "Car": 0.38848,
+    "PC": 137.59,
+    "APC": 26.114
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.26708,
+    "APC/PC": 0.31267,
+    "PC/Chl": 9.505,
+    "PBS/Chl": 12.477
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.26795,
+    "APC/PC": 0.18979,
+    "PC/Chl": 94.904,
+    "PBS/Chl": 112.92
+   }
+  },
+  {
+   "sample": "LH 2_1",
+   "phase": "1",
+   "condition": "LH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.97462,
+    "Car": 0.24959,
+    "PC": 9.7995,
+    "APC": 3.3064
+   },
+   "extract": {
+    "Chl": 1.5922,
+    "Car": 0.44998,
+    "PC": 134.45,
+    "APC": 24.852
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.25609,
+    "APC/PC": 0.33741,
+    "PC/Chl": 10.055,
+    "PBS/Chl": 13.447
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.28262,
+    "APC/PC": 0.18484,
+    "PC/Chl": 84.442,
+    "PBS/Chl": 100.05
+   }
+  },
+  {
+   "sample": "LH 3_1",
+   "phase": "1",
+   "condition": "LH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.83406,
+    "Car": 0.18745,
+    "PC": 8.5442,
+    "APC": 2.6795
+   },
+   "extract": {
+    "Chl": 1.5922,
+    "Car": 0.37759,
+    "PC": 129.07,
+    "APC": 24.432
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.22474,
+    "APC/PC": 0.3136,
+    "PC/Chl": 10.244,
+    "PBS/Chl": 13.457
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.23715,
+    "APC/PC": 0.1893,
+    "PC/Chl": 81.063,
+    "PBS/Chl": 96.408
+   }
+  },
+  {
+   "sample": "HL 1_1",
+   "phase": "1",
+   "condition": "HL",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.73616,
+    "Car": 0.30335,
+    "PC": 6.5004,
+    "APC": 2.2478
+   },
+   "extract": {
+    "Chl": 1.0097,
+    "Car": 0.42132,
+    "PC": 55.918,
+    "APC": 5.5073
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.41207,
+    "APC/PC": 0.3458,
+    "PC/Chl": 8.8301,
+    "PBS/Chl": 11.884
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.41728,
+    "APC/PC": 0.098489,
+    "PC/Chl": 55.381,
+    "PBS/Chl": 60.836
+   }
+  },
+  {
+   "sample": "HL 2_1",
+   "phase": "1",
+   "condition": "HL",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.86845,
+    "Car": 0.35476,
+    "PC": 7.8641,
+    "APC": 2.661
+   },
+   "extract": {
+    "Chl": 1.2427,
+    "Car": 0.52238,
+    "PC": 80.18,
+    "APC": 10.839
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.4085,
+    "APC/PC": 0.33837,
+    "PC/Chl": 9.0554,
+    "PBS/Chl": 12.119
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.42036,
+    "APC/PC": 0.13518,
+    "PC/Chl": 64.521,
+    "PBS/Chl": 73.243
+   }
+  },
+  {
+   "sample": "HH 1_1",
+   "phase": "1",
+   "condition": "HH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.52114,
+    "Car": 0.20098,
+    "PC": 4.5693,
+    "APC": 1.9066
+   },
+   "extract": {
+    "Chl": 1.0226,
+    "Car": 0.46188,
+    "PC": 96.999,
+    "APC": 22.93
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.38565,
+    "APC/PC": 0.41727,
+    "PC/Chl": 8.7678,
+    "PBS/Chl": 12.426
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.45166,
+    "APC/PC": 0.23639,
+    "PC/Chl": 94.852,
+    "PBS/Chl": 117.27
+   }
+  },
+  {
+   "sample": "HH 2_1",
+   "phase": "1",
+   "condition": "HH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.53172,
+    "Car": 0.22082,
+    "PC": 4.4094,
+    "APC": 1.8409
+   },
+   "extract": {
+    "Chl": 1.0874,
+    "Car": 0.53344,
+    "PC": 136.39,
+    "APC": 33.638
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.4153,
+    "APC/PC": 0.4175,
+    "PC/Chl": 8.2928,
+    "PBS/Chl": 11.755
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.49058,
+    "APC/PC": 0.24663,
+    "PC/Chl": 125.43,
+    "PBS/Chl": 156.37
+   }
+  },
+  {
+   "sample": "HH 3_1",
+   "phase": "1",
+   "condition": "HH",
+   "fold": "calibrate_2_test_1",
+   "whole": {
+    "Chl": 0.62117,
+    "Car": 0.26073,
+    "PC": 5.1784,
+    "APC": 1.9585
+   },
+   "extract": {
+    "Chl": 1.5663,
+    "Car": 0.72634
+   },
+   "ratios_whole": {
+    "Car/Chl": 0.41974,
+    "APC/PC": 0.37821,
+    "PC/Chl": 8.3366,
+    "PBS/Chl": 11.49
+   },
+   "ratios_extract": {
+    "Car/Chl": 0.46372
+   }
+  }
+ ],
+ "ratio_stats": {
+  "Car/Chl": {
+   "folds": {
+    "calibrate_1_test_2": {
+     "n": 10,
+     "pearson_r": 0.9840443357312414,
+     "median_ratio_wholecell_to_extract": 1.0328794531368484,
+     "median_abs_rel_error": 0.04857503341281803,
+     "slope_through_origin": 0.9998527765519177
+    },
+    "calibrate_2_test_1": {
+     "n": 11,
+     "pearson_r": 0.9635605415691575,
+     "median_ratio_wholecell_to_extract": 0.9476879169088689,
+     "median_abs_rel_error": 0.05231208309113114,
+     "slope_through_origin": 0.9198603510412764
+    }
+   },
+   "pooled": {
+    "n": 21,
+    "pearson_r": 0.9652826883018639,
+    "median_ratio_wholecell_to_extract": 0.9942363112391931,
+    "median_abs_rel_error": 0.05188839741408638,
+    "slope_through_origin": 0.9619840580863965
+   }
+  },
+  "APC/PC": {
+   "folds": {
+    "calibrate_1_test_2": {
+     "n": 9,
+     "pearson_r": 0.559380943262656,
+     "median_ratio_wholecell_to_extract": 1.385525173171216,
+     "median_abs_rel_error": 0.3855251731712159,
+     "slope_through_origin": 1.3563170973273384
+    },
+    "calibrate_2_test_1": {
+     "n": 10,
+     "pearson_r": 0.4700302306650931,
+     "median_ratio_wholecell_to_extract": 1.7952634339855997,
+     "median_abs_rel_error": 0.7952634339855997,
+     "slope_through_origin": 1.9153907984332286
+    }
+   },
+   "pooled": {
+    "n": 19,
+    "pearson_r": 0.2023338374285316,
+    "median_ratio_wholecell_to_extract": 1.6566296883254095,
+    "median_abs_rel_error": 0.6566296883254094,
+    "slope_through_origin": 1.570813451085189
+   }
+  },
+  "PC/Chl": {
+   "folds": {
+    "calibrate_1_test_2": {
+     "n": 9,
+     "pearson_r": 0.6428649406774882,
+     "median_ratio_wholecell_to_extract": 0.11665124053195862,
+     "median_abs_rel_error": 0.8833487594680414,
+     "slope_through_origin": 0.11927802831407869
+    },
+    "calibrate_2_test_1": {
+     "n": 10,
+     "pearson_r": 0.2660206271853532,
+     "median_ratio_wholecell_to_extract": 0.13121233446284486,
+     "median_abs_rel_error": 0.8687876655371551,
+     "slope_through_origin": 0.1078777772855256
+    }
+   },
+   "pooled": {
+    "n": 19,
+    "pearson_r": 0.3480468934870128,
+    "median_ratio_wholecell_to_extract": 0.124509321697739,
+    "median_abs_rel_error": 0.875490678302261,
+    "slope_through_origin": 0.11247039591780456
+   }
+  },
+  "PBS/Chl": {
+   "folds": {
+    "calibrate_1_test_2": {
+     "n": 9,
+     "pearson_r": 0.7050611477572615,
+     "median_ratio_wholecell_to_extract": 0.12894305309873072,
+     "median_abs_rel_error": 0.8710569469012693,
+     "slope_through_origin": 0.12771219141087797
+    },
+    "calibrate_2_test_1": {
+     "n": 10,
+     "pearson_r": 0.41824874381407795,
+     "median_ratio_wholecell_to_extract": 0.14913031175294195,
+     "median_abs_rel_error": 0.8508696882470581,
+     "slope_through_origin": 0.12081867197218768
+    }
+   },
+   "pooled": {
+    "n": 19,
+    "pearson_r": 0.39975942972609313,
+    "median_ratio_wholecell_to_extract": 0.13440279860069965,
+    "median_abs_rel_error": 0.8655972013993003,
+    "slope_through_origin": 0.1237040992278823
+   }
+  }
+ },
+ "absolute_stats": {
+  "Chl": {
+   "pooled": {
+    "n": 21,
+    "pearson_r": 0.49056237859571,
+    "median_ratio_wholecell_to_extract": 0.39658430696546,
+    "median_abs_rel_error": 0.60341569303454,
+    "slope_through_origin": 0.19704264984757341
+   },
+   "by_phase": {
+    "1": {
+     "n": 11,
+     "pearson_r": 0.7648852886735376,
+     "median_ratio_wholecell_to_extract": 0.5242716303708064,
+     "median_abs_rel_error": 0.4757283696291937,
+     "slope_through_origin": 0.5386337317315084
+    },
+    "2": {
+     "n": 10,
+     "pearson_r": 0.5719065314631762,
+     "median_ratio_wholecell_to_extract": 0.16019327804031636,
+     "median_abs_rel_error": 0.8398067219596836,
+     "slope_through_origin": 0.16699192358871426
+    }
+   }
+  },
+  "Car": {
+   "pooled": {
+    "n": 21,
+    "pearson_r": 0.524383211041632,
+    "median_ratio_wholecell_to_extract": 0.3589641214858056,
+    "median_abs_rel_error": 0.6410358785141944,
+    "slope_through_origin": 0.20294790196048915
+   },
+   "by_phase": {
+    "1": {
+     "n": 11,
+     "pearson_r": 0.36745138962882146,
+     "median_ratio_wholecell_to_extract": 0.5248173479095984,
+     "median_abs_rel_error": 0.4751826520904015,
+     "slope_through_origin": 0.4946511446658477
+    },
+    "2": {
+     "n": 10,
+     "pearson_r": 0.09460080233392572,
+     "median_ratio_wholecell_to_extract": 0.16542239666927153,
+     "median_abs_rel_error": 0.8345776033307285,
+     "slope_through_origin": 0.17784660758194396
+    }
+   }
+  },
+  "PC": {
+   "pooled": {
+    "n": 19,
+    "pearson_r": 0.24244651387120908,
+    "median_ratio_wholecell_to_extract": 0.042033255105607424,
+    "median_abs_rel_error": 0.9579667448943925,
+    "slope_through_origin": 0.02345193359056594
+   },
+   "by_phase": {
+    "1": {
+     "n": 10,
+     "pearson_r": 0.34524718538544746,
+     "median_ratio_wholecell_to_extract": 0.06978232332687545,
+     "median_abs_rel_error": 0.9302176766731245,
+     "slope_through_origin": 0.06442813503986305
+    },
+    "2": {
+     "n": 9,
+     "pearson_r": 0.4051499501004827,
+     "median_ratio_wholecell_to_extract": 0.020581253725154836,
+     "median_abs_rel_error": 0.9794187462748452,
+     "slope_through_origin": 0.019550143081498286
+    }
+   }
+  },
+  "APC": {
+   "pooled": {
+    "n": 19,
+    "pearson_r": 0.04185259646276297,
+    "median_ratio_wholecell_to_extract": 0.06865953597275436,
+    "median_abs_rel_error": 0.9313404640272456,
+    "slope_through_origin": 0.02901804414844783
+   },
+   "by_phase": {
+    "1": {
+     "n": 10,
+     "pearson_r": 0.0760524776700624,
+     "median_ratio_wholecell_to_extract": 0.13318057075187628,
+     "median_abs_rel_error": 0.8668194292481237,
+     "slope_through_origin": 0.10692598677894469
+    },
+    "2": {
+     "n": 9,
+     "pearson_r": 0.34163614488062344,
+     "median_ratio_wholecell_to_extract": 0.022793736274650454,
+     "median_abs_rel_error": 0.9772062637253496,
+     "slope_through_origin": 0.024487232866663013
+    }
+   }
+  }
+ }
+}

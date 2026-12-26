@@ -3,6 +3,7 @@
     python -m website.cyanospectra.build_reference            # calibrate, validate, write JSON
     python -m website.cyanospectra.build_reference --check    # validate the shipped JSON only
     python -m website.cyanospectra.build_reference --extend   # add the approximate spectra (PE; green set)
+    python -m website.cyanospectra.build_reference --points   # per-sample points of the page's calibration plots
 
 Calibration data: the Izrael dataset (Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells,
 methanol extracts, PBS extracts; T. Danisova), all three growth phases, kept in
@@ -69,14 +70,16 @@ def load_dataset() -> dict:
     sp = {k: parse_table((EXAMPLES / f).read_bytes()) for k, f in FILES.items()}
     cc = extracts.analyze_extracts(sp["chl_car"], "chl_car")["samples"]
     pb = extracts.analyze_extracts(sp["pbs"], "pbs")["samples"]
-    ref = {}
+    ref, conc = {}, {}
     for n in sp["whole"]["samples"]:
         if n not in cc:
             continue
         chl, car = cc[n]["culture"]["Chl a"], cc[n]["culture"]["Car"]
+        conc[n] = {"Chl": chl, "Car": car}
         r = {"Car/Chl": car / chl if chl > 0 else math.nan}
         if n in pb:
             pc, apc = pb[n]["culture"]["PC"], pb[n]["culture"]["APC"]
+            conc[n].update({"PC": pc, "APC": apc})
             r.update({"APC/PC": apc / pc if pc > 0 else math.nan, "PC/Chl": pc / chl if chl > 0 else math.nan,
                       "PBS/Chl": (pc + apc) / chl if chl > 0 else math.nan})
         ref[n] = r
@@ -86,7 +89,7 @@ def load_dataset() -> dict:
     shifted = sorted({f["sample"] for f in run_qc(sp["whole"], chl_peak_range=CHL_PEAK_RANGE)
                       if f["code"] == "PEAK_POSITION"})
     return {"wl": wl[m], "samples": {n: y[m] for n, y in sp["whole"]["samples"].items() if n not in shifted},
-            "extract_ratios": ref, "excluded": shifted}
+            "extract_ratios": ref, "extract_conc": conc, "excluded": shifted}
 
 
 def phase(name: str) -> str:
@@ -180,18 +183,77 @@ def calibrate_full(wl, samples, extract_ratios, seed=0, maxiter=60) -> dict:
 
 
 # --------------------------------------------------------------------------- validation
+def agreement(pairs) -> dict | None:
+    """Whole-cell (a) vs extract (b) pairs -> n, Pearson r, median a/b, median |a-b|/b, slope through the origin.
+    One function for the validation report, the calibration plots and the algae check."""
+    pairs = [(a, b) for a, b in pairs if a is not None and b is not None and np.isfinite(a) and np.isfinite(b)]
+    if len(pairs) < 3:
+        return None
+    a, b = np.array(pairs, dtype=float).T
+    return {"n": len(pairs), "pearson_r": float(np.corrcoef(a, b)[0, 1]),
+            "median_ratio_wholecell_to_extract": float(np.median(a / b)),
+            "median_abs_rel_error": float(np.median(np.abs(a - b) / b)),
+            "slope_through_origin": float(np.dot(a, b) / np.dot(b, b))}
+
+
 def compare(fits: dict, extract_ratios: dict) -> dict:
     out = {}
     for r in RATIOS:
-        pairs = [(fits[n]["ratios"].get(r), extract_ratios[n].get(r)) for n in fits if n in extract_ratios]
-        pairs = [(a, b) for a, b in pairs if a is not None and b is not None and np.isfinite(a) and np.isfinite(b)]
-        if len(pairs) < 3:
-            continue
-        a, b = np.array(pairs).T
-        out[r] = {"n": len(pairs), "pearson_r": float(np.corrcoef(a, b)[0, 1]),
-                  "median_ratio_wholecell_to_extract": float(np.median(a / b)),
-                  "median_abs_rel_error": float(np.median(np.abs(a - b) / b)),
-                  "slope_through_origin": float(np.dot(a, b) / np.dot(b, b))}
+        st = agreement([(fits[n]["ratios"].get(r), extract_ratios[n].get(r)) for n in fits if n in extract_ratios])
+        if st:
+            out[r] = st
+    return out
+
+
+# --------------------------------------------------------------------------- calibration plots
+POINTS_PATH = LIBRARIES["synechocystis"].with_name("reference_library_synechocystis.calibration_points.json")
+
+
+def _sig(x, digits=5):
+    return None if x is None or not np.isfinite(x) else float(f"{x:.{digits}g}")
+
+
+def calibration_points(write=True) -> dict:
+    """Per-sample points behind the validation table, for the page's calibration plots.
+
+    Whole-cell values are the cross-validated predictions (each phase fitted with the library calibrated on
+    the other phase, parameters from the validation report), so the plots show exactly what the table
+    summarises. Extract values are per mL culture with the protocol volumes (the PBS volumes of this dataset
+    are not recorded: PC and APC are off in scale)."""
+    d = load_dataset()
+    rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+    ext_r, ext_c = d["extract_ratios"], d["extract_conc"]
+    points, ratio_stats = [], {r: {"folds": {}} for r in RATIOS}
+    for fold, f in rep["cross_validation"].items():
+        test = fold.rsplit("_", 1)[-1]
+        S = {n: y for n, y in d["samples"].items() if phase(n) == test and n in ext_r}
+        fits = _fit_all(make_library(f["params"], amplitude=f["amplitude"]), d["wl"], S)
+        for r, v in compare(fits, ext_r).items():
+            ratio_stats[r]["folds"][fold] = v
+        for n, ft in fits.items():
+            points.append({"sample": n, "phase": test, "condition": n.split()[0], "fold": fold,
+                           "whole": {p: _sig(ft["pigments"][p]["conc"]) for p in CAL_PIGMENTS},
+                           "extract": {p: _sig(v) for p, v in ext_c[n].items()},
+                           "ratios_whole": {r: _sig(ft["ratios"].get(r)) for r in RATIOS},
+                           "ratios_extract": {r: _sig(v) for r, v in ext_r[n].items()}})
+    for r in RATIOS:
+        ratio_stats[r]["pooled"] = agreement([(p["ratios_whole"].get(r), p["ratios_extract"].get(r)) for p in points])
+    abs_stats = {}
+    for pig in CAL_PIGMENTS:
+        pair = lambda q: (q["whole"].get(pig), q["extract"].get(pig))     # noqa: E731
+        abs_stats[pig] = {"pooled": agreement([pair(q) for q in points]),
+                          "by_phase": {ph: agreement([pair(q) for q in points if q["phase"] == ph]) for ph in ("1", "2")}}
+    out = {"dataset": "Izrael: Synechocystis sp. PCC 6803 WT, integrating sphere; whole cells, methanol and PBS "
+                      "extracts of the same cultures; growth phases _1 and _2 (phase _3 not used: saturated extracts)",
+           "fit_range_nm": list(FIT_RANGE), "excluded_samples": d["excluded"],
+           "library_version": get_library("synechocystis").version,
+           "basis": "cross-validated: each phase fitted with the library calibrated on the other phase",
+           "whole_units": "ug/mL of the measured suspension, 1 cm (dilution of the whole-cell samples not recorded)",
+           "extract_units": "ug/mL culture, protocol volumes (PBS extraction volumes not recorded)",
+           "amplitude_factor_car": rep["final"]["amplitude"].get("Car"),
+           "points": points, "ratio_stats": ratio_stats, "absolute_stats": abs_stats}
+    if write:
+        POINTS_PATH.write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out
 
 
@@ -240,6 +302,7 @@ def run(write=True, seed=0, maxiter=60) -> dict:
         from .reference import _cache
         _cache.pop("synechocystis", None)
         extend(write=True)              # re-add the approximate extras on top of the new calibration
+        calibration_points(write=True)  # the per-sample points of the page's calibration plots
     return report
 
 
@@ -339,6 +402,8 @@ def main(argv=None):
                     help="convert the Clementson & Wojtasiewicz 2019b Excel files into data/validation_cw2019b.json")
     ap.add_argument("--validate-algae", action="store_true",
                     help="fit the Clementson & Wojtasiewicz cultures and compare with HPLC (writes the .report.json)")
+    ap.add_argument("--points", action="store_true",
+                    help="write the per-sample calibration points (page plots) from the shipped validation report")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--maxiter", type=int, default=60)
     a = ap.parse_args(argv)
@@ -351,6 +416,8 @@ def main(argv=None):
         rep = algae.validate_cw2019b(write=not a.no_write)["summary"]
     elif a.extend:
         rep = extend(write=not a.no_write)
+    elif a.points:
+        rep = {k: v for k, v in calibration_points(write=not a.no_write).items() if k != "points"}
     elif a.methods:
         rep = evaluate_methods(write=not a.no_write)
     else:

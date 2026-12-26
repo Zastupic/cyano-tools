@@ -945,3 +945,30 @@ def test_manual_handles_on_the_plot(abs_page):
     page.wait_for_function("!ABS._state.manPreview && ABS._state.manHandles.length === 0", timeout=5000)
     assert "PREVIEW" not in page.locator("#abs-fit-stats").text_content()
     no_errors(page)
+
+
+def test_calibration_plots(abs_page):
+    """Calibration plots (2026-12-26): the link in "How the analysis works" opens them; three views; CSV of the points."""
+    page = abs_page
+    page.locator("[data-target='#cHow']").click()
+    page.wait_for_selector("#cHow.show", timeout=5000)
+    assert "1/12.9447" in page.locator("#abs-how-conc").text_content()
+    page.locator("#abs-how-conc .abs-cal-link").click()
+    page.wait_for_selector("#cRef.show", timeout=5000)
+    page.wait_for_function("ABS._state.calibration && Object.keys(ABS._state.calCharts || {}).length === 4", timeout=20000)
+    assert "Car/Chl" in page.locator("#abs-cal-grid").text_content()
+    assert page.evaluate("ABS._state.calCharts[0].data.datasets.filter(d => !d._guide).reduce((a, d) => a + d.data.length, 0)") == 21
+    page.locator("#abs-cal-views [data-view='abs']").click()
+    assert "cannot calibrate absolute" in page.locator("#abs-cal-caption").text_content()
+    assert page.locator("#abs-cal-grid canvas").count() == 4
+    page.locator("#abs-cal-views [data-view='algae']").click()
+    assert page.locator("#abs-cal-grid canvas").count() == 2
+    assert page.evaluate("ABS._state.calCharts[0].options.scales.x.type") == "logarithmic"
+    with page.expect_download() as dl:
+        page.locator("#abs-cal-csv").click()
+    path = dl.value.path()
+    lines = open(path, encoding="utf-8").read().splitlines()
+    assert dl.value.suggested_filename == "absorption_calibration_algae_cw2019.csv" and len(lines) == 23
+    page.locator("#abs-cal-btn").click()                                    # hide
+    assert page.locator("#abs-cal-box").is_hidden()
+    no_errors(page)

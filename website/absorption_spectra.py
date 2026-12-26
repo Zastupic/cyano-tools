@@ -1069,7 +1069,11 @@ def _json_field(name):
 # --------------------------------------------------------------------------- routes
 @absorption_bp.route("/absorption")
 def absorption_page():
-    return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"),
+    cal = calibration_payload()
+    alg = ((cal.get("algae") or {}).get("stats") or {}).get("chl") or {}
+    cal_info = {"car_factor": (cal.get("synechocystis") or {}).get("amplitude_factor_car"),
+                "algae_chl_ratio": alg.get("median_pred_over_obs"), "algae_n": alg.get("n")}
+    return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"), cal_info=cal_info,
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),
                            pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
@@ -1133,6 +1137,28 @@ def absorption_reference():
     if name not in LIBRARIES:
         return jsonify({"status": "error", "error": "unknown library"}), 400
     return jsonify({"status": "ok", "reference": reference_payload(name)})
+
+
+_CALIBRATION_CACHE: dict = {}
+
+
+def calibration_payload() -> dict:
+    """Points behind the validation table (Synechocystis, cross-validated, build_reference.calibration_points) and
+    the independent algae check (Clementson & Wojtasiewicz 2019, algae.cw2019b_points). Shipped data only."""
+    if not _CALIBRATION_CACHE:
+        from .cyanospectra import algae, build_reference
+        syn = {}
+        if build_reference.POINTS_PATH.is_file():
+            syn = json.loads(build_reference.POINTS_PATH.read_text(encoding="utf-8"))
+        _CALIBRATION_CACHE.update({"synechocystis": syn, "algae": algae.cw2019b_points("nnls")})
+    return _CALIBRATION_CACHE
+
+
+@absorption_bp.route("/api/absorption_calibration")
+@limiter.limit("30 per minute")
+def absorption_calibration():
+    """Calibration plots of the reference-spectra fit (no user data involved)."""
+    return jsonify({"status": "ok", **calibration_payload()})
 
 
 @absorption_bp.route("/absorption_spectra")

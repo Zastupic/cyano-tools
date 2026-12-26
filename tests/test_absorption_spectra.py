@@ -930,3 +930,61 @@ def test_manual_endpoint_errors_are_400_and_write_nothing(client, app, adj_prep)
     assert client.post("/api/absorption_manual", data="x", content_type="text/plain").status_code == 400
     after = set(os.listdir(up)) if os.path.isdir(up) else set()
     assert after == before
+
+
+# ---------------------------------------------------------------- calibration plots (2026-12-26)
+def _points_file():
+    from website.cyanospectra import build_reference as B
+    return B, json.loads(B.POINTS_PATH.read_text(encoding="utf-8"))
+
+
+def test_calibration_points_match_the_validation_report():
+    """The plotted points are the ones the validation table summarises: same folds, same statistics."""
+    B, pts = _points_file()
+    rep = json.loads(B.REPORT_PATH.read_text(encoding="utf-8"))
+    assert pts["excluded_samples"] == rep["excluded_samples"] == ["HH 3_2"]
+    assert len(pts["points"]) == 21 and {p["phase"] for p in pts["points"]} == {"1", "2"}
+    for fold, f in rep["cross_validation"].items():
+        for ratio, v in f["test"].items():
+            got = pts["ratio_stats"][ratio]["folds"][fold]
+            for k in ("n", "pearson_r", "median_ratio_wholecell_to_extract", "slope_through_origin"):
+                np.testing.assert_allclose(got[k], v[k], rtol=1e-9, err_msg=f"{fold} {ratio} {k}")
+    assert pts["amplitude_factor_car"] == rep["final"]["amplitude"]["Car"]
+
+
+def test_calibration_points_are_reproducible():
+    """The shipped file is what build_reference.calibration_points() computes now (regenerate with --points)."""
+    B, pts = _points_file()
+    fresh = B.calibration_points(write=False)
+    assert [p["sample"] for p in fresh["points"]] == [p["sample"] for p in pts["points"]]
+    for a, b in zip(fresh["points"], pts["points"]):
+        for part in ("whole", "extract", "ratios_whole", "ratios_extract"):
+            for k, v in b[part].items():
+                if v is None:
+                    assert a[part][k] is None
+                else:
+                    np.testing.assert_allclose(a[part][k], v, rtol=1e-4, err_msg=f"{b['sample']} {part} {k}")
+    for pig, v in pts["absolute_stats"].items():
+        np.testing.assert_allclose(fresh["absolute_stats"][pig]["pooled"]["pearson_r"], v["pooled"]["pearson_r"], rtol=1e-6)
+
+
+def test_calibration_endpoint(client):
+    from website.cyanospectra import algae
+    j = client.get("/api/absorption_calibration").get_json()
+    assert j["status"] == "ok"
+    syn, al = j["synechocystis"], j["algae"]
+    assert len(syn["points"]) == 21 and set(syn["ratio_stats"]) == {"Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"}
+    assert syn["ratio_stats"]["Car/Chl"]["pooled"]["pearson_r"] > 0.9
+    assert len(al["points"]) == 22 and al["stats"]["chl"]["n"] == 22
+    # the pooled algae statistics come from the report's own function
+    chl = [p["chl"] for p in al["points"] if p["chl"]]
+    assert al["stats"]["chl"] == algae._stats(chl)
+    markers = {p["pigmentation"]: p.get("marker") for p in al["points"]}
+    assert markers["dino"] == "Perid" and markers["diatom"] == "Fuco" and markers["green"] == "Chlb" and markers["red"] is None
+    assert client.post("/api/absorption_calibration").status_code == 405
+
+
+def test_page_explains_the_concentration_scale(client):
+    html = client.get("/absorption").data.decode("utf-8")
+    assert 'id="abs-how-conc"' in html and "1/12.9447" in html and 'id="abs-cal-btn"' in html
+    assert "Interpretation tab" not in html and "<strong>Interpretation</strong>" not in html   # tab removed 2026-12-23

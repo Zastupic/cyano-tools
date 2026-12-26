@@ -41,6 +41,9 @@ This copy is maintained independently of the original repository (developer deci
 - 2026-12-26: every deconvolver has `manual(wl, y, params)`: evaluates given parameters (no optimisation) through
   the fit's own `_assemble`, result marked `manual=True`, BOUND_HIT dropped (`manual_baseline`, `_mark_manual`).
   `pipeline.analyze` reads `deconvolution.manual = {sample: {method: params}}` and uses `manual()` for those.
+- 2026-12-26: `build_reference`: `agreement()` (statistics shared by `compare()` and the plots), `load_dataset()` also
+  returns `extract_conc`, `calibration_points()` / `--points` writes the calibration-plot points
+  (`reference_library_synechocystis.calibration_points.json`). `algae.cw2019b_points()` for the algae plot.
 - Excel files are read with `header=None` so that the header row is detected, not assumed.
 
 ## Grouping

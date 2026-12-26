@@ -117,6 +117,11 @@
   .abs-adj-gauss { display: flex; }
   .abs-adj-bandrow { display: flex; flex-wrap: wrap; align-items: center; }
   select.abs-adj-sel { width: auto; min-width: 0; font-size: .8rem; padding: .1rem .3rem; height: auto; }
+  .abs-cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: .8rem; }
+  .abs-cal-card { border: 1px solid #e3e6ea; border-radius: 4px; padding: .4rem .5rem; background: #fff; }
+  .abs-cal-card .t { font-weight: 600; font-size: .85rem; }
+  .abs-cal-card .s { font-size: .76rem; color: #495057; min-height: 2.2em; }
+  .abs-cal-card .c { position: relative; height: 250px; }
   .abs-man-strip { border: 1px solid #dee2e6; border-radius: 4px; padding: .3rem .5rem; margin-top: .25rem; background: #fcfcfd; }
   .abs-man-tbl { display: grid; gap: .15rem 1.2rem; }
   .abs-man-tbl.cols { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -203,8 +208,7 @@
               with phycoerythrin, without phycobilisomes, green algae / plants), check the reference spectra of the
               pigments, and click <em>Fit all samples</em>; then inspect the fit of each sample with its pigment
               contributions and residuals.</li>
-            <li><strong>Pigments &amp; Ratios</strong> and <strong>Interpretation</strong>: group means ± SD and
-              what the differences between groups mean physiologically.</li>
+            <li><strong>Pigments &amp; Ratios</strong>: group means ± SD of concentrations and ratios.</li>
             <li><strong>Validate</strong>: load extracts of the same cultures to compare whole-cell and extract
               ratios. <strong>Export</strong>: Excel workbook, Statistics page, or a session file to continue later.</li>
           </ol>
@@ -227,9 +231,10 @@
           <ul>
             <li><strong>Fit with reference spectra</strong> (default; non-negative least squares, NNLS): the
               measured spectrum is matched by a weighted sum of the in vivo absorption spectra of the single pigments
-              (Chl a, carotenoids, phycocyanin, allophycocyanin, …), each given per µg of pigment. The weights are
-              therefore pigment concentrations in µg mL⁻¹ of the measured suspension (1 cm path), and the ratios are
-              mass ratios. The reference spectra and their sources are shown in the Deconvolution tab.</li>
+              (Chl a, carotenoids, phycocyanin, allophycocyanin, …). Each reference spectrum is the absorbance of
+              1 µg mL⁻¹ of that pigment in a 1 cm path, so the weights are pigment concentrations in µg mL⁻¹ of the
+              measured suspension and the ratios are mass ratios (see <em>From spectrum to µg mL⁻¹</em> below). The
+              reference spectra and their sources are shown in the Deconvolution tab.</li>
             <li><strong>Gaussian bands</strong>: each pigment is written as a few bell-shaped bands. By default
               (<em>pigment shapes</em>) the bands of a pigment are copied from its reference spectrum and move
               together: one amount, one shift and one width factor per pigment, so the components keep the shape of
@@ -238,6 +243,22 @@
           </ul>
           <p>Both methods are always computed, so they can be compared in the Deconvolution tab; the method chosen in
             the batch panel is the one shown in the Pigments &amp; ratios tab and exported first.</p>
+          <p id="abs-how-conc"><strong>From spectrum to µg mL⁻¹.</strong> The fit solves
+            A(λ) = Σ<sub>i</sub> c<sub>i</sub> · ε<sub>i</sub>(λ) + a·(λ/500)<sup>−b</sup> with all c<sub>i</sub> ≥ 0, where
+            ε<sub>i</sub>(λ) is the in vivo absorbance of 1 µg mL⁻¹ of pigment <em>i</em> in 1 cm. The c<sub>i</sub> are
+            therefore µg mL⁻¹ of the measured suspension; multiply them by your dilution factor for the culture.
+            The scale of each ε<sub>i</sub> comes from the extract equations of this tool: the in vitro spectrum is scaled
+            to the extract coefficient (Chl a 1/12.9447 = 0.0773 (µg mL⁻¹)⁻¹ cm⁻¹ at 665 nm in methanol; carotenoids
+            0.221 at 470 nm; PC and APC the Bennett &amp; Bogorad coefficients), then shifted and broadened to the in vivo
+            band positions with its area kept, i.e. 1 µg of pigment is assumed to absorb as much light in the cell as in
+            solvent. Only the carotenoids were rescaled against extracts{% if cal_info.car_factor %}
+            (×{{ '%.2f'|format(cal_info.car_factor) }}: in cells they absorb less per µg than in methanol){% endif %}. The in vivo
+            band shapes were fitted to whole-cell spectra of <em>Synechocystis</em>; no extract data were used for them.
+            <strong>How well it holds:</strong> see the <a href="#cRef" class="abs-cal-link">calibration plots</a>. Car/Chl
+            agrees closely with extracts; phycobilisome ratios less. Absolute µg mL⁻¹ could not be checked on the
+            <em>Synechocystis</em> data (the dilution of the whole-cell samples was not recorded){% if cal_info.algae_chl_ratio %};
+            on 22 cultures of other algae (independent data) the tool's Chl a was {{ '%.2f'|format(cal_info.algae_chl_ratio) }}×
+            the HPLC value (median){% endif %}.</p>
           {% set eq_cc = extract_equations.chl_car %}{% set eq_pbs = extract_equations.pbs %}
           <p id="abs-how-extracts"><strong>Chl/Car extract</strong> (methanol): {{ eq_cc.formulas|join('; ') }}
             ({{ eq_cc.unit }}; <a href="https://doi.org/{{ eq_cc.doi }}" target="_blank" rel="noopener"
@@ -305,11 +326,28 @@
               {% if validation_gauss %}<td>{% if validation_gauss.get(k) %}{{ '%.2f'|format(validation_gauss[k].r_min) }}{% else %}n.d.{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
           </table>
           <p>Car/Chl is reliable with both methods; phycobilisome ratios are indicative only (see the confidence
-            labels in the Interpretation tab). With <em>free</em> Gaussian bands, APC is often not separated from PC
+            note in the Pigments &amp; Ratios tab). With <em>free</em> Gaussian bands, APC is often not separated from PC
             (APC/PC close to zero); the pigment-shape model and the reference-spectra fit keep APC. In the example
             data the extraction volumes are not recorded, so PC/Chl and PBS/Chl from extracts are off in scale (about
             7× higher than in whole cells), and the methanol extracts of the third growth phase are saturated.
             <span id="abs-validation-note"></span></p>{% endif %}
+          <!-- calibration plots: the points behind the table (shipped data, /api/absorption_calibration) -->
+          <div class="abs-cal mb-3" id="abs-cal">
+            <button class="btn btn-sm btn-outline-primary" type="button" id="abs-cal-btn">
+              <i class="fa fa-line-chart mr-1"></i>Show calibration plots</button>
+            <div id="abs-cal-box" class="mt-2" style="display:none">
+              <div class="d-flex flex-wrap align-items-center mb-1" style="gap:.5rem">
+                <div class="btn-group btn-group-sm" role="group" id="abs-cal-views" aria-label="Calibration plots">
+                  <button type="button" class="btn btn-outline-secondary active" data-view="ratios"><em>Synechocystis</em>: ratios</button>
+                  <button type="button" class="btn btn-outline-secondary" data-view="abs"><em>Synechocystis</em>: µg mL⁻¹</button>
+                  <button type="button" class="btn btn-outline-secondary" data-view="algae">Other algae (HPLC)</button>
+                </div>
+                <button type="button" class="btn btn-sm btn-link p-0" id="abs-cal-csv"><i class="fa fa-download mr-1"></i>Points (CSV)</button>
+              </div>
+              <p class="small text-muted mb-2" id="abs-cal-caption"></p>
+              <div class="abs-cal-grid" id="abs-cal-grid"></div>
+            </div>
+          </div>
           <p><strong>Parametric reference.</strong> Generic bands normalised to unit area: weights are band
             areas and ratios are area ratios (relative, not mass ratios). Use it for organisms without a matching reference set.</p>
           <p><strong>Phycoerythrin, green algae and plants.</strong> Choose the pigments of your organism in the

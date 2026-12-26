@@ -417,6 +417,33 @@ def _stats(pairs):
     return out
 
 
+# marker pigment per algal group for the calibration plot (the pigment that identifies the group)
+CW_MARKER = {"dino": "Perid", "diatom": "Fuco", "hapto": "Fuco", "green": "Chlb"}
+
+
+def cw2019b_points(method: str = "nnls") -> dict:
+    """Per-culture points of the shipped report for the page's calibration plots: tool vs HPLC Chl a (ug/L)
+    and marker pigment / Chl a. Pooled statistics with the report's own ``_stats``."""
+    if not CW_REPORT_PATH.is_file():
+        return {}
+    rep = json.loads(CW_REPORT_PATH.read_text(encoding="utf-8"))
+    pts = []
+    for r in rep["strains"]:
+        c, h = r["methods"][method]["conc_ug_L"], r["hplc"]
+        mk = CW_MARKER.get(r["pigmentation"])
+        ok = lambda x: isinstance(x, (int, float)) and x > 0      # noqa: E731
+        pt = {"name": r["name"], "class": r["class"], "pigmentation": r["pigmentation"], "r2": r["methods"][method]["r2"],
+              "chl": [c.get("Chl"), h.get("Chl")] if ok(c.get("Chl")) and ok(h.get("Chl")) else None}
+        if mk and pt["chl"] and mk in c and ok(h.get(mk)):
+            pt["marker"] = mk
+            pt["marker_ratio"] = [round(c[mk] / c["Chl"], 5), round(h[mk] / h["Chl"], 5)]
+        pts.append(pt)
+    chl = [p["chl"] for p in pts if p["chl"]]
+    mkr = [p["marker_ratio"] for p in pts if p.get("marker_ratio")]
+    return {"source": rep["source"], "protocol": rep["protocol"], "basis": rep["basis"], "method": method,
+            "points": pts, "stats": {"chl": _stats(chl) if chl else None, "marker_ratio": _stats(mkr) if mkr else None}}
+
+
 def validation_note(pigmentation: str, method: str = "nnls") -> dict:
     """{quantity: stats} of the shipped report for one pigmentation (empty if none)."""
     if not CW_REPORT_PATH.is_file():
