@@ -820,3 +820,128 @@ def test_organism_box_is_dark_and_method_has_two_options(abs_page):
     page.evaluate("ABS._state && document.querySelector('#abs-method-btns button[data-method=\"gaussian\"]').click()")
     assert page.locator("#abs-method").input_value() == "gaussian"
     no_errors(page)
+
+
+# ---------------------------------------------------------------- Shimadzu UVProbe .spc (2026-12-26)
+SPC_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "absorption_spc"
+
+
+def test_shimadzu_spc_upload(abs_page):
+    """.spc files picked under the default format switch it to Shimadzu; samples are named after the files and
+    the File cell carries the instrument / measurement time from the file."""
+    page = abs_page
+    assert page.locator("#abs-format").input_value() == "table"
+    assert ".spc" in page.locator("#abs-files").get_attribute("accept")
+    names = ["File_220319_115401", "File_220319_115747"]
+    page.set_input_files("#abs-files", [str(SPC_DIR / f"{n}.spc") for n in names])
+    assert page.locator("#abs-format").input_value() == "shimadzu"
+    assert ".spc" in page.locator("#abs-format-hint").inner_text()
+    assert page.locator("#abs-files").get_attribute("accept") == ".spc,.txt"
+    page.locator("#abs-analyze").click()
+    page.wait_for_function("ABS._state.results.whole !== undefined", timeout=60000)
+    assert sorted(page.evaluate("Object.keys(ABS._state.spectra.whole.samples)")) == names
+    open_tab(page, "tab-data")
+    cell = page.locator(f"#abs-sample-table tr[data-name='{names[0]}'] td").nth(2)
+    assert "UV-2400PC" in (cell.get_attribute("title") or "")
+    no_errors(page)
+
+
+def test_adjust_panel_refit_and_manual_sliders(abs_page):
+    """Adjust panel (2026-12-26): works with the default reference-spectra fit. Part 1 refits one sample with its
+    own pigment set; part 2 moves a slider -> server-evaluated preview -> Apply stores a manual fit."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("ABS._state.results.whole.fitted && !ABS._state.busy", timeout=120000)
+    name = page.locator(".abs-thumb").nth(2).get_attribute("data-name")
+    page.locator(".abs-thumb").nth(2).click()
+    assert page.locator("#abs-adjust").is_visible()
+    assert page.locator("#abs-adj-freedom-wrap").is_hidden()          # Gaussian-only option
+    # part 1: drop APC for this sample and refit it alone
+    page.locator("#abs-adj-pigs input.abs-adj-pig[value='APC']").uncheck()
+    page.locator("#abs-adj-refit").click()
+    page.wait_for_function("!ABS._state.busy", timeout=60000)
+    comps = page.evaluate(f"Object.keys(ABS._state.results.whole.samples[{name!r}].nnls.components)")
+    assert "APC" not in comps and "PC" in comps
+    assert page.evaluate(f"ABS._state.adjSet[{name!r}].pigments.includes('APC')") is False
+    # the batch settings are untouched by a one-sample refit
+    assert page.evaluate("ABS._state.results.whole.settings.pigments == null")
+    row = page.locator(f"#abs-fit-table-all tr[data-name={name!r}]")
+    assert "adjusted" in row.text_content()
+    # part 2: manual sliders
+    page.locator("#abs-man-toggle").click()
+    page.wait_for_selector("#abs-man-box.show", timeout=5000)
+    r2_fit = page.evaluate(f"ABS._state.results.whole.samples[{name!r}].nnls.fit.r2")
+    slider = page.locator("#abs-man-sliders input.abs-man[data-k='amt:PC']")
+    slider.evaluate("el => { el.value = String(parseFloat(el.value) * 1.4); el.dispatchEvent(new Event('input', {bubbles: true})); }")
+    page.wait_for_function("ABS._state.manPreview && !ABS._state.manReq", timeout=30000)
+    assert "PREVIEW" in page.locator("#abs-fit-stats").text_content()
+    assert not page.locator("#abs-man-apply").is_disabled()
+    page.locator("#abs-man-apply").click()
+    page.wait_for_function(f"ABS._state.results.whole.samples[{name!r}].nnls.manual === true && !ABS._state.busy", timeout=30000)
+    r2_man = page.evaluate(f"ABS._state.results.whole.samples[{name!r}].nnls.fit.r2")
+    assert r2_man < r2_fit
+    assert "manual" in row.text_content()
+    assert "manual" in page.locator("#abs-adj-state").text_content()
+    no_errors(page)
+
+
+def test_manual_handles_on_the_plot(abs_page):
+    """Manual adjustment sits right under the fit plot (2026-12-26, developer: plot and sliders must be visible together)
+    and the plot carries 77 K-style handles linked to the sliders: peak = amount + position, sides = width."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    page.locator("#abs-method-btns button[data-method='gaussian']").click()
+    page.select_option("#abs-band-mode", "shapes")
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("ABS._state.results.whole.fitted && !ABS._state.busy", timeout=120000)
+    page.locator(".abs-thumb").nth(1).click()
+    # layout: the manual box follows the main plot directly (before the residual and the refit panel)
+    assert page.evaluate("document.querySelector('#abs-fit-chart').parentElement.nextElementSibling.id") == "abs-man-strip"
+    assert page.evaluate("ABS._state.manHandles.length") == 0          # no handles until the box is opened
+    page.locator("#abs-man-toggle").click()
+    page.wait_for_selector("#abs-man-box.show", timeout=5000)
+    page.wait_for_function("ABS._state.manHandles.length > 0", timeout=5000)
+    ids = page.evaluate("ABS._state.manHandles.map(h => h.id)")
+    assert {"p:PC|apex", "p:PC|side-1", "p:PC|side1", "base|a500"} <= set(ids)
+    # plot and sliders fit in one 768 px high screen
+    page.set_viewport_size({"width": 1366, "height": 768})
+    top = page.evaluate("document.getElementById('abs-fit-chart').getBoundingClientRect().top + window.scrollY")
+    bottom = page.evaluate("(() => { const r = document.getElementById('abs-man-sliders').getBoundingClientRect(); return r.bottom + window.scrollY; })()")
+    assert bottom - top < 700, bottom - top
+
+    def handle_xy(hid):
+        return page.evaluate(f"""(() => {{ const c = ABS._state.charts.fit, h = ABS._state.manHandles.find(q => q.id === {hid!r});
+            const r = c.canvas.getBoundingClientRect();
+            return [r.left + c.scales.x.getPixelForValue(h.x), r.top + c.scales.y.getPixelForValue(h.y)]; }})()""")
+
+    def slider(k):
+        return float(page.locator(f"#abs-man-sliders input[data-k='{k}']").input_value())
+
+    page.locator("#abs-fit-chart").scroll_into_view_if_needed()
+    amp0, sh0, wd0 = slider("amp:PC"), slider("sh:PC"), slider("wd:PC")
+    x, y = handle_xy("p:PC|apex")
+    page.mouse.move(x, y); page.mouse.down()
+    for k in range(1, 9):
+        page.mouse.move(x + 3 * k, y - 4 * k)
+    page.mouse.up()
+    assert slider("amp:PC") > amp0 * 1.05                               # dragged up: more PC
+    assert slider("sh:PC") > sh0 + 3                                    # dragged right: shifted to longer wavelengths
+    page.wait_for_function("ABS._state.manPreview && !ABS._state.manReq", timeout=30000)
+    assert "PREVIEW" in page.locator("#abs-fit-stats").text_content()
+    # side handle: wider
+    x, y = handle_xy("p:PC|side1")
+    page.mouse.move(x, y); page.mouse.down()
+    for k in range(1, 6):
+        page.mouse.move(x + 3 * k, y)
+    page.mouse.up()
+    assert slider("wd:PC") > wd0
+    page.wait_for_function("ABS._state.manPreview && !ABS._state.manReq", timeout=30000)
+    # closing the box drops the unapplied preview and the handles
+    page.locator("#abs-man-toggle").click()
+    page.wait_for_selector("#abs-man-box:not(.show)", state="attached", timeout=5000)
+    page.wait_for_function("!ABS._state.manPreview && ABS._state.manHandles.length === 0", timeout=5000)
+    assert "PREVIEW" not in page.locator("#abs-fit-stats").text_content()
+    no_errors(page)

@@ -34,6 +34,13 @@ This copy is maintained independently of the original repository (developer deci
 - Shimadzu UVProbe-style text: preamble title used as the sample name for a single generic column
   (`Abs.`); comma delimiter detection ignores non-numeric preamble lines; quotes stripped.
 - `merge_spectra(list)`: several files onto one grid (one Shimadzu file per sample).
+- 2026-12-26: `uvprobe.py` (new) reads Shimadzu UVProbe native `.spc` files (OLE2 compound documents, pure Python,
+  no olefile dependency); `parse_uvprobe_spc(bytes, name)`, `is_uvprobe_bytes`. `parse_table` checks for it
+  before the `.xls` branch (same magic). Absorbance mode only. Checked against UVProbe's export (3 decimals).
+- 2026-12-26: `_build` adds `RANGE_LIMITED` (warning) naming the spectrum that narrows the shared grid.
+- 2026-12-26: every deconvolver has `manual(wl, y, params)`: evaluates given parameters (no optimisation) through
+  the fit's own `_assemble`, result marked `manual=True`, BOUND_HIT dropped (`manual_baseline`, `_mark_manual`).
+  `pipeline.analyze` reads `deconvolution.manual = {sample: {method: params}}` and uses `manual()` for those.
 - Excel files are read with `header=None` so that the header row is detected, not assumed.
 
 ## Grouping

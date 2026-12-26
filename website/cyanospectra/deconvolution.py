@@ -23,8 +23,32 @@ def fit_stats(y, fitted, k):
             "aic": ll + 2 * k, "bic": ll + k * math.log(n), "n_params": int(k), "n_points": int(n)}
 
 
+# manual parameters (CyanoTools, 2026-12-26): the page's sliders set them; results are assembled by the same
+# _assemble as a fit, so fit statistics, concentrations and ratios come from one code path
+MANUAL_LIMITS = {"shift": 60.0, "width": (0.1, 5.0)}
+_INF = float("inf")
+
+
+def manual_baseline(kind: str, wl, params: dict):
+    """(column, weight, exponent) of a manually set scattering baseline; column None for 'none'."""
+    params = params or {}
+    if kind == "power_law":
+        b = float(np.clip(float(params.get("b", 2.0)), *B_RANGE))
+        return (wl / REF_WL) ** (-b), max(float(params.get("a500", 0.0)), 0.0), b
+    if kind == "offset":
+        return np.ones_like(wl), float(params.get("offset", 0.0)), None
+    return None, 0.0, None
+
+
+def _mark_manual(res: dict) -> dict:
+    res["manual"] = True
+    res["warnings"] = [w for w in res.get("warnings", []) if w.get("code") != "BOUND_HIT"]
+    return res
+
+
 class Deconvolver(ABC):
-    """Common interface: fit() returns a JSON-friendly result dict; refit() is used for uncertainty."""
+    """Common interface: fit() returns a JSON-friendly result dict; refit() is used for uncertainty;
+    manual() assembles a result from parameters set by hand (no optimisation)."""
     name = "base"
 
     @abstractmethod
@@ -194,6 +218,26 @@ class GaussianDeconvolver(Deconvolver):
                  "f": np.array([by[nm]["fwhm"] for nm in names]), "base": np.array(base)}
         return self._assemble(wl, y, bands, self._fit(wl, y, bands, start))
 
+    def manual(self, wl, y, params: dict) -> dict:
+        """params: {"bands": [{name, pigment, centre, fwhm, height}], "baseline": {...}}."""
+        wl, y = np.asarray(wl, float), np.asarray(y, float)
+        given = [b for b in (params.get("bands") or []) if b.get("pigment") in PIGMENTS]
+        if not given:
+            raise ValueError("no bands given")
+        bands = [{"name": b["name"], "pigment": b["pigment"]} for b in given]
+        h = np.array([max(float(b["height"]), 0.0) for b in given])
+        c = np.array([float(b["centre"]) for b in given])
+        f = np.array([max(float(b["fwhm"]), 1.0) for b in given])
+        col, bw, bexp = manual_baseline(self.baseline, wl, params.get("baseline"))
+        base = [] if col is None else ([bw] if bexp is None else [bw, bexp])
+        fitted = sum((gaussian(wl, h[i], c[i], f[i] / K_FWHM) for i in range(len(given))), np.zeros_like(wl))
+        if col is not None:
+            fitted = fitted + bw * col
+        nb = len(base)
+        fit = {"h": h, "c": c, "f": f, "base": np.array(base, float), "fitted": fitted,
+               "lb": np.full(3 * len(given) + nb, -_INF), "ub": np.full(3 * len(given) + nb, _INF)}
+        return _mark_manual(self._assemble(wl, y, bands, fit))
+
 
 # ---------------------------------------------------------------- NNLS unmixing
 class NNLSDeconvolver(Deconvolver):
@@ -280,6 +324,22 @@ class NNLSDeconvolver(Deconvolver):
         wl, y = np.asarray(wl, float), np.asarray(y, float)
         pigs = ref["model"]["pigments"]
         return self._assemble(wl, y, pigs, self._solve(wl, y, pigs))
+
+    def manual(self, wl, y, params: dict) -> dict:
+        """params: {"amounts": {pigment: weight}, "baseline": {...}}; the weight is the concentration
+        (mass-specific library) or the area (unit-area library), as in a fit."""
+        wl, y = np.asarray(wl, float), np.asarray(y, float)
+        amounts = params.get("amounts") or {}
+        pigs = [p for p in self.pigments if p in amounts and not (p == "PE" and self.include_pe is False)]
+        if not pigs:
+            raise ValueError("no pigment amounts given")
+        A = self.lib.matrix(wl, pigs, self.ids)
+        w = np.array([max(float(amounts[p]), 0.0) for p in pigs])
+        col, bw, bexp = manual_baseline(self.baseline, wl, params.get("baseline"))
+        fitted = A @ w + (bw * col if col is not None else 0.0)
+        s = {"w": w, "base_w": bw, "b": bexp, "fitted": fitted, "rss": float(np.sum((y - fitted) ** 2)),
+             "A": A, "col": col}
+        return _mark_manual(self._assemble(wl, y, pigs, s))
 
 
 # ---------------------------------------------------------------- Gaussian pigment shapes (CyanoTools)
@@ -472,6 +532,26 @@ class ShapeGaussianDeconvolver(Deconvolver):
         start = (np.array([sp[p]["amplitude"] for p in pigs]), np.array([sp[p]["shift"] for p in pigs]),
                  np.array([sp[p]["width"] for p in pigs]), np.array(base, float))
         return self._assemble(wl, y, pigs, self._fit(wl, y, pigs, start))
+
+    def manual(self, wl, y, params: dict) -> dict:
+        """params: {"shapes": {pigment: {amplitude, shift, width}}, "baseline": {...}}."""
+        wl, y = np.asarray(wl, float), np.asarray(y, float)
+        shapes = params.get("shapes") or {}
+        pigs = [p for p in self.pigments if p in shapes and not (p == "PE" and self.include_pe is False)]
+        if not pigs:
+            raise ValueError("no pigment shapes given")
+        a = np.array([max(float(shapes[p].get("amplitude", 0.0)), 0.0) for p in pigs])
+        d = np.array([float(np.clip(float(shapes[p].get("shift", 0.0)), -MANUAL_LIMITS["shift"], MANUAL_LIMITS["shift"]))
+                      for p in pigs])
+        w = np.array([float(np.clip(float(shapes[p].get("width", 1.0)), *MANUAL_LIMITS["width"])) for p in pigs])
+        col, bw, bexp = manual_baseline(self.baseline, wl, params.get("baseline"))
+        base = [] if col is None else ([bw] if bexp is None else [bw, bexp])
+        fitted = sum((self._comp(wl, p, a[i], d[i], w[i]) for i, p in enumerate(pigs)), np.zeros_like(wl))
+        fitted = fitted + self._base_curve(wl, base)
+        n, nb = len(pigs), len(base)
+        f = {"a": a, "d": d, "w": w, "base": np.array(base, float), "fitted": fitted,
+             "lb": np.full(3 * n + nb, -_INF), "ub": np.full(3 * n + nb, _INF)}
+        return _mark_manual(self._assemble(wl, y, pigs, f))
 
 
 def baseline_curve(wl, params: dict) -> np.ndarray:

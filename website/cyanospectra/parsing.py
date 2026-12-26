@@ -8,6 +8,8 @@ CyanoTools patches (see UPSTREAM.md):
 - Empty and partial columns are dropped with structured findings instead of failing the file.
 - Columns named ``blank`` are kept apart in ``spectra['blanks']``.
 - Shimadzu UVProbe-style text (preamble + ``"Wavelength nm.","Abs."``) is recognised.
+- Shimadzu UVProbe native ``.spc`` files (OLE2 compound documents) are read by ``uvprobe.py``.
+- ``RANGE_LIMITED``: a shorter spectrum that narrows the shared grid is named.
 - ``pick_sheet``: in a workbook with one sheet per measurement type, the sheet named for the type.
 """
 from __future__ import annotations
@@ -17,6 +19,7 @@ import re
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from . import uvprobe
 
 NAN = float("nan")
 _DILUTION = re.compile(r"(\d+(?:[.,]\d+)?)\s*[x\u00d7]\s*dil", re.I)
@@ -120,6 +123,16 @@ def _build(wl, data, names, step=1.0, findings=None, metadata=None, blanks=None)
     hi = min(s[1] for s in spans.values())
     if hi <= lo:
         raise ValueError("columns share no common wavelength range")
+    # a shorter spectrum (e.g. an aborted scan) narrows the shared grid for every sample: say which one
+    ulo, uhi = min(s[0] for s in spans.values()), max(s[1] for s in spans.values())
+    if hi - lo < (uhi - ulo) - 1.5 * step:
+        lim = [names[j] for j, (a, b) in spans.items() if (a == lo and lo > ulo) or (b == hi and hi < uhi)]
+        shown = ", ".join(lim[:5]) + (f" and {len(lim) - 5} more" if len(lim) > 5 else "")
+        findings.append(_finding("RANGE_LIMITED", "warning",
+                                 f"All spectra are cut to {lo:.0f}-{hi:.0f} nm because {shown} "
+                                 f"{'covers' if len(lim) == 1 else 'cover'} only that range (the others cover "
+                                 f"{ulo:.0f}-{uhi:.0f} nm). Leave {'it' if len(lim) == 1 else 'them'} out to "
+                                 "analyse the full range.", lim[0] if len(lim) == 1 else None, [lo, hi]))
     grid = np.arange(math.ceil(lo / step) * step, math.floor(hi / step) * step + step / 2, step)
     samples = {}
     for j in spans:
@@ -284,6 +297,41 @@ def parse_excel_bytes(b: bytes, sheet_name=0, step: float = 1.0) -> dict:
     return _from_grid(grid, step)
 
 
+def is_uvprobe_bytes(b: bytes) -> bool:
+    """A Shimadzu UVProbe .spc file (OLE2 compound document holding a DataSpectrumStorage)."""
+    if not uvprobe.is_compound_file(b):
+        return False
+    try:
+        return any("/DataSpectrumStorage/" in p for p in uvprobe._Cfb(b).paths)
+    except Exception:
+        return False
+
+
+def parse_uvprobe_spc(b: bytes, name: str = "Sample_1", step: float = 1.0) -> dict:
+    """Shimadzu UVProbe .spc spectrum file -> spectra dict (sample named ``name``).
+
+    Only absorbance spectra are accepted. ``metadata[name]['annotation']`` records the instrument,
+    measurement time and slit width from the file.
+    A file with several spectra gives one sample per spectrum (``uvprobe.sample_names``).
+    """
+    curves = uvprobe.read_spc(b)
+    findings = []
+    for c in curves:
+        mode = (c["props"] or {}).get("Measuring Mode")
+        if mode and not mode.lower().startswith("abs"):
+            raise ValueError(f"measured in '{mode}' mode; only absorbance spectra can be analysed. "
+                             "Convert the spectrum to absorbance in UVProbe and upload it again.")
+        if not mode:
+            findings.append(_finding("MODE_UNKNOWN", "info", f"{name}: measuring mode not recorded in the "
+                                     "file; read as absorbance.", name))
+    names = uvprobe.sample_names(curves, name)
+    parsed = [_build(c["x"], c["y"], [n], step, metadata={n: {"annotation": uvprobe.annotation(c)}})
+              for n, c in zip(names, curves)]
+    out = merge_spectra(parsed, step)
+    out["source"]["findings"] = findings + out["source"]["findings"]
+    return out
+
+
 def parse_table(source, sheet_name=0, step: float = 1.0, allow_paths: bool = False) -> dict:
     """Parse raw bytes, a DataFrame, pasted text, or a ``pathlib.Path``.
 
@@ -294,6 +342,8 @@ def parse_table(source, sheet_name=0, step: float = 1.0, allow_paths: bool = Fal
         return _from_dataframe(source, step)
     if isinstance(source, (bytes, bytearray)):
         b = bytes(source)
+        if is_uvprobe_bytes(b):      # same OLE2 magic as legacy .xls: check first
+            return parse_uvprobe_spc(b, step=step)
         if is_excel_bytes(b):
             return parse_excel_bytes(b, sheet_name, step)
         return parse_pasted(_decode(b), step)
@@ -301,6 +351,8 @@ def parse_table(source, sheet_name=0, step: float = 1.0, allow_paths: bool = Fal
             and Path(source).exists():
         source = Path(source)
     if isinstance(source, Path):
+        if source.suffix.lower() == ".spc":
+            return parse_uvprobe_spc(source.read_bytes(), name=source.stem, step=step)
         if source.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
             return parse_excel_bytes(source.read_bytes(), sheet_name, step)
         return parse_pasted(_decode(source.read_bytes()), step)

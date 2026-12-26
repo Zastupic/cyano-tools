@@ -26,8 +26,8 @@ from .cyanospectra import extracts
 absorption_bp = Blueprint("absorption_spectra", __name__)
 
 # --------------------------------------------------------------------------- limits & whitelists
-ALLOWED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".txt", ".tsv", ".dat", ".asc"}
-MAX_FILES = 40
+ALLOWED_EXT = {".xlsx", ".xls", ".xlsm", ".csv", ".txt", ".tsv", ".dat", ".asc", ".spc"}
+MAX_FILES = 100            # one file per sample (Shimadzu .spc / text); the 100 MB request cap still applies
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_TEXT_CHARS = 5_000_000
 MAX_SAMPLES = 200
@@ -113,7 +113,7 @@ DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pig
             "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
             "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5,
-            "freedom": 1, "bands": None}
+            "freedom": 1, "bands": None, "pigments": None}
 # Gaussian constraint level (Deconvolution tab, as in the 77 K tool): k x the nominal limits
 # (centre +-5 nm, FWHM x0.6-1.6); 0 = free. -> (max_shift nm, (fwhm low, high factor))
 FREEDOM = {1: (5.0, (0.6, 1.6)), 2: (10.0, (0.36, 2.56)), 3: (15.0, (0.216, 4.1)), 5: (25.0, (0.1, 5.0)),
@@ -181,7 +181,69 @@ def clean_settings(raw) -> dict:
         s["band_mode"] = "free"           # edited bands are free bands (the band editor's model)
     if isinstance(raw.get("blank"), str) and raw["blank"].strip():
         s["blank"] = _clean_name(raw["blank"])
+    # per-sample refit (Adjust panel): a subset of the organism's pigments; None = all of them
+    if isinstance(raw.get("pigments"), list):
+        allowed = cs.pigments.PIGMENTATION[s["pigmentation"]]
+        sel = [p for p in cs.pigments.PIGMENTS if p in raw["pigments"] and p in allowed]
+        s["pigments"] = sel or None
     return s
+
+
+# limits of the manual sliders (Adjust panel); the server clamps every value
+MANUAL_LIMITS = {"amount": (0.0, 1e4), "height": (0.0, 20.0), "a500": (0.0, 20.0), "b": (0.5, 4.0),
+                 "offset": (-5.0, 5.0), "shift": (-60.0, 60.0), "width": (0.1, 5.0)}
+
+
+def clean_manual(raw, settings: dict):
+    """Manual parameters of one sample from the sliders -> (method, params) for ``Deconvolver.manual``.
+    Whitelisted and clamped; the parameter set must match the method (and the Gaussian band model)."""
+    if not isinstance(raw, dict):
+        raise InputError("manual parameters missing")
+    method = raw.get("method")
+    if method not in METHODS:
+        raise InputError("unknown method")
+    L = MANUAL_LIMITS
+    pigs = set(cs.pigments.PIGMENTS)
+    b = raw.get("baseline") if isinstance(raw.get("baseline"), dict) else {}
+    base = {}
+    if settings["scattering"] == "none":
+        if settings["baseline"] == "power_law":
+            base = {"a500": _num(b.get("a500"), *L["a500"], 0.0), "b": _num(b.get("b"), *L["b"], 2.0)}
+        elif settings["baseline"] == "offset":
+            base = {"offset": _num(b.get("offset"), *L["offset"], 0.0)}
+    out = {"baseline": base}
+    if method == "nnls":
+        am = raw.get("amounts") if isinstance(raw.get("amounts"), dict) else {}
+        out["amounts"] = {p: _num(v, *L["amount"], 0.0) for p, v in list(am.items())[:MAX_BANDS] if p in pigs}
+        if not out["amounts"]:
+            raise InputError("no pigment amounts")
+    elif settings["band_mode"] == "shapes":
+        sh = raw.get("shapes") if isinstance(raw.get("shapes"), dict) else {}
+        out["shapes"] = {p: {"amplitude": _num(v.get("amplitude"), *L["amount"], 0.0),
+                             "shift": _num(v.get("shift"), *L["shift"], 0.0),
+                             "width": _num(v.get("width"), *L["width"], 1.0)}
+                         for p, v in list(sh.items())[:MAX_BANDS] if p in pigs and isinstance(v, dict)}
+        if not out["shapes"]:
+            raise InputError("no pigment shapes")
+    else:
+        bands, seen = [], set()
+        for x in (raw.get("bands") if isinstance(raw.get("bands"), list) else [])[:MAX_BANDS]:
+            if not isinstance(x, dict) or x.get("pigment") not in pigs:
+                continue
+            c = _num(x.get("centre"), *BAND_LIMITS["centre"], None)
+            f = _num(x.get("fwhm"), *BAND_LIMITS["fwhm"], None)
+            if c is None or f is None:
+                continue
+            name = cs.pigments.band_name(x["pigment"], c)
+            while name in seen:
+                name += "b"
+            seen.add(name)
+            bands.append({"name": name, "pigment": x["pigment"], "centre": c, "fwhm": f,
+                          "height": _num(x.get("height"), *L["height"], 0.0)})
+        if not bands:
+            raise InputError("no bands")
+        out["bands"] = bands
+    return method, out
 
 
 def default_bands() -> list:
@@ -277,14 +339,21 @@ def _r(a, digits=6):
 def _parse_upload(name: str, raw: bytes, kind: str | None = None) -> dict:
     ext = os.path.splitext(name)[1].lower()
     if ext not in ALLOWED_EXT:
-        raise InputError(f"{name}: unsupported file type (use .xlsx, .xls, .csv, .txt, .tsv)")
+        raise InputError(f"{name}: unsupported file type (use .xlsx, .xls, .csv, .txt, .tsv or Shimadzu .spc)")
     if len(raw) > MAX_FILE_BYTES:
         raise InputError(f"{name}: file larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     if ext in (".xlsx", ".xls", ".xlsm") and not cs.parsing.is_excel_bytes(raw):
         raise InputError(f"{name}: not a valid Excel file")
-    # a workbook with one sheet per measurement type: read the sheet named for this type
-    sp = cs.parse_table(raw, sheet_name=cs.parsing.pick_sheet(raw, kind))   # bytes only: never a path
     stem = _clean_name(os.path.splitext(name)[0])
+    if ext == ".spc":
+        # Shimadzu UVProbe native file; the Galactic/GRAMS format shares the extension but is not read
+        if not cs.parsing.is_uvprobe_bytes(raw):
+            raise InputError(f"{name}: not a Shimadzu UVProbe .spc file (other .spc formats such as "
+                             "Galactic/GRAMS are not supported: export the spectra as text or Excel)")
+        sp = cs.parsing.parse_uvprobe_spc(raw, name=stem)
+    else:
+        # a workbook with one sheet per measurement type: read the sheet named for this type
+        sp = cs.parse_table(raw, sheet_name=cs.parsing.pick_sheet(raw, kind))   # bytes only: never a path
     # one generic column (e.g. Shimadzu 'Abs.' without a title): name it after the file
     if len(sp["samples"]) == 1:
         (only,) = sp["samples"]
@@ -447,7 +516,8 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
             "reference": reference_payload(settings["library"]), **model_info(settings)}
 
 
-def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
+def analyze_whole(sp: dict, settings: dict, include=None, manual=None) -> dict:
+    """manual: {sample: (method, params)} -> that method only, assembled from the parameters (Adjust panel)."""
     sp, used_blank = _apply_blank(sp, settings["blank"])
     names = [n for n in sp["samples"] if include is None or n in include]
     if not names:
@@ -476,7 +546,25 @@ def analyze_whole(sp: dict, settings: dict, include=None) -> dict:
         dec["gaussian"] = {"band_mode": "free", "max_shift": shift, "fwhm_range": frange}
         if settings["bands"]:
             dec["gaussian"]["bands"] = settings["bands"]
+    if settings["pigments"]:   # per-sample refit with a subset of the organism's pigments
+        sel = settings["pigments"]
+        lib_p = [p for p in sel if p in cs.get_library(settings["library"]).pigments()]
+        if not lib_p:
+            raise InputError("none of the chosen pigments is in the reference library")
+        dec["nnls"] = {"pigments": lib_p, "include_pe": "PE" in lib_p}
+        if settings["band_mode"] == "shapes":
+            dec["gaussian"].update({"pigments": lib_p, "include_pe": "PE" in lib_p})
+        else:
+            bands = settings["bands"] or cs.pigments.nominal_bands(cs.pigments.PIGMENTATION[settings["pigmentation"]])
+            dec["gaussian"]["bands"] = [b for b in bands if b["pigment"] in sel]
+            dec["gaussian"]["include_pe"] = "PE" in sel
+            if not dec["gaussian"]["bands"]:
+                raise InputError("no Gaussian band belongs to the chosen pigments")
     n_unc = settings["uncertainty_n"]
+    if manual:
+        dec["manual"] = {n: {m: prm} for n, (m, prm) in manual.items()}
+        dec["method"] = sorted({m for m, _ in manual.values()})
+        n_unc = 0
     payload = {"spectra": {"wavelength": wl, "samples": S, "metadata": {}, "source": sp.get("source") or {}},
                "metadata": {n: {"group": g} for n, g in groups.items()},
                "library": settings["library"], "pigmentation": settings["pigmentation"],
@@ -549,6 +637,8 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
                  "bands": [{k: _r(v) if not isinstance(v, str) else v for k, v in b.items()} for b in r["bands"]],
                  "model": r["model"], "model_selection": r.get("model_selection", []),
                  "warnings": r.get("warnings", [])}
+            if r.get("manual"):
+                d["manual"] = True           # parameters set by hand (Adjust panel), not a least-squares fit
             if r.get("shape_params"):
                 d["shape_params"] = {p: {k: _r(v) for k, v in x.items()} for p, x in r["shape_params"].items()}
             if r.get("uncertainty"):
@@ -1110,6 +1200,36 @@ def absorption_analyze():
         import traceback
         traceback.print_exc()
         return _error("An internal error occurred while analysing the spectra.", 500)
+
+
+@absorption_bp.route("/api/absorption_manual", methods=["POST"])
+@limiter.limit("600 per minute")     # the sliders call it while dragging (one request in flight at a time)
+def absorption_manual():
+    """JSON: {spectra (the sample, + blanks), settings, sample, params: {method, amounts|shapes|bands, baseline}}
+    -> the sample's result assembled from the parameters (Adjust panel, manual sliders); nothing is optimised."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise InputError("JSON body expected")
+        settings = clean_settings(body.get("settings"))
+        settings["uncertainty_n"] = 0
+        sp = _validate_spectra_json(body.get("spectra"))
+        name = _clean_name(body.get("sample") or "")
+        if name not in sp["samples"]:
+            raise InputError("sample not found")
+        method, params = clean_manual(body.get("params"), settings)
+        result = analyze_whole(sp, settings, include={name}, manual={name: (method, params)})
+        if method not in result["samples"].get(name, {}):
+            fail = next((f["message"] for f in result["qc"] if f.get("code") == "FIT_FAILED"), "manual fit failed")
+            raise InputError(fail)
+        result["status"] = "ok"
+        return jsonify(result)
+    except InputError as e:
+        return _error(str(e))
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _error("An internal error occurred while evaluating the manual fit.", 500)
 
 
 @absorption_bp.route("/api/absorption_validate", methods=["POST"])

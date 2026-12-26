@@ -39,10 +39,13 @@ const ABS = (() => {
   const FORMAT_HINT = {
     table: 'Wavelength (nm) in the first column, one column per sample with its name in the header row. '
       + 'Excel, CSV or text; several files can be combined. See “Input format” above.',
-    shimadzu: 'UVProbe text export (“Wavelength nm.”, “Abs.”), one file per sample; the sample name is taken from the '
-      + 'title line or the file name. This reader has not been checked on a real export file yet: please report problems.',
+    shimadzu: 'Spectrum files as saved by UVProbe (.spc), one file per sample, absorbance mode. Each sample is named after '
+      + 'its file, so rename the files (e.g. “WT_1.spc”) before uploading. UVProbe text exports (.txt) are read too. '
+      + 'Checked on UV-2600 and UV-2400PC files (UVProbe 2.42).',
     paste: 'Copy the block from your spreadsheet (wavelength column plus sample columns, including the header row) and paste it below.',
   };
+  const TABLE_ACCEPT = '.xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat,.asc,.spc';
+  const SHIMADZU_ACCEPT = '.spc,.txt';
   const MODE_LABEL = { whole: 'Whole cells', chl_car: 'Methanol extract (Chl, Car)', pbs: 'PBS extract (PC, APC)' };
   const METHOD_LABEL = { nnls: 'Reference spectra', gaussian: 'Gaussian bands' };
   // the Gaussian label names its band model (pigment shapes / free bands)
@@ -56,7 +59,7 @@ const ABS = (() => {
   const st = {
     mode: 'whole', files: [], results: {}, spectra: {}, include: {}, groups: {}, sampleSettings: {},
     charts: {}, busy: false, view: {}, viewSeq: 0, stopReq: false, fitCtl: null, notFitted: new Set(), refPreview: null,
-    bands: null, adjBands: {}, fitSel: null, fitStale: false, gOrder: 1, hiddenSeries: {},
+    bands: null, adjBands: {}, adjSet: {}, manual: {}, manPreview: null, manReq: null, fitSel: null, fitStale: false, gOrder: 1, hiddenSeries: {},
     figStyle: null, displayTouched: false, lastVal: null, gview: {}, gSeq: 0, gNorm: 'none',
   };
   // results of a fit are flagged for review below this R² (whole-cell fits are typically > 0.99)
@@ -104,7 +107,8 @@ const ABS = (() => {
     $('abs-files-step').style.display = fmt === 'paste' ? 'none' : '';
     $('abs-paste-step').style.display = fmt === 'paste' ? '' : 'none';
     $('abs-files-label').innerHTML = '<span class="badge badge-primary mr-1">2</span> ' +
-      (fmt === 'shimadzu' ? 'Select the exported .txt files (one per sample)' : 'Select files (.xlsx, .xls, .csv, .txt)');
+      (fmt === 'shimadzu' ? 'Select the .spc files (one per sample)' : 'Select files (.xlsx, .xls, .csv, .txt)');
+    $('abs-files').accept = fmt === 'shimadzu' ? SHIMADZU_ACCEPT : TABLE_ACCEPT;
     document.querySelectorAll('.abs-tile').forEach(t => t.classList.toggle('selected', t.dataset.format === fmt));
     updateAnalyzeBtn();
   }
@@ -217,6 +221,8 @@ const ABS = (() => {
   // ──────────────────────────────────────────────────────────── upload
   function setFiles(list) {
     st.files = Array.from(list || []);
+    // .spc files picked under another format: they are Shimadzu UVProbe files, show that format's help
+    if (st.files.length && st.files.every(f => /\.spc$/i.test(f.name)) && $('abs-format').value !== 'shimadzu') setFormat('shimadzu');
     $('abs-file-label').textContent = st.files.length ? `${st.files.length} file(s): ${st.files.map(f => f.name).join(', ')}` : 'No files selected';
     updateAnalyzeBtn();
   }
@@ -275,7 +281,7 @@ const ABS = (() => {
       st.include[mode] = new Set(Object.keys(st.spectra[mode].samples));
       st.groups[mode] = {};
       st.sampleSettings[mode] = {};
-      if (mode === 'whole') { st.adjBands = {}; st.fitSel = null; st.fitStale = false; }
+      if (mode === 'whole') { st.adjBands = {}; st.adjSet = {}; st.manual = {}; st.manPreview = null; st.fitSel = null; st.fitStale = false; }
     }
     if (mode === st.mode) { render(mode); fillModeBar(mode); }
     updateValidationStatus();
@@ -567,7 +573,7 @@ const ABS = (() => {
       const ss = (st.sampleSettings[mode] || {})[n] || {};
       const v = k => ss[k] ?? s[k] ?? ((sp.metadata[n] || {})[k]) ?? 1;
       h += `<tr data-name="${esc(n)}"><td><input type="checkbox" class="abs-inc" ${inc.has(n) ? 'checked' : ''} aria-label="Include ${esc(n)}"></td>` +
-        `<td>${esc(n)}</td><td class="text-muted">${esc((sp.files || {})[n] || '')}</td>` +
+        `<td>${esc(n)}</td><td class="text-muted"${(sp.metadata[n] || {}).annotation ? ` title="${esc(sp.metadata[n].annotation)}"` : ''}>${esc((sp.files || {})[n] || '')}</td>` +
         `<td>${groupOf(mode, res, n) ? `<span class="badge badge-info">${esc(groupOf(mode, res, n))}</span>` : '<span class="text-muted">—</span>'}</td>`;
       if (ext) Object.keys(SS).forEach(k => {
         h += `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss" data-k="${k}" style="width:5.5rem" value="${esc(v(k))}" aria-label="${k} of ${esc(n)}"></td>`;
@@ -609,15 +615,18 @@ const ABS = (() => {
     renderFit(); renderReferencePanel();
   }
 
-  function renderFit() {
+  // opts.preview: redraw with the manual-slider preview, keep the sliders (they are being dragged)
+  function renderFit(opts = {}) {
     const res = st.results.whole; if (!res) return;
     const n = $('abs-fit-sample').value; const m = $('abs-fit-method').value;
-    const r = (res.samples[n] || {})[m];
-    st.fitSel = n;
+    const pv = st.manPreview && st.manPreview.n === n && st.manPreview.m === m ? st.manPreview.r : null;
+    const r = pv || (res.samples[n] || {})[m];
+    if (!opts.preview && (st.fitSel !== n || st.adjMethod !== m)) st.manPreview = null;
+    st.fitSel = n; st.adjMethod = m;
     document.querySelectorAll('.abs-thumb').forEach(t => t.classList.toggle('active', t.dataset.name === n));
-    renderAdjust(n, m);
+    if (!opts.preview) renderAdjust(n, m);
     destroy('fit'); destroy('resid');
-    if (!r) { $('abs-fit-stats').textContent = 'No fit for this sample.'; $('abs-fit-table').innerHTML = ''; return; }
+    if (!r) { st.manHandles = []; $('abs-fit-stats').textContent = 'No fit for this sample.'; $('abs-fit-table').innerHTML = ''; return; }
     const wl = res.wavelength;
     const pts = y => wl.map((w, i) => ({ x: w, y: y[i] }));
     const base = r.baseline;
@@ -637,12 +646,20 @@ const ABS = (() => {
     });
     const opt = baseOptions('Wavelength (nm)', 'Absorbance');
     xExtent(opt, wl); opt.scales.y.beginAtZero = true;
+    // while adjusting, the y range stays put: a handle stays under the pointer when the curves are redrawn
+    if (st.manOn) {
+      if (!opts.preview || !st.manYMax) st.manYMax = 1.25 * Math.max(1e-3, ...r.observed.filter(isNum), ...r.fitted.filter(isNum));
+      opt.scales.y.max = +st.manYMax.toPrecision(3);
+      opt.plugins.tooltip.enabled = !st.manDrag;
+    }
     opt.plugins.tooltip.callbacks.label = c => {
       const d = c.dataset;
       if (d._lower) return `${d.label}: ${fmt(c.parsed.y - d._lower[c.dataIndex], 4)}`;
       return `${d.label}: ${fmt(c.parsed.y, 4)}`;
     };
-    st.charts.fit = new Chart($('abs-fit-chart'), { type: 'line', data: { datasets: ds }, options: opt, plugins: [fitRangeShade(res.fit_range)] });
+    st.manHandles = st.manOn ? manHandles(r, m, res) : [];
+    $('abs-fit-chart').classList.toggle('abs-man-on', !!st.manOn);
+    st.charts.fit = new Chart($('abs-fit-chart'), { type: 'line', data: { datasets: ds }, options: opt, plugins: [fitRangeShade(res.fit_range), MAN_PLUGIN] });
     const ro = baseOptions('Wavelength (nm)', 'Residual');
     ro.plugins.legend.display = false; xExtent(ro, wl);
     const rmax = Math.max(1e-4, ...r.residual.filter(isNum).map(Math.abs)) * 1.15;  // symmetric about 0
@@ -653,7 +670,8 @@ const ABS = (() => {
     const f = r.fit;
     const bp = r.baseline_params;
     const fr = res.fit_range;
-    $('abs-fit-stats').textContent = (fr ? `fit ${fr[0]}–${fr[1]} nm · ` : '') + `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
+    $('abs-fit-stats').textContent = (pv ? 'PREVIEW (not applied) · ' : r.manual ? 'MANUAL values · ' : '') +
+      (fr ? `fit ${fr[0]}–${fr[1]} nm · ` : '') + `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
       (bp.a500 !== undefined ? ` · scattering a500 ${fmt(bp.a500, 3)}, b ${fmt(bp.b, 3)}` : '');
     const mass = r.ratio_basis === 'mass';
     let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th>µg mL⁻¹ (1 cm)</th>' : '') +
@@ -951,13 +969,14 @@ const ABS = (() => {
     st.stopReq = false; st.fitCtl = window.AbortController ? new AbortController() : null;
     stop.classList.remove('abs-hide'); stop.disabled = false;
     const adjOn = freeBandsOn();  // per-sample bands are free bands: used only with that model
-    const plain = names.filter(n => !(adjOn && st.adjBands[n])), adjusted = names.filter(n => adjOn && st.adjBands[n]);
+    const own = n => (adjOn && st.adjBands[n]) || st.adjSet[n];
+    const plain = names.filter(n => !own(n)), adjusted = names.filter(own);
     // at most 4 requests per batch (progress in quarters): /api/absorption_analyze allows 60 per minute,
     // so a user can refit ~15 times a minute while trying constraints
     const size = Math.max(2, Math.ceil(plain.length / 4));
     const jobs = [];
     for (let i = 0; i < plain.length; i += size) jobs.push({ include: plain.slice(i, i + size), bands: null });
-    adjusted.forEach(n => jobs.push({ include: [n], bands: st.adjBands[n] }));
+    adjusted.forEach(n => jobs.push({ include: [n], bands: adjOn ? st.adjBands[n] || null : null, override: st.adjSet[n] || null }));
     let done = 0;
     const fitted = new Set();
     try {
@@ -965,9 +984,15 @@ const ABS = (() => {
         if (st.stopReq) break;
         btn.innerHTML = `<i class="fa fa-spinner fa-spin mr-1"></i>${done} / ${names.length}`;
         prog.textContent = job.include.join(', ');
-        await fitChunk(job.include, job.bands, st.fitCtl && st.fitCtl.signal);
+        await fitChunk(job.include, job.bands, st.fitCtl && st.fitCtl.signal, job.override);
         job.include.forEach(n => fitted.add(n));
         done += job.include.length;
+      }
+      // manual values survive a refit: re-evaluated with the current settings
+      for (const n of names.filter(x => st.manual[x])) {
+        if (st.stopReq) break;
+        prog.textContent = `${n} (manual values)`;
+        await reapplyManual(n);
       }
       if (st.stopReq) throw new DOMException('stopped', 'AbortError');
       res.fitted = true; st.fitStale = false; st.notFitted = new Set();
@@ -994,16 +1019,20 @@ const ABS = (() => {
     if (st.fitCtl) st.fitCtl.abort();
   }
 
-  async function fitChunk(include, bands, signal) {
+  async function fitChunk(include, bands, signal, override) {
     const body = { ...specBody('whole'), include, fit: true };
     if (body.settings.band_mode === 'free' && st.bands) body.settings.bands = pigmBands(st.bands);
     else delete body.settings.bands;
     if (bands) body.settings = { ...body.settings, bands: pigmBands(bands), band_mode: 'free' };
+    if (override) body.settings = { ...body.settings, ...override };
     const j = await postJSON('/api/absorption_analyze', body, signal);
     const res = st.results.whole;
     include.forEach(n => { if (j.samples[n]) res.samples[n] = j.samples[n]; else res.samples[n] = {}; st.notFitted.delete(n); });
-    ['methods', 'default_method', 'wavelength', 'fit_range', 'library', 'ratio_basis', 'reference', 'pigmentation', 'pigments_model', 'ratio_keys', 'band_mode'].forEach(k => { res[k] = j[k]; });
-    res.settings = { ...j.settings, bands: st.bands, band_mode: $('abs-band-mode').value };
+    // a refit with one sample's own settings must not become the batch settings (Methods text, export)
+    if (!override || !res.settings) {
+      ['methods', 'default_method', 'wavelength', 'fit_range', 'library', 'ratio_basis', 'reference', 'pigmentation', 'pigments_model', 'ratio_keys', 'band_mode'].forEach(k => { res[k] = j[k]; });
+      res.settings = { ...j.settings, bands: st.bands, band_mode: $('abs-band-mode').value, pigments: null };
+    }
     const these = new Set(include);
     res.qc = [...(res.qc || []).filter(f => !(FIT_QC.has(f.code) && these.has(f.sample))),
               ...(j.qc || []).filter(f => FIT_QC.has(f.code) && these.has(f.sample))];
@@ -1015,19 +1044,385 @@ const ABS = (() => {
     showError(''); busy(true, `Refitting ${n}…`);
     $('abs-adj-msg').textContent = 'Fitting…';
     try {
-      await fitChunk([n], st.adjBands[n] || null);
-      $('abs-adj-msg').textContent = st.adjBands[n] ? 'Refitted with the bands of this sample.' : 'Refitted with the batch bands.';
+      delete (st.manual[n] || {})[$('abs-fit-method').value];
+      if (st.manual[n] && !Object.keys(st.manual[n]).length) delete st.manual[n];
+      st.manPreview = null;
+      await fitChunk([n], freeBandsOn() ? st.adjBands[n] || null : null, undefined, st.adjSet[n] || null);
+      if (st.manual[n]) await reapplyManual(n);   // the other method's manual values stay
+      $('abs-adj-msg').textContent = ownSettings(n) ? 'Refitted with the settings of this sample.' : 'Refitted with the batch settings.';
     } catch (e) { showError(e.message); $('abs-adj-msg').textContent = ''; }
-    finally { busy(false); renderFitSummary(); renderFit(); drawThumbs(); renderParamSelect('whole'); renderPigments('whole'); }
+    finally { busy(false); afterSampleChange(); }
+  }
+  function afterSampleChange() { renderFitSummary(); renderFit(); drawThumbs(); renderParamSelect('whole'); renderPigments('whole'); }
+  function ownSettings(n) { return !!(st.adjSet[n] || (freeBandsOn() && st.adjBands[n])); }
+
+  // ── Adjust panel, part 1: refit with own settings (pigments, baseline, constraints, free bands)
+  function renderAdjust(n, m) {
+    const res = st.results.whole; if (!res) return;
+    const r = (res.samples[n] || {})[m];
+    const pigm = (res.settings || {}).pigmentation || $('abs-pigmentation').value;
+    const cand = ((PIGM()[pigm] || {}).pigments || res.pigments_model || []).slice().sort(byPig);
+    const own = st.adjSet[n] || {};
+    const on = new Set(own.pigments || res.pigments_model || cand);
+    const setOwn = (k, v, batch) => {
+      const o = { ...(st.adjSet[n] || {}) };
+      if (v === batch || (Array.isArray(v) && JSON.stringify(v) === JSON.stringify(batch))) delete o[k]; else o[k] = v;
+      if (Object.keys(o).length) st.adjSet[n] = o; else delete st.adjSet[n];
+      $('abs-adj-msg').textContent = 'Changed: click Refit this sample.';
+      adjState(n, m);
+    };
+    const box = $('abs-adj-pigs');
+    box.innerHTML = cand.map(p => `<label class="mb-0 small d-inline-flex align-items-center" style="gap:3px"><input type="checkbox" class="abs-adj-pig" value="${esc(p)}"${on.has(p) ? ' checked' : ''}>` +
+      `<span class="abs-legend-dot" style="background:${COLORS[p] || NEUTRAL}"></span>${esc(LABELS[p] || p)}</label>`).join('');
+    const batchPigs = (res.pigments_model || cand).slice().sort(byPig);
+    box.querySelectorAll('.abs-adj-pig').forEach(cb => cb.addEventListener('change', () => {
+      const sel = [...box.querySelectorAll('.abs-adj-pig:checked')].map(x => x.value).sort(byPig);
+      if (!sel.length) { cb.checked = true; return; }
+      setOwn('pigments', sel, batchPigs);
+    }));
+    const bs = (res.settings || {}).baseline || $('abs-baseline').value;
+    $('abs-adj-baseline').value = own.baseline || bs;
+    $('abs-adj-baseline').onchange = e => setOwn('baseline', e.target.value, bs);
+    const fz = String((res.settings || {}).freedom ?? $('abs-freedom').value);
+    $('abs-adj-freedom').value = own.freedom !== undefined ? String(own.freedom) : fz;
+    $('abs-adj-freedom').onchange = e => setOwn('freedom', parseInt(e.target.value, 10), parseInt(fz, 10));
+    // constraints and free bands act on the Gaussian fit: shown when that method is on display
+    $('abs-adj-freedom-wrap').classList.toggle('abs-hide', m !== 'gaussian');
+    $('abs-adj-bandrow').classList.toggle('abs-hide', !(m === 'gaussian' && freeBandsOn()));
+    const bands = st.adjBands[n] || clone(pigmBands(batchBands()));
+    bandChips($('abs-adj-bands'), bands, () => { st.adjBands[n] = bands; renderAdjust(n, m); $('abs-adj-msg').textContent = 'Changed: click Refit this sample.'; });
+    $('abs-adj-msg').textContent = '';
+    adjState(n, m);
+    buildManual(n, m, r);
+  }
+  function adjState(n, m) {
+    const res = st.results.whole; const r = ((res && res.samples[n]) || {})[m];
+    const tags = [];
+    if (r && r.manual) tags.push('<span class="badge badge-dark" title="Values set with the sliders, not a least-squares fit">manual</span>');
+    if (ownSettings(n)) tags.push('<span class="badge badge-info" title="Fitted with its own settings">adjusted</span>');
+    $('abs-adj-state').innerHTML = tags.join(' ') || '<span class="text-muted">uses the batch settings</span>';
+    $('abs-adj-reset').style.display = ownSettings(n) || (st.manual[n] && Object.keys(st.manual[n]).length) ? '' : 'none';
+    $('abs-man-clear').style.display = r && r.manual ? '' : 'none';
+    $('abs-man-state').innerHTML = r && r.manual ? '<span class="badge badge-dark">manual</span> values applied to this sample'
+      : 'drag handles on the plot or move the sliders; <em>Apply</em> keeps the values';
   }
 
-  function renderAdjust(n, m) {
-    const box = $('abs-adj-bands'); if (!box) return;
-    const own = st.adjBands[n];
-    const bands = own || clone(pigmBands(batchBands()));
-    bandChips(box, bands, () => { st.adjBands[n] = bands; renderAdjust(n, m); $('abs-adj-msg').textContent = 'Changed: click Refit this sample.'; });
-    $('abs-adj-reset').style.display = own ? '' : 'none';
-    if (!own) $('abs-adj-msg').textContent = 'Uses the batch bands.';
+  // ── Adjust panel, part 2: manual sliders. Every value is evaluated on the server (/api/absorption_manual,
+  // Deconvolver.manual -> the fit's own _assemble), so curves, R², concentrations and ratios have one source.
+  const MAN = { amount: 3, shift: 20, widthLo: 0.5, widthHi: 2 };
+  function manAmount(v) { return v.conc !== undefined ? v.conc : v.area; }
+  // server clamps (absorption_spectra.MANUAL_LIMITS, BAND_LIMITS): a drag never asks for more
+  const MAN_LIM = { amt: [0, 1e4], amp: [0, 1e4], sh: [-60, 60], wd: [0.1, 5], bh: [0, 20], bc: [350, 800], bf: [4, 150],
+    a500: [0, 20], b: [0.5, 4], offset: [-5, 5] };
+  const manLimOf = k => MAN_LIM[k.split(':')[0]] || [-Infinity, Infinity];
+  // step "any": the start value is the fitted value exactly (a stepped range would round it)
+  function manCell(key, val, lo, hi, unit, label) {
+    return `<div class="abs-man-cell"><input type="range" class="custom-range abs-man" data-k="${esc(key)}" data-u="${unit}" min="${lo}" max="${hi}" step="any" value="${val}" aria-label="${esc(label)}">` +
+      `<span class="v" data-v="${esc(key)}">${manFmt(val, unit)}</span></div>`;
+  }
+  const manFmt = (v, unit) => (unit === ' nm' ? (+v).toFixed(1) : fmt(+v, 3)) + (unit || '');
+  function manLine(row, label, color, cells) {
+    return `<div class="abs-man-line" data-row="${esc(row)}" style="--nc:${cells.length}"><span class="abs-man-lbl" title="${esc(label)}">` +
+      `${color ? `<span class="abs-legend-dot" style="background:${color}"></span>` : ''}${esc(label)}</span>${cells.join('')}</div>`;
+  }
+  const manHdr = cols => `<div class="abs-man-line hdr" style="--nc:${cols.length}"><span></span>${cols.map(c => `<span>${c}</span>`).join('')}</div>`;
+  function buildManual(n, m, r) {
+    const box = $('abs-man-sliders');
+    st.manBase = null;
+    $('abs-man-apply').disabled = true; $('abs-man-discard').disabled = true;
+    $('abs-man-r2').textContent = '—'; $('abs-man-msg').textContent = '';
+    document.querySelectorAll('.abs-man-gauss-hint').forEach(el => { el.style.display = m === 'nnls' ? 'none' : ''; });
+    if (!r) { box.innerHTML = '<span class="small text-muted">Fit this sample first.</span>'; return; }
+    const mass = r.ratio_basis === 'mass';
+    let h = '';
+    const pigs = Object.keys(r.components || {});
+    if (m === 'nnls') {
+      h += `<div class="abs-man-line hdr"><span>Pigment amounts ${mass ? '(µg mL⁻¹, 1 cm)' : '(band area, A·nm)'}</span></div><div class="abs-man-tbl cols">`;
+      pigs.sort(byPig).forEach(p => {
+        const v = manAmount(r.pigments[p] || {}) || 0;
+        const max = Math.max(v * MAN.amount, ...pigs.map(q => manAmount(r.pigments[q] || {}) || 0)) || 1;
+        h += manLine(`p:${p}`, LABELS[p] || p, COLORS[p], [manCell(`amt:${p}`, v, 0, +max.toPrecision(3), '', `${LABELS[p] || p} amount`)]);
+      });
+      h += '</div>';
+    } else if (r.shape_params) {
+      h += '<div class="abs-man-tbl">' + manHdr(['amount', 'shift (nm)', 'width factor']);
+      const ampTop = Math.max(1e-3, ...Object.values(r.shape_params).map(v => v.amplitude || 0));
+      Object.entries(r.shape_params).sort((a, b) => byPig(a[0], b[0])).forEach(([p, v]) => {
+        const L = LABELS[p] || p;
+        h += manLine(`p:${p}`, L, COLORS[p] || NEUTRAL, [
+          manCell(`amp:${p}`, v.amplitude, 0, +(v.amplitude > 0 ? v.amplitude * MAN.amount : ampTop).toPrecision(3), '', `${L} amount`),
+          manCell(`sh:${p}`, v.shift, -MAN.shift, MAN.shift, ' nm', `${L} shift`),
+          manCell(`wd:${p}`, v.width, MAN.widthLo, MAN.widthHi, '', `${L} width factor`)]);
+      });
+      h += '</div>';
+    } else {
+      h += '<div class="abs-man-tbl">' + manHdr(['height', 'centre (nm)', 'FWHM (nm)']);
+      const hTop = Math.max(1e-3, ...(r.bands || []).map(b => b.height || 0));
+      (r.bands || []).forEach((b, i) => {
+        h += manLine(`b:${i}`, b.name, COLORS[b.pigment] || NEUTRAL, [
+          manCell(`bh:${i}`, b.height, 0, +(b.height > 0 ? b.height * MAN.amount : hTop).toPrecision(3), '', `${b.name} height`),
+          manCell(`bc:${i}`, b.centre, Math.round(b.centre - 30), Math.round(b.centre + 30), ' nm', `${b.name} centre`),
+          manCell(`bf:${i}`, b.fwhm, +Math.max(4, b.fwhm * 0.3).toFixed(1), +(b.fwhm * 3).toFixed(1), ' nm', `${b.name} FWHM`)]);
+      });
+      h += '</div>';
+    }
+    const bp = r.baseline_params || {};
+    if (bp.a500 !== undefined) {
+      h += '<div class="abs-man-tbl mt-1">' + manHdr(['a·(λ/500)^−b: a at 500 nm', 'exponent b']) +
+        manLine('base', 'Baseline', NEUTRAL, [
+          manCell('a500', bp.a500, 0, +(Math.max(bp.a500 * 3, 0.05)).toPrecision(3), '', 'baseline a at 500 nm'),
+          manCell('b', bp.b, 0.5, 4, '', 'baseline exponent b')]) + '</div>';
+    } else if (bp.offset !== undefined) {
+      const o = Math.max(Math.abs(bp.offset) * 3, 0.05);
+      h += '<div class="abs-man-tbl mt-1">' + manLine('base', 'Baseline offset', NEUTRAL,
+        [manCell('offset', bp.offset, +(-o).toPrecision(3), +o.toPrecision(3), '', 'baseline offset')]) + '</div>';
+    }
+    box.innerHTML = h;
+    box.querySelectorAll('.abs-man').forEach(inp => {
+      inp.addEventListener('input', () => {
+        manLabel(inp);
+        $('abs-man-discard').disabled = false;
+        manHot(inp.closest('.abs-man-line').dataset.row);
+        scheduleManual(n, m);
+      });
+      inp.addEventListener('focus', () => manHot(inp.closest('.abs-man-line').dataset.row));
+    });
+    box.querySelectorAll('.abs-man-line[data-row]').forEach(line => {
+      line.addEventListener('mouseenter', () => manHot(line.dataset.row));
+      line.addEventListener('mouseleave', () => manHot(null));
+    });
+  }
+  function manLabel(inp) { $('abs-man-sliders').querySelector(`[data-v="${CSS.escape(inp.dataset.k)}"]`).textContent = manFmt(inp.value, inp.dataset.u); }
+  const manSlider = k => $('abs-man-sliders').querySelector(`.abs-man[data-k="${CSS.escape(k)}"]`);
+  // a drag on the plot moves the slider (the slider is the one store of the manual values); the range grows if needed
+  function setManSlider(k, v) {
+    const el = manSlider(k); if (!el || !isFinite(v)) return;
+    const [lo, hi] = manLimOf(k);
+    v = Math.min(hi, Math.max(lo, v));
+    if (v > +el.max) el.max = String(Math.min(hi, +(v * 1.5 || 1).toPrecision(3)));
+    if (v < +el.min) el.min = String(Math.max(lo, v < 0 ? +(v * 1.5).toPrecision(3) : 0));
+    el.value = String(v); manLabel(el);
+  }
+  // one pigment / band highlighted on the plot and in the slider table
+  function manHot(row) {
+    if (st.manHotRow === row) return;
+    st.manHotRow = row;
+    $('abs-man-sliders').querySelectorAll('.abs-man-line[data-row]').forEach(l => l.classList.toggle('hot', l.dataset.row === row));
+    if (st.charts.fit) st.charts.fit.draw();
+  }
+
+  // ── handles on the fit plot (77 K tool pattern): peak handle = amount (up/down) and position (sideways, Gaussian
+  // models); side handles at half height = width; grey = scattering baseline. Positions come from the curves the
+  // server returned; a drag converts the pointer position to parameter values and moves the sliders.
+  function manHandles(r, m, res) {
+    const wl = res.wavelength, base = r.baseline, H = [];
+    const fr = res.fit_range || [wl[0], wl[wl.length - 1]];
+    const inR = i => wl[i] >= fr[0] && wl[i] <= fr[1];
+    const argmax = (y, from) => { let k = -1, v = 0; y.forEach((q, i) => { if (inR(i) && wl[i] >= from && q > v) { v = q; k = i; } }); return k; };
+    // a pigment with a strong red band (Chl a Qy) gets its handle there, away from the crowded blue region
+    const peakOf = (y, single) => { const k = argmax(y, -Infinity); if (single || k < 0) return k; const kr = argmax(y, 550); return kr >= 0 && y[kr] >= 0.3 * y[k] ? kr : k; };
+    const halfAt = (y, k, dir) => {
+      const hv = y[k] / 2;
+      for (let i = k + dir; i >= 0 && i < wl.length; i += dir) {
+        if (y[i] <= hv) { const j = i - dir; const t = (y[j] - hv) / ((y[j] - y[i]) || 1); return { x: wl[j] + t * (wl[i] - wl[j]), i }; }
+      }
+      return null;
+    };
+    const add = (row, y, color, keys, single, centre) => {
+      let k = y ? peakOf(y, single) : -1;
+      if (k < 0 || !(y[k] > 1e-6)) {
+        // a free band at zero height: its handle sits on the baseline at the band centre, ready to be pulled up
+        if (centre === undefined) return;
+        k = wl.reduce((bi, w, i) => (Math.abs(w - centre) < Math.abs(wl[bi] - centre) ? i : bi), 0);
+        H.push({ id: `${row}|apex`, row, type: 'apex', x: wl[k], y: base[k], b: base[k], color, keys });
+        return;
+      }
+      H.push({ id: `${row}|apex`, row, type: 'apex', x: wl[k], y: base[k] + y[k], b: base[k], color, keys });
+      if (keys.width) [-1, 1].forEach(d => { const s = halfAt(y, k, d); if (s) H.push({ id: `${row}|side${d}`, row, type: 'side', x: s.x, y: base[s.i] + y[k] / 2, xc: wl[k], color, keys }); });
+    };
+    if (m === 'nnls') Object.keys(r.components).forEach(p => add(`p:${p}`, r.components[p], COLORS[p] || NEUTRAL, { amp: `amt:${p}` }));
+    else if (r.shape_params) Object.keys(r.shape_params).forEach(p => add(`p:${p}`, r.components[p], COLORS[p] || NEUTRAL, { amp: `amp:${p}`, shift: `sh:${p}`, width: `wd:${p}` }));
+    else (r.bands || []).forEach((b, i) => add(`b:${i}`, r.components[b.name], COLORS[b.pigment] || NEUTRAL, { amp: `bh:${i}`, shift: `bc:${i}`, width: `bf:${i}`, height: true }, true, b.centre));
+    const bp = r.baseline_params || {};
+    const at = x => { const i = wl.findIndex(w => w >= x); return i < 0 ? wl.length - 1 : i; };
+    if (bp.a500 !== undefined) {
+      const i = at(Math.max(500, fr[0])), j = at(Math.min(720, fr[1]));
+      H.push({ id: 'base|a500', row: 'base', type: 'a500', x: wl[i], y: base[i], color: NEUTRAL });
+      if (wl[j] > wl[i] + 50) H.push({ id: 'base|bexp', row: 'base', type: 'bexp', x: wl[j], y: base[j], color: NEUTRAL });
+    } else if (bp.offset !== undefined) {
+      const i = at((fr[0] + fr[1]) / 2);
+      H.push({ id: 'base|offset', row: 'base', type: 'offset', x: wl[i], y: base[i], color: NEUTRAL });
+    }
+    return H;
+  }
+  const MAN_PLUGIN = {
+    id: 'absManHandles',
+    afterDatasetsDraw(chart) {
+      if (!st.manOn || !st.manHandles || !st.manHandles.length) return;
+      const xs = chart.scales.x, ys = chart.scales.y, ctx = chart.ctx, A = chart.chartArea;
+      const drag = st.manDrag;
+      // the dragged handle follows the pointer, also after the curves were redrawn from a server preview
+      const px = h => (drag && drag.h.id === h.id && drag.cur ? drag.cur : h);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(A.left - 10, A.top - 10, A.right - A.left + 20, A.bottom - A.top + 20); ctx.clip();
+      // half-height span between the side handles of one peak
+      const sides = {};
+      st.manHandles.forEach(h => { if (h.type === 'side') (sides[h.row] = sides[h.row] || []).push(h); });
+      Object.entries(sides).forEach(([row, hs]) => {
+        if (hs.length < 2) return;
+        ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.strokeStyle = hs[0].color; ctx.globalAlpha = row === st.manHotRow ? 0.9 : 0.5;
+        ctx.beginPath(); ctx.moveTo(xs.getPixelForValue(px(hs[0]).x), ys.getPixelForValue(px(hs[0]).y));
+        ctx.lineTo(xs.getPixelForValue(px(hs[1]).x), ys.getPixelForValue(px(hs[1]).y)); ctx.stroke();
+      });
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      st.manHandles.forEach(h => {
+        const p = px(h), x = xs.getPixelForValue(p.x), y = ys.getPixelForValue(p.y);
+        const hot = h.row === st.manHotRow || (drag && drag.h.id === h.id);
+        ctx.fillStyle = h.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (h.row === 'base') { const s = hot ? 7 : 5.5; ctx.rect(x - s, y - s, 2 * s, 2 * s); }
+        else ctx.arc(x, y, h.type === 'apex' ? (hot ? 9 : 7) : (hot ? 6.5 : 5), 0, 2 * Math.PI);
+        ctx.fill(); ctx.stroke();
+        if (hot) { ctx.strokeStyle = '#1d1d1f'; ctx.lineWidth = 1; ctx.stroke(); }
+        // arrows: which way the handle moves
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.5; ctx.beginPath();
+        const vert = h.type === 'a500' || h.type === 'bexp' || h.type === 'offset' || (h.type === 'apex' && !h.keys.shift);
+        if (h.type !== 'side') { ctx.moveTo(x, y - 3.5); ctx.lineTo(x, y + 3.5); }
+        if (!vert) { ctx.moveTo(x - 3.5, y); ctx.lineTo(x + 3.5, y); }
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+  };
+  function manNearest(chart, ox, oy) {
+    if (!st.manOn || !st.manHandles) return null;
+    const xs = chart.scales.x, ys = chart.scales.y;
+    let best = null, bd = Infinity;
+    st.manHandles.forEach(h => {
+      const d = Math.hypot(ox - xs.getPixelForValue(h.x), oy - ys.getPixelForValue(h.y));
+      const lim = h.type === 'apex' ? 13 : 10;
+      if (d < lim && (d < bd || (d === bd && h.row === st.manHotRow))) { bd = d; best = h; }
+    });
+    return best;
+  }
+  const manCursor = h => !h ? '' : h.type === 'side' ? 'ew-resize' : (h.type === 'apex' && h.keys.shift) ? 'move' : 'ns-resize';
+  function manDragTo(X, Y) {
+    const d = st.manDrag, h = d.h, v0 = d.v0;
+    // the handle moves by the pointer's movement (no jump when it was grabbed off-centre)
+    X = h.x + (X - d.p0.x); Y = h.y + (Y - d.p0.y);
+    const n = st.fitSel, m = st.adjMethod;
+    let cx = h.x, cy = h.y;
+    if (h.type === 'apex') {
+      const den = h.y - h.b;
+      if (h.keys.height) { setManSlider(h.keys.amp, Math.max(0, Y - h.b)); cy = Math.max(h.b, Y); }   // a free band's height is its peak
+      else if (h.keys.amp && den > 1e-9) { setManSlider(h.keys.amp, v0[h.keys.amp] * Math.max(0, Y - h.b) / den); cy = Math.max(h.b, Y); }
+      if (h.keys.shift) { setManSlider(h.keys.shift, v0[h.keys.shift] + (X - h.x)); cx = X; }
+    } else if (h.type === 'side') {
+      const den = Math.abs(h.x - h.xc);
+      if (den > 1e-6) setManSlider(h.keys.width, v0[h.keys.width] * Math.abs(X - h.xc) / den);
+      cx = X;
+    } else if (h.type === 'a500') {
+      setManSlider('a500', h.y > 1e-9 ? v0.a500 * Math.max(0, Y) / h.y : Math.max(0, Y)); cy = Math.max(0, Y);
+    } else if (h.type === 'bexp') {
+      const a = parseFloat((manSlider('a500') || {}).value);
+      if (Y > 0 && a > 0) setManSlider('b', -Math.log(Y / a) / Math.log(h.x / 500));
+      cy = Y;
+    } else if (h.type === 'offset') { setManSlider('offset', v0.offset + (Y - h.y)); cy = Y; }
+    d.cur = { x: cx, y: cy };
+    $('abs-man-discard').disabled = false;
+    if (st.charts.fit) st.charts.fit.draw();
+    scheduleManual(n, m);
+  }
+  function wireManualDrag() {
+    const cv = $('abs-fit-chart');
+    cv.addEventListener('pointerdown', e => {
+      const ch = st.charts.fit; if (!ch || !st.manOn) return;
+      const h = manNearest(ch, e.offsetX, e.offsetY); if (!h) return;
+      e.preventDefault();
+      const v0 = {};
+      [...Object.values(h.keys || {}), 'a500', 'b', 'offset'].forEach(k => { const el = manSlider(k); if (el) v0[k] = parseFloat(el.value); });
+      st.manDrag = { h, v0, cur: null, p0: { x: ch.scales.x.getValueForPixel(e.offsetX), y: ch.scales.y.getValueForPixel(e.offsetY) } };
+      manHot(h.row);
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional */ }
+      cv.style.cursor = h.type === 'side' ? 'ew-resize' : 'grabbing';
+    });
+    cv.addEventListener('pointermove', e => {
+      const ch = st.charts.fit; if (!ch || !st.manOn) { cv.style.cursor = ''; return; }
+      if (!st.manDrag) { const h = manNearest(ch, e.offsetX, e.offsetY); cv.style.cursor = manCursor(h); manHot(h ? h.row : null); return; }
+      e.preventDefault();
+      manDragTo(ch.scales.x.getValueForPixel(e.offsetX), ch.scales.y.getValueForPixel(e.offsetY));
+    });
+    const end = () => { if (!st.manDrag) return; st.manDrag = null; cv.style.cursor = ''; if (st.charts.fit) st.charts.fit.draw(); };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    // the handles are on while the manual box is open; closing it drops an unapplied preview
+    if (window.jQuery) jQuery('#abs-man-box').on('shown.bs.collapse', () => { st.manOn = true; st.manYMax = null; renderFit({ preview: true }); });
+    if (window.jQuery) jQuery('#abs-man-box').on('hidden.bs.collapse', () => { st.manOn = false; st.manDrag = null; if (st.manPreview) discardManual(); else renderFit({ preview: true }); });
+  }
+  function manualParams(n, m) {
+    const res = st.results.whole; const r = (res.samples[n] || {})[m];
+    const val = k => { const el = manSlider(k); return el ? parseFloat(el.value) : undefined; };
+    const prm = { method: m, baseline: {} };
+    const bp = r.baseline_params || {};
+    if (bp.a500 !== undefined) prm.baseline = { a500: val('a500'), b: val('b') };
+    else if (bp.offset !== undefined) prm.baseline = { offset: val('offset') };
+    if (m === 'nnls') prm.amounts = Object.fromEntries(Object.keys(r.components).map(p => [p, val(`amt:${p}`)]));
+    else if (r.shape_params) prm.shapes = Object.fromEntries(Object.keys(r.shape_params).map(p => [p, { amplitude: val(`amp:${p}`), shift: val(`sh:${p}`), width: val(`wd:${p}`) }]));
+    else prm.bands = (r.bands || []).map((b, i) => ({ pigment: b.pigment, height: val(`bh:${i}`), centre: val(`bc:${i}`), fwhm: val(`bf:${i}`) }));
+    return prm;
+  }
+  // one request in flight; while it runs, the latest slider state waits and is sent next
+  function scheduleManual(n, m) {
+    clearTimeout(st.manTimer);
+    st.manTimer = setTimeout(() => {
+      st.manNext = { n, m, prm: manualParams(n, m) };
+      if (!st.manReq) runManual();
+    }, 90);
+  }
+  function manualBody(n, prm) {
+    const sp = st.spectra.whole;
+    const settings = { ...specBody('whole').settings, ...(st.adjSet[n] || {}) };
+    if (settings.band_mode === 'free' && st.bands) settings.bands = pigmBands(st.bands); else delete settings.bands;
+    if (prm.bands) settings.band_mode = 'free';
+    return { sample: n, params: prm, settings,
+      spectra: { wavelength: sp.wavelength, samples: { [n]: sp.samples[n] }, blanks: sp.blanks || {}, metadata: {}, files: {} } };
+  }
+  async function runManual() {
+    const job = st.manNext; st.manNext = null; if (!job) return;
+    st.manReq = job;
+    $('abs-man-msg').textContent = 'Evaluating…';
+    try {
+      const j = await postJSON('/api/absorption_manual', manualBody(job.n, job.prm));
+      const r = (j.samples[job.n] || {})[job.m];
+      if (r && $('abs-fit-sample').value === job.n && $('abs-fit-method').value === job.m) {
+        st.manPreview = { n: job.n, m: job.m, r, prm: job.prm };
+        $('abs-man-r2').textContent = `R² ${fmt(r.fit.r2, 5)}` + (r.ratios ? ' · ' + (st.results.whole.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios).slice(0, 3).map(k => `${k} ${fmt(r.ratios[k])}`).join(' · ') : '');
+        $('abs-man-apply').disabled = false;
+        renderFit({ preview: true });
+      }
+      $('abs-man-msg').textContent = '';
+    } catch (e) { $('abs-man-msg').textContent = e.message; }
+    finally { st.manReq = null; if (st.manNext) runManual(); }
+  }
+  function applyManual() {
+    const pv = st.manPreview; const res = st.results.whole; if (!pv || !res) return;
+    (res.samples[pv.n] = res.samples[pv.n] || {})[pv.m] = pv.r;
+    (st.manual[pv.n] = st.manual[pv.n] || {})[pv.m] = pv.prm;
+    st.manPreview = null;
+    $('abs-man-msg').textContent = 'Applied: the sample is marked manual.';
+    afterSampleChange();
+  }
+  function discardManual() { st.manPreview = null; renderFit(); }
+  // after a batch refit: evaluate the stored manual values again with the current settings
+  async function reapplyManual(n) {
+    const res = st.results.whole;
+    for (const [m, prm] of Object.entries(st.manual[n] || {})) {
+      try {
+        const j = await postJSON('/api/absorption_manual', manualBody(n, prm));
+        if ((j.samples[n] || {})[m]) (res.samples[n] = res.samples[n] || {})[m] = j.samples[n][m];
+      } catch (e) { delete st.manual[n][m]; showError(`${n}: manual values dropped (${e.message}).`); }
+    }
+    if (st.manual[n] && !Object.keys(st.manual[n]).length) delete st.manual[n];
   }
 
   function renderFitSummary() {
@@ -1060,7 +1455,7 @@ const ABS = (() => {
       h += `<tr data-name="${esc(n)}"><td>${esc(n)}</td><td>${esc(groupOf('whole', res, n)) || '<span class="text-muted">—</span>'}</td><td>${badge(r)}</td><td>${r ? fmt(r.fit.rmse, 3) : ''}</td>` +
         (m === 'gaussian' ? `<td class="small">${!r ? '' : r.shape_params ? Object.entries(r.shape_params).map(([p, v]) => `<span class="text-muted">${esc(LABELS[p] || p)}</span> ${fmt(v.shift, 2)}`).join(' · ')
           : (r.bands || []).map(b => `<span class="text-muted">${esc(b.pigment)}</span> ${Math.round(b.centre)}`).join(' · ')}</td>` : '') +
-        `<td>${status[flag]}${atLimit(r) ? ' <span class="badge badge-light border" title="A band centre or width sits at its constraint limit">at limit</span>' : ''}${st.adjBands[n] ? ' <span class="badge badge-info" title="Fitted with its own bands">adjusted</span>' : ''}</td>` +
+        `<td>${status[flag]}${atLimit(r) ? ' <span class="badge badge-light border" title="A band centre or width sits at its constraint limit">at limit</span>' : ''}${r && r.manual ? ' <span class="badge badge-dark" title="Values set with the sliders, not a least-squares fit">manual</span>' : ''}${ownSettings(n) ? ' <span class="badge badge-info" title="Fitted with its own settings (Adjust panel)">adjusted</span>' : ''}</td>` +
         `<td><button class="btn btn-sm btn-outline-secondary py-0 px-1 abs-adjust-btn">Adjust</button></td></tr>`;
     });
     $('abs-fit-table-all').innerHTML = h + '</tbody>';
@@ -1474,6 +1869,20 @@ const ABS = (() => {
     } catch (e) { showError(e.message); } finally { btn.disabled = false; }
   }
 
+  // how a sample's result was obtained (Results sheet "Fit" column, info rows, Methods text: one source)
+  function fitKind(res, n, m) {
+    const r = (res.samples[n] || {})[m];
+    if (!r) return null;
+    if (r.manual) return 'manual';
+    return ownSettings(n) ? 'own settings' : 'batch';
+  }
+  function adjustedLists(res) {
+    const m = methodOf(res); const ns = sampleNames(res);
+    return { own: ns.filter(n => ownSettings(n) && res.samples[n] && Object.keys(res.samples[n]).length),
+             manual: ns.filter(n => Object.values(res.samples[n] || {}).some(r => r && r.manual)),
+             manualDefault: ns.filter(n => fitKind(res, n, m) === 'manual') };
+  }
+
   // methods paragraph from the current settings: Excel "Methods" sheet and the Methods-text modal
   function methodsLines(mode) {
     const res = st.results[mode]; const whole = mode === 'whole'; const s = res.settings || {};
@@ -1483,15 +1892,16 @@ const ABS = (() => {
       const gauss = res.methods.includes('gaussian');
       const shapes = s.band_mode !== 'free';
       const free = s.freedom === 0 ? 'without position or width constraints' : `with band centres within ±${5 * (s.freedom || 1)} nm of their start values`;
-      const adj = shapes ? [] : Object.keys(st.adjBands).filter(n => res.samples[n]);
+      const adjL = adjustedLists(res);
       const pigs = (res.pigments_model || []).map(p => LABELS[p] || p).join(', ');
       const ord = res.methods.map(m => m === 'nnls' ? 'a non-negative least-squares fit with the in vivo reference spectra of the single pigments'
         : shapes ? 'Gaussian pigment shapes' : 'free Gaussian bands');
       return [
         `Whole-cell absorption spectra were deconvolved into the contributions of ${pigs} with ${ord.join(' and ')} between ${s.range[0]} and ${s.range[1]} nm, with a ${s.baseline === 'power_law' ? 'power-law scattering baseline a·(λ/500)^−b fitted jointly' : s.baseline + ' baseline'}; the values reported are from ${ord[0]}.`,
         gauss ? (shapes ? `For the Gaussian bands, each reference spectrum was written as a sum of Gaussian bands and fitted with one amplitude, one common shift (at most ±${s.freedom === 0 ? 60 : 5 * (s.freedom || 1)} nm) and one common width factor per pigment, with a weak prior towards the reference shape.`
-          : `Gaussian bands (${pigmBands(s.bands || window.ABS_DEFAULT_BANDS || []).map(x => `${x.pigment} ${Math.round(x.centre)} nm`).join(', ')}) were fitted ${free}; optional bands were kept only when they improved the Bayesian information criterion.` +
-          (adj.length ? ` The bands of ${adj.length} sample(s) (${adj.join(', ')}) were adjusted manually.` : '')) : '',
+          : `Gaussian bands (${pigmBands(s.bands || window.ABS_DEFAULT_BANDS || []).map(x => `${x.pigment} ${Math.round(x.centre)} nm`).join(', ')}) were fitted ${free}; optional bands were kept only when they improved the Bayesian information criterion.`) : '',
+        adjL.own.length ? `${adjL.own.length} sample(s) (${adjL.own.join(', ')}) were fitted with their own settings (pigments, baseline, constraints or bands; see the Results sheet).` : '',
+        adjL.manual.length ? `For ${adjL.manual.length} sample(s) (${adjL.manual.join(', ')}) the pigment amounts${shapes ? ', shifts, widths' : ''} or baseline were set manually; these values are not least-squares fits.` : '',
         `Reference library: ${res.library.name} v${res.library.version} (${res.library.units}). ${res.library.description}`,
         massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
         groups,
@@ -1729,7 +2139,8 @@ const ABS = (() => {
     if (whole) resCols.push({ key: 'Method', type: 'text' });
     else Object.entries(VOL).forEach(([k, [label, unit]]) => resCols.push({ key: k, label, unit }));
     ps.forEach(p => resCols.push({ key: p.key, label: p.label, unit: p.unit }));
-    if (whole) resCols.push({ key: 'rmse', label: 'RMSE' }, { key: 'a500', label: 'Scattering a500' }, { key: 'b', label: 'Scattering exponent b' });
+    if (whole) resCols.push({ key: 'rmse', label: 'RMSE' }, { key: 'a500', label: 'Scattering a500' }, { key: 'b', label: 'Scattering exponent b' },
+      { key: 'fit_kind', label: 'Fit', type: 'text' });
     resCols.push({ key: 'qc', label: 'QC note', type: 'text' });
     const rows = [];
     groups.forEach(([g, ns]) => ns.forEach(n => methods.forEach(m => {
@@ -1739,6 +2150,7 @@ const ABS = (() => {
         row.Method = mlabel(m);
         ps.forEach(p => { row[p.key] = r ? value(mode, res, n, p.key, m) : NaN; });
         row.rmse = r ? r.fit.rmse : NaN; row.a500 = r ? r.baseline_params.a500 : NaN; row.b = r ? r.baseline_params.b : NaN;
+        row.fit_kind = fitKind(res, n, m);
       } else {
         const s = res.samples[n].settings || {};
         Object.keys(VOL).forEach(k => { row[k] = s[k]; });
@@ -1807,7 +2219,8 @@ const ABS = (() => {
       ['Gaussian model', s.band_mode === 'free' ? 'free bands' : 'pigment shapes (from the reference spectra)'],
       ['Gaussian constraints', s.freedom === 0 ? 'free' : `${s.freedom}× nominal`],
       ['Gaussian bands', s.band_mode === 'free' ? pigmBands(s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ') : 'reference-spectrum templates'],
-      ['Manually adjusted samples', (s.band_mode === 'free' && Object.keys(st.adjBands).join(', ')) || 'none']);
+      ['Samples fitted with own settings', adjustedLists(res).own.join(', ') || 'none'],
+      ['Samples with manual values', adjustedLists(res).manual.join(', ') || 'none']);
     else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
       ...(res.equation_info ? [['Equations used', res.equation_info.formulas.join('; ')]] : []));
     return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
@@ -1839,7 +2252,7 @@ const ABS = (() => {
   function saveSession() {
     const out = { tool: 'cyanotools_absorption', version: 2, mode: st.mode, settings: settings(), spectra: st.spectra,
       include: Object.fromEntries(Object.entries(st.include).map(([k, v]) => [k, [...v]])), groups: st.groups, sample_settings: st.sampleSettings,
-      adjusted_bands: st.adjBands, fitted: !!(st.results.whole && st.results.whole.fitted) };
+      adjusted_bands: st.adjBands, adjusted_settings: st.adjSet, manual: st.manual, fitted: !!(st.results.whole && st.results.whole.fitted) };
     const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `absorption_session_${stamp()}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -1860,7 +2273,7 @@ const ABS = (() => {
       if (s.freedom !== undefined) $('abs-freedom').value = String(s.freedom);
       st.bands = s.bands || null; renderBatchBands();
       st.spectra = j.spectra || {}; st.groups = j.groups || {}; st.sampleSettings = j.sample_settings || {};
-      st.adjBands = j.adjusted_bands || {};
+      st.adjBands = j.adjusted_bands || {}; st.adjSet = j.adjusted_settings || {}; st.manual = j.manual || {};
       st.include = Object.fromEntries(Object.entries(j.include || {}).map(([k, v]) => [k, new Set(v)]));
       st.results = {};
       for (const m of Object.keys(st.spectra)) { st.mode = m; await rerun(m); }
@@ -1903,7 +2316,11 @@ const ABS = (() => {
       renderBatchBands(); markStale(); });
     $('abs-band-reset').addEventListener('click', () => { st.bands = null; renderBatchBands(); markStale(); });
     $('abs-adj-refit').addEventListener('click', () => refitSample(st.fitSel));
-    $('abs-adj-reset').addEventListener('click', () => { delete st.adjBands[st.fitSel]; refitSample(st.fitSel); });
+    $('abs-adj-reset').addEventListener('click', () => { const n = st.fitSel; delete st.adjBands[n]; delete st.adjSet[n]; delete st.manual[n]; refitSample(n); });
+    wireManualDrag();
+    $('abs-man-apply').addEventListener('click', applyManual);
+    $('abs-man-discard').addEventListener('click', discardManual);
+    $('abs-man-clear').addEventListener('click', () => refitSample(st.fitSel));
     $('abs-thumb-common').addEventListener('change', drawThumbs);
     // groups tab
     // colour scheme: remembered per browser; repaints every series plot (pigment colours are fixed)

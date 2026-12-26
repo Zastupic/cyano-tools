@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from ._utils import as_spectra, to_jsonable, group_of, trapz
 from .interpretation import interpret_ratios
-from .deconvolution import deconvolve
+from .deconvolution import deconvolve, get_deconvolver
 from .reference import get_library
 from .pigments import PIGMENTATION, nominal_bands, default_model_pigments
 from .parsing import parse_table, parse_metadata
@@ -18,7 +18,7 @@ VERSION = "0.1.0"
 # scattering-correction error; the Gaussian fit gives band centres/widths and is equally good with a joint baseline.
 DEFAULT_METHOD = "nnls"
 DEFAULT_UNCERTAINTY = {"method": "bootstrap", "n": 30, "seed": 0}
-_RESERVED = {"method", "range", "options", "uncertainty", "gaussian", "nnls"}
+_RESERVED = {"method", "range", "options", "uncertainty", "gaussian", "nnls", "manual"}
 # relative difference between NNLS and Gaussian ratios that raises METHOD_DISAGREEMENT
 DISAGREEMENT_THRESHOLD = 0.20
 
@@ -75,6 +75,8 @@ def analyze(payload: dict) -> dict:
       deconvolution  {'method': 'nnls'|'gaussian'|'both'|[..], 'range': [lo, hi], 'baseline': ..,
                       'gaussian': {.., 'band_mode': 'free'|'shapes'}, 'nnls': {..}}  (default baseline: joint 'power_law' unless a
                       scattering correction is requested in preprocessing)
+                     'manual': {sample: {method: params}} assembles that sample's result from parameters set by
+                      hand (``Deconvolver.manual``) instead of fitting; the result carries ``manual: True``
       uncertainty    {'method': 'bootstrap'|'monte_carlo', 'n': 30, 'seed': 0}; n=0 disables
       interpret      bool (default True) - rule-based interpretation of the ratios
     """
@@ -136,8 +138,12 @@ def analyze(payload: dict) -> dict:
                     opts["bands"] = [b for b in bands if b["pigment"] in PIGMENTATION[pigm]]
                     if not opts["bands"]:
                         raise ValueError("no Gaussian band belongs to the chosen pigmentation")
+            manual = ((dcfg.get("manual") or {}).get(name) or {}).get(m)
             try:
-                res = deconvolve(wl, y, m, uncertainty=unc if unc else None, **opts)
+                if manual:   # parameters set by hand (CyanoTools): assembled, not optimised
+                    res = get_deconvolver(m, **opts).manual(wl, y, manual)
+                else:
+                    res = deconvolve(wl, y, m, uncertainty=unc if unc else None, **opts)
             except Exception as e:  # keep going; report structured failure
                 out["qc"].append({"code": "FIT_FAILED", "severity": "error", "sample": name,
                                   "message": f"{m} fit failed: {e}", "value": None})

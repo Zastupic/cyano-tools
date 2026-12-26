@@ -653,3 +653,280 @@ def test_method_both_was_removed(client):
     html = client.get("/absorption").get_data(as_text=True)
     assert 'data-method="both"' not in html and '<option value="both">Both</option>' not in html
     assert 'data-method="nnls"' in html and 'data-method="gaussian"' in html
+
+
+# ---------------------------------------------------------------- Shimadzu UVProbe .spc (2026-12-26)
+SPC = os.path.join(ROOT, "tests", "fixtures", "absorption_spc")
+SPC_SPHERE = ["File_220319_115401", "File_220319_115747", "File_220319_120632"]   # UV-2400PC, integrating sphere
+SPC_SHORT = "File_220308_162944"                                                    # aborted scan, 541-750 nm
+
+
+def _spc(name):
+    return (f"{name}.spc", open(os.path.join(SPC, f"{name}.spc"), "rb").read())
+
+
+def test_uvprobe_spc_matches_the_uvprobe_export():
+    """Golden: the .spc arrays equal UVProbe's own data export (3 decimals) of the same scans."""
+    import pandas as pd
+    ref = pd.read_csv(os.path.join(SPC, "uvprobe_export_3dec.csv"))
+    for n in SPC_SPHERE:
+        sp = A.cs.parsing.parse_uvprobe_spc(_spc(n)[1], name=n)
+        wl = sp["wavelength"]
+        assert wl[0] == 350 and wl[-1] == 750 and np.all(np.diff(wl) == 1)       # file runs 750 -> 350 nm
+        y = np.interp(ref["wavelength_nm"], wl, sp["samples"][n])
+        np.testing.assert_allclose(y, ref[n], atol=0.0005 + 1e-9)
+
+
+def test_uvprobe_spc_upload(client):
+    r = _post(client, "whole", [_spc(n) for n in SPC_SPHERE])
+    j = r.get_json()
+    assert r.status_code == 200, j
+    assert set(j["samples"]) == set(SPC_SPHERE)                                   # named after the files
+    assert j["spectra"]["files"] == {n: n for n in SPC_SPHERE}
+    note = j["spectra"]["metadata"]["File_220319_115401"]["annotation"]
+    assert note == "UV-2400PC Series, measured 2022-03-19 11:54, slit 1.0 nm"
+    assert not any(f["code"] in ("RANGE_LIMITED", "PARTIAL_COLUMN") for f in j["qc"])
+
+
+def test_uvprobe_short_scan_is_named_as_the_range_limit(client):
+    j = _post(client, "whole", [_spc(SPC_SPHERE[0]), _spc(SPC_SHORT)]).get_json()
+    lim = [f for f in j["qc"] if f["code"] == "RANGE_LIMITED"]
+    assert len(lim) == 1 and lim[0]["sample"] == SPC_SHORT and lim[0]["value"] == [541.0, 750.0]
+    assert SPC_SHORT in lim[0]["message"]
+
+
+def test_uvprobe_non_absorbance_mode_is_rejected(client):
+    name, raw = _spc(SPC_SPHERE[0])
+    assert raw.count(b"Absorbance") >= 1
+    r = _post(client, "whole", [(name, raw.replace(b"Absorbance", b"Reflectanc"))])   # same length: stream intact
+    assert r.status_code == 400 and "only absorbance" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("raw", [b"\x4b\x4b" + b"\0" * 600,                          # Galactic SPC-like header
+                                 b"not a compound file",
+                                 None])                                              # truncated UVProbe file
+def test_other_or_damaged_spc_is_a_clear_400(client, raw):
+    if raw is None:
+        raw = _spc(SPC_SPHERE[0])[1][:3000]
+    r = _post(client, "whole", [("x.spc", raw)])
+    assert r.status_code == 400
+    assert "UVProbe" in r.get_json()["error"]
+
+
+def test_uvprobe_spc_is_not_mistaken_for_excel():
+    """UVProbe .spc and legacy .xls share the OLE2 magic: the .spc reader must win, whatever the extension."""
+    raw = _spc(SPC_SPHERE[0])[1]
+    assert A.cs.parsing.is_excel_bytes(raw) and A.cs.parsing.is_uvprobe_bytes(raw)
+    sp = A.cs.parse_table(raw)
+    assert sp["wavelength"][0] == 350 and len(sp["samples"]) == 1
+
+
+def _write_cfb(streams: dict) -> bytes:
+    """Minimal OLE2 compound-file writer for tests: {"/a/b/stream": bytes} -> file bytes.
+    Every stream lives in regular 512-byte sectors (mini-stream cutoff 0); siblings are chained via 'right'."""
+    import struct
+    SEC, END, FREE, FATSEC, NOS = 512, 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD, 0xFFFFFFFF
+    nodes = {"": {"type": 5, "children": []}}
+    for path in streams:
+        parts = path.strip("/").split("/")
+        for i in range(len(parts)):
+            p = "/" + "/".join(parts[:i + 1])
+            if p not in nodes:
+                nodes[p] = {"type": 2 if i == len(parts) - 1 else 1, "children": []}
+                nodes["/" + "/".join(parts[:i]) if i else ""]["children"].append(p)
+    order = list(nodes)                                    # root first
+    idx = {p: i for i, p in enumerate(order)}
+    data, fat, start = b"", [], {}
+    for p in order:
+        b = streams.get(p, b"")
+        if nodes[p]["type"] != 2 or not b:
+            start[p] = END
+            continue
+        n = -(-len(b) // SEC)
+        start[p] = len(fat)
+        fat += [len(fat) + k + 1 for k in range(n - 1)] + [END]
+        data += b.ljust(n * SEC, b"\0")
+    dirs = b""
+    for p in order:
+        nd = nodes[p]
+        name = ("Root Entry" if p == "" else p.rsplit("/", 1)[1]).encode("utf-16-le") + b"\0\0"
+        sibs = nodes["" if p.count("/") == 1 else p.rsplit("/", 1)[0]]["children"] if p else []
+        right = idx[sibs[sibs.index(p) + 1]] if p and sibs.index(p) + 1 < len(sibs) else NOS
+        child = idx[nd["children"][0]] if nd["children"] else NOS
+        e = name.ljust(64, b"\0") + struct.pack("<HBBIII", len(name), nd["type"], 1, NOS, right, child)
+        e += b"\0" * 36 + struct.pack("<IQ", start[p], len(streams.get(p, b"")))
+        dirs += e
+    n_dir = -(-len(dirs) // SEC)
+    dir_start = len(fat)
+    fat += [len(fat) + k + 1 for k in range(n_dir - 1)] + [END]
+    data += dirs.ljust(n_dir * SEC, b"\0")
+    n_fat = 1
+    while -(-(len(fat) + n_fat) // (SEC // 4)) > n_fat:
+        n_fat += 1
+    fat_start = len(fat)
+    fat += [FATSEC] * n_fat
+    fat += [FREE] * (n_fat * SEC // 4 - len(fat))
+    data += struct.pack(f"<{len(fat)}I", *fat)
+    difat = [fat_start + k for k in range(n_fat)] + [FREE] * (109 - n_fat)
+    hdr = bytes.fromhex("d0cf11e0a1b11ae1") + b"\0" * 16 + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6) + b"\0" * 6
+    hdr += struct.pack("<IIIIIIIII", 0, n_fat, dir_start, 0, 0, END, 0, END, 0) + struct.pack("<109I", *difat)
+    return hdr + data
+
+
+def _spc_streams(raw):
+    cfb = A.cs.uvprobe._Cfb(raw)
+    return {p: cfb.read(p) for p, e in cfb.paths.items() if e["type"] == 2}
+
+
+def test_uvprobe_spc_with_several_spectra():
+    """A .spc holding two data sets gives two samples. No real multi-spectrum file was available
+    (2026-12-26): the file is built from a real one with a second data set (Y halved)."""
+    st = _spc_streams(_spc(SPC_SPHERE[0])[1])
+    ds1 = "/DataStorage1/DataSetGroup/DataSet1/"
+    assert _write_cfb(st) and A.cs.parsing.parse_uvprobe_spc(_write_cfb(st), name="one")["samples"].keys() == {"one"}
+    two = dict(st)
+    for p, b in st.items():
+        if p.startswith(ds1):
+            two[p.replace("/DataSet1/", "/DataSet2/")] = b
+    y = np.frombuffer(st[ds1 + "DataSpectrumStorage/Data/Y Data.1"], "<f8")
+    two["/DataStorage1/DataSetGroup/DataSet2/DataSpectrumStorage/Data/Y Data.1"] = (y / 2).astype("<f8").tobytes()
+    sp = A.cs.parsing.parse_uvprobe_spc(_write_cfb(two), name="F")
+    assert list(sp["samples"]) == ["F_1", "F_2"]                         # data sets named "RawData": generic
+    np.testing.assert_allclose(sp["samples"]["F_2"], sp["samples"]["F_1"] / 2, atol=1e-12)
+    # informative, unique data-set names are used
+    for k, label in ((1, "WT light"), (2, "WT dark")):
+        h = two[f"/DataStorage1/DataSetGroup/DataSet{k}/DataSetHeaderInfo"]
+        old = h[0] + 1
+        two[f"/DataStorage1/DataSetGroup/DataSet{k}/DataSetHeaderInfo"] = bytes([len(label)]) + label.encode() + h[old:]
+    sp = A.cs.parsing.parse_uvprobe_spc(_write_cfb(two), name="F")
+    assert list(sp["samples"]) == ["F - WT light", "F - WT dark"]
+    assert "2022-03-19" in sp["metadata"]["F - WT dark"]["annotation"]   # header still read after the name
+
+
+# ---------------------------------------------------------------- Adjust panel: own settings + manual sliders
+def _amount(v):
+    return v["conc"] if "conc" in v else v["area"]
+
+
+def _manual_params(r, method):
+    """The slider values the page starts from: the fitted parameters of the sample (js manualParams)."""
+    bp = r.get("baseline_params") or {}
+    base = {k: bp[k] for k in ("a500", "b", "offset") if k in bp}
+    if method == "nnls":
+        return {"method": "nnls", "baseline": base, "amounts": {p: _amount(r["pigments"][p]) for p in r["components"]}}
+    if r.get("shape_params"):
+        return {"method": "gaussian", "baseline": base,
+                "shapes": {p: {k: v[k] for k in ("amplitude", "shift", "width")} for p, v in r["shape_params"].items()}}
+    return {"method": "gaussian", "baseline": base,
+            "bands": [{k: b[k] for k in ("pigment", "height", "centre", "fwhm")} for b in r["bands"]]}
+
+
+def _one(sp, n):
+    return {"wavelength": sp["wavelength"], "samples": {n: sp["samples"][n]}, "blanks": sp.get("blanks") or {},
+            "metadata": {}, "files": {}}
+
+
+@pytest.fixture(scope="module")
+def adj_prep(client):
+    return _post_fit(client, "whole", [FILES["whole"]], fit=False)["spectra"]
+
+
+@pytest.mark.parametrize("settings", [{"method": "nnls", "scattering": "none"},
+                                      {"method": "gaussian", "band_mode": "shapes", "scattering": "none"},
+                                      {"method": "gaussian", "band_mode": "free", "scattering": "none"}])
+def test_manual_with_the_fitted_parameters_reproduces_the_fit(client, adj_prep, settings):
+    n = "LL 1_1"
+    m = settings["method"]
+    fit = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": adj_prep, "include": [n],
+                                                       "fit": True, "settings": settings}).get_json()
+    r = fit["samples"][n][m]
+    assert not r.get("manual")
+    j = client.post("/api/absorption_manual", json={"spectra": _one(adj_prep, n), "settings": settings,
+                                                    "sample": n, "params": _manual_params(r, m)})
+    assert j.status_code == 200, j.data[:400]
+    man = j.get_json()["samples"][n]
+    assert set(man) == {m}                                      # only the adjusted method is evaluated
+    assert man[m]["manual"] is True
+    assert abs(man[m]["fit"]["r2"] - r["fit"]["r2"]) < 1e-4
+    for k, v in r["ratios"].items():
+        np.testing.assert_allclose(man[m]["ratios"][k], v, rtol=1e-3, atol=1e-6)
+    assert not any(w.get("code") == "BOUND_HIT" for w in man[m].get("warnings", []))
+
+
+def test_manual_amount_scales_the_ratio(client, adj_prep):
+    n, s = "LL 1_1", {"method": "nnls", "scattering": "none"}
+    r = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": adj_prep, "include": [n],
+                                                     "fit": True, "settings": s}).get_json()["samples"][n]["nnls"]
+    prm = _manual_params(r, "nnls")
+    pc = prm["amounts"]["PC"]
+    prm["amounts"]["PC"] = pc * 1.3
+    man = client.post("/api/absorption_manual", json={"spectra": _one(adj_prep, n), "settings": s, "sample": n,
+                                                      "params": prm}).get_json()["samples"][n]["nnls"]
+    np.testing.assert_allclose(man["ratios"]["PC/Chl"], r["ratios"]["PC/Chl"] * 1.3, rtol=1e-3)
+    assert man["fit"]["r2"] < r["fit"]["r2"]                    # moved off the least-squares optimum
+
+
+def test_refit_with_own_pigment_set(client, adj_prep):
+    n = "LL 1_1"
+    s = {"method": "nnls", "pigments": ["Chl", "Car", "PC"]}
+    j = client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": adj_prep, "include": [n],
+                                                     "fit": True, "settings": s}).get_json()
+    assert j["status"] == "ok"
+    assert set(j["samples"][n]["nnls"]["components"]) == {"Chl", "Car", "PC"}
+    assert "APC" not in j["samples"][n]["nnls"]["components"]
+
+
+def test_pigment_setting_is_whitelisted():
+    s = A.clean_settings({"pigments": ["PC", "Chl", "nonsense", "../x"]})
+    assert set(s["pigments"]) == {"PC", "Chl"}
+    assert A.clean_settings({})["pigments"] is None
+    assert A.clean_settings({"pigments": "PC"})["pigments"] is None
+
+
+def test_clean_manual_whitelists_and_clamps():
+    s = A.clean_settings({"method": "nnls", "scattering": "none", "baseline": "power_law"})
+    m, p = A.clean_manual({"method": "nnls", "amounts": {"PC": 1e9, "Chl": -4, "evil": 3, "__class__": 1},
+                           "baseline": {"a500": 99, "b": 0, "x": 1}}, s)
+    assert m == "nnls" and set(p["amounts"]) == {"PC", "Chl"}
+    assert p["amounts"]["PC"] == A.MANUAL_LIMITS["amount"][1] and p["amounts"]["Chl"] == 0.0
+    assert p["baseline"] == {"a500": A.MANUAL_LIMITS["a500"][1], "b": A.MANUAL_LIMITS["b"][0]}
+    # with a scattering model the baseline is not a manual parameter
+    s2 = A.clean_settings({"method": "nnls", "scattering": "power_law"})
+    if s2["scattering"] != "none":
+        assert A.clean_manual({"method": "nnls", "amounts": {"PC": 1}, "baseline": {"a500": 1}}, s2)[1]["baseline"] == {}
+    g = A.clean_settings({"method": "gaussian", "band_mode": "shapes"})
+    _, p = A.clean_manual({"method": "gaussian", "shapes": {"PC": {"amplitude": 1, "shift": 500, "width": 0}}}, g)
+    assert p["shapes"]["PC"] == {"amplitude": 1.0, "shift": A.MANUAL_LIMITS["shift"][1], "width": A.MANUAL_LIMITS["width"][0]}
+    f = A.clean_settings({"method": "gaussian", "band_mode": "free"})
+    _, p = A.clean_manual({"method": "gaussian", "bands": [{"pigment": "PC", "centre": 620, "fwhm": 40, "height": 1, "name": "<b>"},
+                                                            {"pigment": "PC", "centre": 621, "fwhm": 40, "height": 1},
+                                                            {"pigment": "nope", "centre": 600, "fwhm": 40}]}, f)
+    names = [b["name"] for b in p["bands"]]
+    assert len(names) == 2 and len(set(names)) == 2 and all("<" not in x for x in names)
+
+
+@pytest.mark.parametrize("raw,settings", [
+    (None, {}), ({"method": "evil"}, {}),
+    ({"method": "nnls", "amounts": {"evil": 1}}, {"method": "nnls"}),
+    ({"method": "nnls", "shapes": {"PC": {"amplitude": 1}}}, {"method": "nnls"}),      # wrong parameter set
+    ({"method": "gaussian", "amounts": {"PC": 1}}, {"method": "gaussian", "band_mode": "shapes"}),
+    ({"method": "gaussian", "bands": "x"}, {"method": "gaussian", "band_mode": "free"}),
+])
+def test_clean_manual_rejects_bad_parameters(raw, settings):
+    with pytest.raises(A.InputError):
+        A.clean_manual(raw, A.clean_settings(settings))
+
+
+def test_manual_endpoint_errors_are_400_and_write_nothing(client, app, adj_prep):
+    up = app.config.get("UPLOAD_FOLDER") or os.path.join(ROOT, "website", "static", "uploads")
+    before = set(os.listdir(up)) if os.path.isdir(up) else set()
+    n = "LL 1_1"
+    ok = {"spectra": _one(adj_prep, n), "settings": {"method": "nnls"}, "sample": n,
+          "params": {"method": "nnls", "amounts": {"Chl": 5, "PC": 20}}}
+    assert client.post("/api/absorption_manual", json=ok).status_code == 200
+    for bad in ({**ok, "sample": "missing"}, {**ok, "params": {"method": "x"}}, {**ok, "spectra": "C:/x"}):
+        r = client.post("/api/absorption_manual", json=bad)
+        assert r.status_code == 400 and r.get_json()["status"] == "error"
+    assert client.post("/api/absorption_manual", data="x", content_type="text/plain").status_code == 400
+    after = set(os.listdir(up)) if os.path.isdir(up) else set()
+    assert after == before

@@ -110,6 +110,25 @@
   .abs-tile-ph { background: #eef2f6; color: #5a6a7a; font-size: .8rem; }
   .abs-tile.selected > i { font-weight: 700; color: #004085; }  /* selection: caption only, no frame (developer) */
   .abs-hide { display: none !important; }
+  /* Adjust panel (Deconvolution tab, one sample) */
+  .abs-adjust-panel { border: 1px solid #dee2e6; border-radius: 6px; padding: .5rem .75rem; background: #fbfcfd; }
+  .abs-adj-sec { border-top: 1px dashed #e3e6ea; padding-top: .45rem; margin-top: .45rem; }
+  .abs-adj-title { font-size: .82rem; font-weight: 600; margin-bottom: .25rem; }
+  .abs-adj-gauss { display: flex; }
+  .abs-adj-bandrow { display: flex; flex-wrap: wrap; align-items: center; }
+  select.abs-adj-sel { width: auto; min-width: 0; font-size: .8rem; padding: .1rem .3rem; height: auto; }
+  .abs-man-strip { border: 1px solid #dee2e6; border-radius: 4px; padding: .3rem .5rem; margin-top: .25rem; background: #fcfcfd; }
+  .abs-man-tbl { display: grid; gap: .15rem 1.2rem; }
+  .abs-man-tbl.cols { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .abs-man-line { display: grid; grid-template-columns: 8rem repeat(var(--nc, 1), minmax(0, 1fr)); align-items: center;
+                  gap: .6rem; font-size: .78rem; border-radius: 3px; padding: 0 .2rem; }
+  .abs-man-line.hot { background: #eef4ff; }
+  .abs-man-line.hdr { color: #6c757d; font-size: .72rem; }
+  .abs-man-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .abs-man-cell { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+  .abs-man-cell input[type=range] { flex: 1; min-width: 50px; height: 1.1rem; }
+  .abs-man-cell .v { width: 4.4rem; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  #abs-fit-chart.abs-man-on { touch-action: none; }
   .abs-gp-chart { position: relative; height: 230px; }
   .abs-figstyle .form-control { min-width: 0; font-size: .85rem; padding: .25rem .5rem; }
   .abs-bar-hint { color: rgba(255,255,255,.75); font-size: .8rem; }
@@ -147,7 +166,7 @@
   <div class="alert alert-info mb-3" role="alert" style="border-left:4px solid #17a2b8;">
     <strong>At a glance:</strong> upload absorption spectra of <strong>whole cells</strong>,
     <strong>methanol extracts</strong> or <strong>phycobiliprotein (PBS) extracts</strong>, exported from any
-    spectrophotometer to Excel, CSV or text. Whole-cell spectra are split into the contributions of the individual
+    spectrophotometer to Excel, CSV or text, or as Shimadzu UVProbe <code>.spc</code> files. Whole-cell spectra are split into the contributions of the individual
     pigments; extracts are quantified with the standard equations. Results per sample and per replicate group,
     quality checks, figures and Excel export. Your data are processed in memory and never stored.
   </div>
@@ -247,8 +266,13 @@
             <li>Rows above the header are read as per-column notes; <code>10x diluted</code> sets the dilution factor.</li>
             <li>A column named <code>Blank</code> is not analysed; it can be subtracted.</li>
             <li>Empty columns and columns covering only a small part of the range are skipped (listed in QC).</li>
-            <li>Shimadzu UVProbe text export (<code>"Wavelength nm.","Abs."</code>, one file per sample): the sample
-              name is taken from the title line or the file name. <em>Not yet verified on a real export file.</em></li>
+            <li>Shimadzu UVProbe spectrum files (<code>.spc</code>, one file per sample, absorbance mode) are read
+              directly; the sample is named after the file (a file holding several spectra gives one sample per spectrum,
+              named after UVProbe's data-set names when they are informative), and the instrument, measurement time and slit width are
+              shown as a tooltip on the file name in <em>Data &amp; QC</em>. Checked on UV-2600 and UV-2400PC files
+              (UVProbe 2.42) against UVProbe's own data export. Other <code>.spc</code> formats (Galactic/GRAMS) are
+              not supported. UVProbe text exports (<code>"Wavelength nm.","Abs."</code>) are read too.</li>
+            <li>An aborted or shorter scan cuts every spectrum to its range; QC names the file so you can leave it out.</li>
             <li>Decimal comma and tab, semicolon, comma or space separators are recognised; you can also paste
               data copied from a spreadsheet.</li>
             <li>Sample names such as <code>LL 1_2</code> (condition, replicate, phase) are grouped as
@@ -312,7 +336,7 @@
       <label for="abs-format"><span class="badge badge-primary mr-1">1</span> Spectrophotometer / file format</label>
       <select id="abs-format" class="form-control">
         <option value="table">Any spectrophotometer — spectra exported as a table (.xlsx, .csv, .txt)</option>
-        <option value="shimadzu">Shimadzu UV-Vis — UVProbe text export, one file per sample (not yet verified)</option>
+        <option value="shimadzu">Shimadzu UV-Vis — UVProbe .spc files, one per sample</option>
         <option value="paste">Paste from a spreadsheet</option>
       </select>
       <small id="abs-format-hint" class="d-block text-muted mt-1"></small>
@@ -346,7 +370,7 @@
         <i class="fa fa-upload fa-2x text-muted mb-2"></i>
         <p class="mb-1 text-muted">Drag &amp; drop files here, or click to browse</p>
         <small class="text-muted" id="abs-file-label">No files selected</small>
-        <input type="file" id="abs-files" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat,.asc" style="display:none">
+        <input type="file" id="abs-files" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat,.asc,.spc" style="display:none">
       </div>
     </div>
     <div id="abs-paste-step" class="mb-3" style="display:none">
@@ -818,14 +842,62 @@
           </div>
           <div class="card-body">
             <div class="abs-chart"><canvas id="abs-fit-chart" aria-label="Measured spectrum, fit and pigment contributions" role="img"></canvas></div>
+            <!-- manual adjustment right under the plot (77 K tool pattern): handles on the chart + sliders, kept in step -->
+            <div class="abs-man-strip" id="abs-man-strip">
+              <div class="d-flex flex-wrap align-items-center" style="gap:.4rem">
+                <button class="btn btn-sm btn-outline-dark py-0 px-2" type="button" id="abs-man-toggle" data-toggle="collapse"
+                        data-target="#abs-man-box" aria-expanded="false" aria-controls="abs-man-box">
+                  <i class="fa fa-hand-pointer-o mr-1"></i>Adjust peaks on the plot <i class="fa fa-chevron-down ml-1 small"></i></button>
+                <span id="abs-man-state" class="small text-muted">manual values: drag handles on the plot or move the sliders</span>
+              </div>
+              <div id="abs-man-box" class="collapse">
+                <div class="d-flex flex-wrap align-items-center mt-1" style="gap:.4rem">
+                  <span class="small">Preview: <span id="abs-man-r2" class="font-weight-bold">—</span></span>
+                  <button class="btn btn-sm btn-dark py-0 px-2" id="abs-man-apply" disabled><i class="fa fa-check"></i> Apply manual values</button>
+                  <button class="btn btn-sm btn-outline-secondary py-0 px-2" id="abs-man-discard" disabled>Discard changes</button>
+                  <button class="btn btn-sm btn-link py-0 px-1" id="abs-man-clear" style="display:none">Back to the fitted result</button>
+                  <span id="abs-man-msg" class="small text-muted"></span>
+                </div>
+                <small class="d-block text-muted my-1" title="Curves, residual and R² are computed on the server, the same way as a fit. Manual values are not a least-squares fit: Apply marks the sample manual in the tables, the Excel export and the Methods text.">
+                  <strong>On the plot:</strong> peak handle&nbsp;&#8597; amount<span class="abs-man-gauss-hint">, &#8596; position; side handles&nbsp;&#8596; width</span>;
+                  grey squares: scattering baseline. Not a least-squares fit: <em>Apply</em> marks the sample <span class="badge badge-dark">manual</span>.</small>
+                <div id="abs-man-sliders"></div>
+              </div>
+            </div>
             <div class="abs-chart-sm mt-1"><canvas id="abs-resid-chart" aria-label="Fit residual" role="img"></canvas></div>
-            <div class="abs-adjust mt-2 abs-gauss-only abs-free-only">
-              <div class="d-flex flex-wrap align-items-center" style="gap:4px; font-size:.82rem">
-                <span class="font-weight-bold mr-1"><i class="fa fa-sliders mr-1"></i>Adjust this sample — bands (nm):</span>
-                <span id="abs-adj-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
-                <button class="btn btn-sm btn-primary py-0 px-2 ml-1" id="abs-adj-refit" style="font-size:.8rem"><i class="fa fa-refresh"></i> Refit this sample</button>
-                <button class="btn btn-sm btn-link py-0 px-1" id="abs-adj-reset" style="font-size:.8rem">Use batch bands</button>
-                <span id="abs-adj-msg" class="small text-muted ml-1"></span>
+            <!-- Adjust this sample (every method): refit with own settings (the manual handles + sliders sit under the plot) -->
+            <div class="abs-adjust-panel mt-2" id="abs-adjust">
+              <div class="d-flex flex-wrap align-items-center mb-1" style="gap:.5rem">
+                <strong class="small"><i class="fa fa-sliders mr-1"></i>Adjust this sample: refit</strong>
+                <span id="abs-adj-state" class="small"></span>
+              </div>
+              <div class="abs-adj-sec">
+                <div class="abs-adj-title">Refit with its own settings
+                  <small class="text-muted font-weight-normal">— still a least-squares fit; the other samples keep the batch settings</small></div>
+                <div class="d-flex flex-wrap align-items-center" style="gap:.4rem 1.2rem">
+                  <div class="d-flex flex-wrap align-items-center" style="gap:.3rem">
+                    <span class="small text-muted">Pigments:</span><span id="abs-adj-pigs" class="d-inline-flex flex-wrap" style="gap:.6rem"></span>
+                  </div>
+                  <label class="small mb-0 d-flex align-items-center" style="gap:.3rem">Scattering baseline
+                    <select id="abs-adj-baseline" class="form-control form-control-sm abs-adj-sel">
+                      <option value="power_law">power law a·(λ/500)^−b</option><option value="offset">constant offset</option><option value="none">none</option>
+                    </select></label>
+                  <label class="small mb-0 align-items-center abs-adj-gauss" id="abs-adj-freedom-wrap" style="gap:.3rem">Constraints
+                    <select id="abs-adj-freedom" class="form-control form-control-sm abs-adj-sel">
+                      <option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="5">5×</option><option value="0">free</option>
+                    </select></label>
+                </div>
+                <small class="d-block text-muted mt-1">Leave out a pigment that is missing in this sample (e.g. APC in a mutant), change the
+                  scattering model of a turbid sample, or relax the Gaussian constraints of a poorly fitted one.</small>
+                <div class="abs-adj-bandrow mt-1" id="abs-adj-bandrow" style="gap:4px; font-size:.82rem">
+                  <span class="text-muted mr-1">Bands (nm):</span>
+                  <span id="abs-adj-bands" class="d-inline-flex flex-wrap align-items-center" style="gap:4px"></span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center mt-1" style="gap:.4rem">
+                  <button class="btn btn-sm btn-primary py-0 px-2" id="abs-adj-refit"><i class="fa fa-refresh"></i> Refit this sample</button>
+                  <button class="btn btn-sm btn-link py-0 px-1" id="abs-adj-reset">Use batch settings</button>
+                  <span id="abs-adj-msg" class="small text-muted"></span>
+                </div>
               </div>
             </div>
             <div class="row mt-3">
