@@ -30,6 +30,7 @@
   --color-cat-modelling:    #e17055;
   --color-cat-pbr:          #00b894;
   --color-cat-other:        #636e72;
+  --color-cat-ms:           #e84393;
 
   /* --- Alert / badge colours --- */
   --color-orange:        #fd7e14;
@@ -1357,6 +1358,80 @@ footer {
 .cat-modelling    .features-category-header { background: linear-gradient(90deg, var(--color-cat-modelling),    var(--color-accent)); }
 .cat-pbr          .features-category-header { background: linear-gradient(90deg, var(--color-cat-pbr),          var(--color-accent)); }
 .cat-other        .features-category-header { background: linear-gradient(90deg, var(--color-cat-other),        var(--color-dark));   }
+.cat-ms           .features-category-header { background: linear-gradient(90deg, var(--color-cat-ms),           var(--color-accent)); }
+
+/* Sub-groups inside one category (e.g. image analysis: round vs filamentous cells) */
+.tool-subgroup-title {
+    margin: 12px 0 -4px;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #666;
+}
+.tool-subgroup-title .tool-subgroup-hint {
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #888;
+}
+/* tile that leaves cyano.tools */
+.feature-ext {
+    font-size: 0.75em;
+    color: #999;
+    margin-left: 2px;
+}
+
+/* Home: promo strip under the tiles (e.g. the manual size tool for any object) */
+.tool-promo {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border: 1px dashed var(--color-cat-image);
+    border-radius: var(--radius-sm);
+    background: #f4f9ff;
+    color: inherit;
+    text-decoration: none;
+    transition: box-shadow var(--transition-fast);
+}
+.tool-promo:hover { box-shadow: var(--shadow-hover); text-decoration: none; color: inherit; }
+.tool-promo-icon { font-size: 1.8em; line-height: 1; }
+.tool-promo-text { flex: 1; font-size: 0.86em; line-height: 1.4; }
+.tool-promo-go { font-size: 0.82em; font-weight: 600; color: var(--color-cat-image); white-space: nowrap; }
+@media (max-width: 576px) {
+    .tool-promo { flex-wrap: wrap; }
+    .tool-promo-go { width: 100%; text-align: right; }
+}
+
+/* Home: "Detailed tools description" cards; the category colour comes from --cat */
+.tool-desc-grid {
+    padding: 1rem 1rem 0.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 0.75rem;
+}
+.tool-desc {
+    --cat: var(--color-brand);
+    border-left: 3px solid var(--cat);
+    padding: 0.5rem 0.75rem;
+    background: #fafbfc;
+    border-radius: 0 6px 6px 0;
+}
+.tool-desc-title {
+    font-weight: 600;
+    font-size: 0.88em;
+    margin-bottom: 0.25rem;
+}
+.tool-desc-body {
+    font-size: 0.82em;
+    color: #444;
+    line-height: 1.5;
+}
+.tool-desc-devices {
+    color: #888;
+    font-size: 0.9em;
+}
 
 /* === WHY CYANOTOOLS — compact 4-column grid === */
 .why-grid {

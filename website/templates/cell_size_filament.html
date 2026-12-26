@@ -1,19 +1,19 @@
 {% extends "base.html" %} 
 
 {% block title %}
-    Free Filament Length Analyzer – Cell Dimension Measurement | CyanoTools
+    Free Filament & Object Length Analyzer – Measure Any Object in an Image | CyanoTools
 {% endblock %}
 
 {% block description %}
-Analyze cell length and width of filamentous algae and cyanobacteria. Calculate dimensions of complex trichome structures with manual cell marking and automated boundary detection for phycological research.
+Measure the length and width of filamentous cells, or of any object in any image (particles, crystals, fibres, pores): draw lines, get sizes in µm with a histogram and Excel export. Free, no login.
 {% endblock %}
 
 {% block keywords %}
-    filament length calculator, trichome measurement, cell length analyzer, cyanobacteria dimensions, filamentous algae morphometry, microbial cell size, spatial cell analysis, length distribution
+    filament length calculator, trichome measurement, cell length analyzer, cyanobacteria dimensions, filamentous algae morphometry, microbial cell size, spatial cell analysis, length distribution, measure object size in image, online image length measurement, particle size from image, fibre length measurement, free image measurement tool
 {% endblock %}
 
 {% block head %}
-    <meta name="description" content="Measure cell length and width in filamentous cyanobacteria and algae. Analyze trichome structures and calculate cell dimension distributions from microscopy images.">
+    <meta name="description" content="Measure cell length and width in filamentous cyanobacteria and algae, or the size of any object in any image. Draw lines, get lengths in µm, size distributions and Excel export.">
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -21,7 +21,7 @@ Analyze cell length and width of filamentous algae and cyanobacteria. Calculate 
       "name": "CyanoTools Cell Size Analyzer - Filamentous",
       "operatingSystem": "Web",
       "applicationCategory": "ImageProcessingSoftware",
-      "description": "Tool for measuring cell length and width in filamentous microorganisms",
+      "description": "Tool for measuring cell length and width in filamentous microorganisms, and the size of any object in an image",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": "Length measurement, Width analysis, Filament tracing, Dimension distribution, Morphological assessment",
       "citation": [
@@ -64,6 +64,7 @@ Analyze cell length and width of filamentous algae and cyanobacteria. Calculate 
 <h1>Cell size analysis — filamentous strains</h1>
 <div class="alert alert-info" role="alert" style="font-size:0.97em; border-left:4px solid #17a2b8;">
     <strong>At a glance:</strong> Upload a microscopy image of filamentous cells, draw a line across each cell to mark its length, and download all measurements in micrometers — calibrated to your pixel size. Suitable for any filamentous algae, cyanobacteria, or other elongated structures.
+    <br><strong>Not only for cells:</strong> the tool measures <strong>any object in any image</strong> (particles, crystals, fibres, pores, tissue features …) as long as you know the pixel size.
     To analyze fluorescence pigment distribution along individual filament cells, see <a href="/pixel_profiles_filament">Pigment profiles — filaments</a>.
 </div>
 <p>Welcome to the cell size analysis tool for irregular structures —
@@ -93,7 +94,10 @@ Analyze cell length and width of filamentous algae and cyanobacteria. Calculate 
 <form method="POST" enctype="multipart/form-data" action="{{ url_for('cell_size_filament.analyze_cell_size_filament') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
-        <p><b>1. Enter pixel size (nm)</b></p>
+        <p class="mb-1"><b>1. Enter pixel size (nm)</b></p>
+        <small class="d-block text-muted mb-2">From the microscope software, or from a scale bar: pixel size = scale-bar length (nm) / scale-bar length in pixels
+            (e.g. a 10 µm bar that is 200 px long gives 10&nbsp;000 / 200 = 50 nm). For photos of larger objects use the same rule
+            (1 mm = 1&nbsp;000&nbsp;000 nm).</small>
         <input
             type="number"
             id="pixel_size"
