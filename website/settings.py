@@ -22,7 +22,6 @@ PAGE_NAMES = {
     '/cell_morphology_filament':  'Cell Morphology (Filament)',
     '/RapidLightCurves':          'Light Curves Analysis',
     '/MIMS':                      'MIMS Data Analysis',
-    '/MIMS_data_analysis_periodic':'MIMS Periodic Analysis',
     '/statistics':                'Statistics',
     '/calculators':               'Calculators',
     '/sigma':                     'Sigma(II) Analysis',

@@ -205,7 +205,6 @@ class TestPageRendering:
         "/EEM",
         "/sigma",
         "/MIMS",
-        "/MIMS_data_analysis_periodic",
         "/statistics",
         "/calculators",
         "/cell_count",

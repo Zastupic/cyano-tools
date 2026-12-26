@@ -216,7 +216,7 @@ def create_app(*, testing=False):
         '/P700_kin_data_analysis', '/EEM',
         '/cell_size_round_cells', '/cell_size_filament',
         '/RapidLightCurves', '/MIMS',
-        '/MIMS_data_analysis_periodic', '/statistics',
+        '/statistics',
         '/calculators', '/sigma',
         '/PBR', '/FBA', '/absorption',
     ])
@@ -489,7 +489,6 @@ def create_app(*, testing=False):
     from .light_curves_analysis import light_curves_analysis 
     from .calculators import calculators
     from .MIMS_data_analysis import MIMS_data_analysis
-    from .MIMS_data_analysis_periodic import MIMS_data_analysis_periodic
     from .statistics import stats_bp
     from .deploy import deploy
     from .pixel_size_api import pixel_size_api
@@ -517,7 +516,6 @@ def create_app(*, testing=False):
     app.register_blueprint(light_curves_analysis, url_prefix='/') 
     app.register_blueprint(calculators, url_prefix='/') 
     app.register_blueprint(MIMS_data_analysis, url_prefix='/')
-    app.register_blueprint(MIMS_data_analysis_periodic, url_prefix='/')
     app.register_blueprint(stats_bp, url_prefix='/')
     app.register_blueprint(deploy, url_prefix='/')
     app.register_blueprint(pixel_size_api, url_prefix='/')
