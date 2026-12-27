@@ -92,7 +92,27 @@ const ABS = (() => {
       grouping: 'none', blank: $('abs-blank').value || null,
       turbidity: $('abs-turbidity').value, include_pe: $('abs-include-pe').checked,
       freedom: parseInt($('abs-freedom').value, 10), bands: st.bands,
+      cell_shape: $('abs-cell-shape').value, cell_diameter: parseFloat($('abs-cell-diameter').value),
+      chl_density: parseFloat($('abs-chl-density').value),
     };
+  }
+
+  // cell-size (package effect) correction: the numbers apply only when a shape is chosen
+  function syncCellInputs() {
+    const off = $('abs-cell-shape').value === 'none';
+    $('abs-cell-diameter').disabled = off; $('abs-chl-density').disabled = off;
+  }
+  const SHAPE_WORD = { sphere: 'cells', cylinder: 'filaments' };
+  // one sentence for the summary line and the Methods text: what was corrected and by how much
+  function packageText(res, long) {
+    const s = (res || {}).settings || {};
+    if (!s.cell_shape || s.cell_shape === 'none') return '';
+    const f = Object.values(res.samples || {}).map(by => ((by.nnls || {}).package || {}).factor_red).filter(v => v != null);
+    if (!f.length) return '';
+    const lo = Math.min(...f), hi = Math.max(...f);
+    const rng = lo.toFixed(2) === hi.toFixed(2) ? lo.toFixed(2) : `${lo.toFixed(2)}–${hi.toFixed(2)}`;
+    if (!long) return ` · cell-size correction: ${s.cell_diameter} µm ${SHAPE_WORD[s.cell_shape]} (Chl a red peak ×${rng})`;
+    return `The reference spectra were corrected for the package effect of ${s.cell_diameter} µm ${s.cell_shape === 'cylinder' ? 'filaments (randomly oriented long cylinders)' : 'cells (spheres)'} relative to the 2 µm Synechocystis cells they were derived from, with the absorption efficiency of Duysens (1956) and Morel & Bricaud (1981) averaged over all paths through the cell and a Chl a content of ${s.chl_density} mg per mL of cell volume (Synechocystis: 13–18 mg mL⁻¹, Zavřel et al. 2019, doi:10.7554/eLife.42508); the correction multiplied the absorption at the Chl a red peak by ${rng}.`;
   }
 
   // measurement type chosen for the next upload (step 3); 'auto' = detected by the server
@@ -409,7 +429,7 @@ const ABS = (() => {
     const nWarn = (res.qc || []).filter(f => f.severity === 'warning').length;
     $('abs-summary').className = `alert ${nErr ? 'alert-warning' : 'alert-success'} mb-3 py-2`;
     let lib = '';
-    if (mode === 'whole') lib = ` · reference spectra: ${LIB_LABEL[res.library.name] || res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm`;
+    if (mode === 'whole') lib = ` · reference spectra: ${LIB_LABEL[res.library.name] || res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm${packageText(res)}`;
     const c = res.measurement_check || {};
     const how = c.auto ? (c.guess ? ' (type detected automatically)' : ' (type could not be detected; analysed as whole cells, change it below if wrong)') : '';
     $('abs-summary').innerHTML = `<strong>${esc(MODE_LABEL[mode])}</strong>${esc(how)}: ${n} sample(s) analysed${esc(lib)}. ` +
@@ -2049,6 +2069,7 @@ const ABS = (() => {
         `Reference library: ${res.library.name} v${res.library.version} (${res.library.units}). ${res.library.description}`,
         // every mass-specific library uses the in vivo transform modelled on Fuente et al. 2021 (invivo.py)
         massBasis(res) ? 'The in vivo reference spectra were derived from in vitro pigment spectra by a wavelength shift and Gaussian broadening that keep the band area (mean weight-specific absorption) constant, following Fuente et al. (2021) Photosynth Res 147: 75–90 (doi:10.1007/s11120-020-00799-8); the Chl a Soret band was flattened by a fitted factor in place of an explicit package-effect calculation, and the carotenoid absorption was scaled to agree with extracts.' : '',
+        massBasis(res) ? packageText(res, true) : '',
         massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
         groups,
         'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption), built on the cyanospectra library (T. Danišová).',
@@ -2361,6 +2382,7 @@ const ABS = (() => {
       ['Grouping', hasGroups(mode) ? 'assigned by the user (Groups tab); others "Ungrouped"' : 'none (all "Ungrouped")'], ['Blank subtracted', res.blank || 'no']];
     if (whole) info.push(['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
       ['Library units', res.library.units], ['Fit range (nm)', `${s.range[0]}–${s.range[1]}`], ['Scattering baseline', s.baseline], ['Ratio basis', res.ratio_basis],
+      ['Cell-size correction', s.cell_shape && s.cell_shape !== 'none' ? `${s.cell_diameter} µm ${s.cell_shape}, Chl a ${s.chl_density} mg mL⁻¹ cell volume (reference: 2 µm Synechocystis)` : 'off'],
       ['Pigments in the organism', (PIGM()[s.pigmentation] || {}).label || s.pigmentation], ['Pigments fitted', (res.pigments_model || []).map(p => LABELS[p] || p).join(', ')],
       ['Gaussian model', s.band_mode === 'free' ? 'free bands' : 'pigment shapes (from the reference spectra)'],
       ['Gaussian constraints', s.freedom === 0 ? 'free' : `${s.freedom}× nominal`],
@@ -2417,6 +2439,10 @@ const ABS = (() => {
       if (s.range) { $('abs-range-lo').value = s.range[0]; $('abs-range-hi').value = s.range[1]; }
       if (s.turbidity) $('abs-turbidity').value = s.turbidity;
       if (s.freedom !== undefined) $('abs-freedom').value = String(s.freedom);
+      if (s.cell_shape) $('abs-cell-shape').value = s.cell_shape;
+      if (s.cell_diameter) $('abs-cell-diameter').value = s.cell_diameter;
+      if (s.chl_density) $('abs-chl-density').value = s.chl_density;
+      syncCellInputs();
       st.bands = s.bands || null; renderBatchBands();
       st.spectra = j.spectra || {}; st.groups = j.groups || {}; st.sampleSettings = j.sample_settings || {};
       st.adjBands = j.adjusted_bands || {}; st.adjSet = j.adjusted_settings || {}; st.manual = j.manual || {};
@@ -2448,7 +2474,8 @@ const ABS = (() => {
       if (b.dataset.method === $('abs-method').value) return;
       setMethod(b.dataset.method); markStale();
     }));
-    ['abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline', 'abs-band-mode'].forEach(id => $(id).addEventListener('change', markStale));
+    ['abs-freedom', 'abs-range-lo', 'abs-range-hi', 'abs-baseline', 'abs-band-mode', 'abs-cell-shape', 'abs-cell-diameter', 'abs-chl-density'].forEach(id => $(id).addEventListener('change', markStale));
+    $('abs-cell-shape').addEventListener('change', syncCellInputs);
     $('abs-library').addEventListener('change', () => { markStale(); refreshReferencePreview(); });
     $('abs-pigmentation').addEventListener('change', e => {
       setPigmentation(e.target.value); renderBatchBands(); markStale(); refreshReferencePreview();

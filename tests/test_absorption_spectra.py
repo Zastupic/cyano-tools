@@ -1000,3 +1000,95 @@ def test_page_relates_the_method_to_fuente_2021(client):
     assert f"({soret:.2f})" in block and "package effect" in block       # the fitted Soret factor, from the library
     car = A.calibration_payload()["synechocystis"]["amplitude_factor_car"]
     assert f"{car:.2f}×" in block
+
+
+# ---------------------------------------------------------------- cell size (package effect), 2026-12-27
+def test_package_sphere_matches_the_closed_form():
+    """Numerical chord average for spheres = closed form of Duysens 1956 / Morel & Bricaud 1981."""
+    P = A.cs.package
+    rho = np.logspace(-2, 2, 41)
+    np.testing.assert_allclose(P.q_star(rho, "sphere"), P.q_star_sphere_exact(rho), rtol=1e-4)
+    assert P.q_star(1e-9, "sphere") == 1.0 and P.q_star(1e-9, "cylinder") == 1.0
+
+
+def test_package_factor_is_relative_to_the_reference_cells():
+    P = A.cs.package
+    a = np.array([0.0, 0.05, 0.2, 0.4])                  # apparent absorption coefficient, per µm
+    np.testing.assert_allclose(P.factor(a, P.REF_DIAMETER_UM, "sphere"), 1.0, atol=1e-9)
+    f = [P.factor(a, d, "sphere") for d in (1.0, 2.0, 4.0, 10.0)]
+    assert np.all(f[0][1:] > 1) and np.all(np.diff(np.array(f)[:, 1:], axis=0) < 0)   # larger -> flatter
+    # same diameter: a filament has longer paths (mean chord d vs 2d/3) -> flatter than a sphere
+    assert np.all(P.factor(a[1:], 2.0, "cylinder") < 1)
+    assert P.factor(a, 3.0, "sphere")[0] == 1.0          # no absorption, no packaging
+
+
+@pytest.mark.parametrize("diameter,shape", [(6.0, "sphere"), (4.0, "cylinder"), (1.0, "sphere")])
+def test_package_correction_recovers_the_amounts(diameter, shape):
+    cs = A.cs
+    lib = cs.get_library("synechocystis")
+    wl = np.arange(400.0, 751.0)
+    pigs = ["Chl", "Car", "PC", "APC"]
+    true = np.array([4.0, 1.6, 30.0, 6.0])
+    M = lib.matrix(wl, pigs)
+    cfg = {"diameter_um": diameter, "shape": shape, "chl_density_mg_ml": 15.0}
+    f = cs.package.composition_factor(M, true, 0, cs.package.clean_config(cfg))
+    y = (M @ true) * f + 0.05 * (wl / 500) ** -2
+    kw = dict(library=lib, pigments=pigs, baseline="power_law")
+    plain = cs.NNLSDeconvolver(**kw).fit(wl, y)
+    corr = cs.NNLSDeconvolver(**kw, package=cfg).fit(wl, y)
+    got = np.array([corr["pigments"][p]["conc"] for p in pigs])
+    np.testing.assert_allclose(got, true, rtol=1e-3)
+    assert corr["package"]["converged"] and not corr["warnings"]
+    if diameter > cs.package.REF_DIAMETER_UM:
+        assert plain["pigments"]["Chl"]["conc"] < 0.8 * true[0] and corr["package"]["factor_red"] < 0.75
+    # the same correction for amounts set by hand (Adjust panel): the fitted amounts give the fitted curve
+    man = cs.NNLSDeconvolver(**kw, package=cfg).manual(wl, y, {"amounts": dict(zip(pigs, got)),
+                                                               "baseline": corr["baseline_params"]})
+    np.testing.assert_allclose(man["fitted"], corr["fitted"], atol=1e-5)
+
+
+def test_cell_size_setting_end_to_end(client, results):
+    base = results["whole"]
+    off = A.clean_settings({"cell_shape": "nonsense", "cell_diameter": 1e6, "chl_density": -3})
+    assert off["cell_shape"] == "none" and off["cell_diameter"] == 200.0 and off["chl_density"] == 0.5
+    assert A.package_config(A.clean_settings({"cell_shape": "sphere", "library": "parametric"})) is None
+    ref = _post(client, "whole", [FILES["whole"]], {"cell_shape": "sphere", "cell_diameter": 2.0}).get_json()
+    fil = _post(client, "whole", [FILES["whole"]], {"cell_shape": "cylinder", "cell_diameter": 4.0}).get_json()
+    n = 0
+    for name, by in base["samples"].items():
+        if "nnls" not in by:
+            continue
+        n += 1
+        c0 = by["nnls"]["pigments"]["Chl"]["conc"]
+        assert ref["samples"][name]["nnls"]["pigments"]["Chl"]["conc"] == pytest.approx(c0, rel=1e-4)
+        f = fil["samples"][name]["nnls"]
+        assert f["pigments"]["Chl"]["conc"] > 1.1 * c0
+        assert f["package"]["shape"] == "cylinder" and f["package"]["diameter_um"] == 4.0
+        assert 0.5 < f["package"]["factor_red"] < 1.0 and "factor" not in f["package"]
+        # what is drawn adds up: baseline + components = fitted curve (also left of the fit range)
+        tot = np.array(f["baseline"]) + np.sum([np.array(v) for v in f["components"].values()], axis=0)
+        np.testing.assert_allclose(tot, np.array(f["fitted"]), atol=2e-4)
+        # the Gaussian cross-check is not corrected
+        assert fil["samples"][name]["gaussian"]["pigments"]["Chl"].get("conc") == \
+            by["gaussian"]["pigments"]["Chl"].get("conc")
+    assert n > 20 and "package" not in next(iter(base["samples"].values()))["nnls"]
+    # the uncorrected Gaussian cross-check is not compared with the corrected fit
+    assert not any(f["code"] == "METHOD_DISAGREEMENT" for f in fil["qc"])
+    assert any(f["code"] == "METHOD_COMPARISON_SKIPPED" and f["severity"] == "info" for f in fil["qc"])
+
+
+def test_page_explains_the_cell_size_correction_and_cites_related_work(client):
+    """Cell-size option, scattering limitation and the related papers (developer 2026-12-27)."""
+    html = client.get("/absorption").get_data(as_text=True)
+    assert 'id="abs-cell-shape"' in html and 'id="abs-cell-diameter"' in html and 'id="abs-chl-density"' in html
+    size = html[html.index('id="abs-how-size"'):html.index('id="abs-how-fuente"')]
+    for doi in ("10.1016/0006-3002(56)90380-8", "10.1016/0198-0149(81)90039-X", "10.7554/eLife.42508",
+                "10.1002/bit.20475", "10.1016/j.biortech.2013.03.058"):
+        assert f'href="https://doi.org/{doi}"' in size, doi
+    rel = html[html.index('id="abs-how-related"'):html.index('id="abs-how-extracts"')]
+    for doi in ("10.1021/ac070236m", "10.1371/journal.pone.0137645", "10.1016/j.bbabio.2009.01.001",
+                "10.1111/tpj.15643", "10.1016/j.watres.2025.123665"):
+        assert f'href="https://doi.org/{doi}"' in rel, doi
+    lim = html[html.index('id="abs-lim-scatter"'):]
+    lim = lim[:lim.index("</li>")]
+    assert "10.1016/s1011-1344(00)00114-7" in lim and "10.1039/b304781d" in lim and "625 and 680 nm" in lim

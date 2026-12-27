@@ -158,7 +158,14 @@ def analyze(payload: dict) -> dict:
             if p.get("interpret", True):
                 out["interpretation"][name] = interpret_ratios(r["ratios"], p.get("thresholds"),
                                                                r.get("ratio_basis", "area"))
-    out["qc"] += method_disagreement(out["ratios_by_method"])
+    if (dcfg.get("nnls") or {}).get("package") and lib.mass_specific:
+        # the cell-size correction applies to the reference-spectra fit only: comparing it with the uncorrected
+        # Gaussian fit would flag the correction itself (CyanoTools, 2026-12-27)
+        out["qc"].append({"code": "METHOD_COMPARISON_SKIPPED", "severity": "info", "sample": None, "value": None,
+                          "message": "Methods not compared: the cell-size correction applies to the reference-"
+                                     "spectra fit only, not to the Gaussian bands."})
+    else:
+        out["qc"] += method_disagreement(out["ratios_by_method"])
     out["qc_has_errors"] = has_errors(out["qc"])
     return to_jsonable(out)
 

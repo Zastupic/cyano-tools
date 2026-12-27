@@ -990,3 +990,39 @@ def test_methods_text_cites_fuente_2021(abs_page):
     text = page.locator("#abs-methods-text").input_value()
     assert "Fuente et al. (2021)" in text and "doi:10.1007/s11120-020-00799-8" in text
     no_errors(page)
+
+
+def test_cell_size_correction_control(abs_page):
+    """Cell-size (package effect) option of the reference-spectra fit (developer 2026-12-27): off by default,
+    numbers enabled with a shape, marks the fit stale, raises Chl a for 4 µm filaments, named in the summary
+    and the Methods text."""
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    assert page.locator("#abs-cell-shape").input_value() == "none"
+    assert page.locator("#abs-cell-diameter").is_disabled() and page.locator("#abs-chl-density").is_disabled()
+    assert page.locator("#abs-cell-diameter").input_value() == "2" and page.locator("#abs-chl-density").input_value() == "15"
+    fit_all(page)
+    name = "LL 1_1"
+    chl0 = page.evaluate(f"ABS._state.results.whole.samples[{name!r}].nnls.pigments.Chl.conc")
+    page.select_option("#abs-cell-shape", "cylinder")
+    assert not page.locator("#abs-cell-diameter").is_disabled()
+    page.fill("#abs-cell-diameter", "4")
+    page.locator("#abs-cell-diameter").dispatch_event("change")
+    assert "Refit all samples" in page.locator("#abs-fit-flagged").text_content()
+    # the three controls sit on one row
+    # (read in one call: the stale banner above can scroll the page between separate reads)
+    tops = page.evaluate("['abs-cell-shape', 'abs-cell-diameter', 'abs-chl-density']"
+                         ".map(id => document.getElementById(id).getBoundingClientRect().top)")
+    assert max(tops) - min(tops) < 6, tops
+    page.locator("#abs-fit-all").click()
+    page.wait_for_function("!ABS._state.busy && ABS._state.results.whole.settings.cell_shape === 'cylinder'", timeout=120000)
+    pk = page.evaluate(f"ABS._state.results.whole.samples[{name!r}].nnls.package")
+    chl1 = page.evaluate(f"ABS._state.results.whole.samples[{name!r}].nnls.pigments.Chl.conc")
+    assert pk["diameter_um"] == 4 and pk["shape"] == "cylinder" and pk["factor_red"] < 1 and chl1 > 1.2 * chl0
+    assert "cell-size correction: 4 µm filaments" in page.locator("#abs-summary").text_content()
+    open_tab(page, "tab-export")
+    page.locator("#abs-methods-btn").click()
+    page.wait_for_selector("#abs-methods-modal.show", timeout=5000)
+    assert "package effect of 4 µm filaments" in page.locator("#abs-methods-text").input_value()
+    no_errors(page)

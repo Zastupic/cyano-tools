@@ -10,8 +10,10 @@ from .derived import pigment_ratios
 from .pigments import PIGMENTS, OPTIONAL_BANDS, nominal_bands, default_model_pigments
 from .preprocessing import REF_WL
 from .reference import default_library
+from . import package as _package
 
 B_RANGE = (0.5, 4.0)
+PACKAGE_MAX_ITER, PACKAGE_TOL = 200, 1e-6   # cell-size correction: fixed-point iterations
 
 
 def fit_stats(y, fitted, k):
@@ -244,16 +246,38 @@ class NNLSDeconvolver(Deconvolver):
     name = "nnls"
 
     def __init__(self, library=None, pigments=None, reference_ids=None, baseline="none", include_pe="auto",
-                 select_model=True, criterion="bic"):
+                 select_model=True, criterion="bic", package=None):
         if baseline not in ("none", "offset", "power_law"):
             raise ValueError("baseline must be 'none', 'offset' or 'power_law'")
         self.lib = library or default_library()
         self.pigments = list(pigments or default_model_pigments(self.lib.pigments()))
         self.ids, self.baseline = reference_ids or {}, baseline
         self.include_pe, self.select_model, self.criterion = include_pe, select_model, criterion
+        # cell-size (package effect) correction relative to the reference cells (package.py); mass-specific
+        # libraries only, since it needs absorbance per µg Chl a
+        self.package = _package.clean_config(package) if self.lib.mass_specific else None
+
+    def _package_factor(self, A_ref, w, pigs):
+        return _package.composition_factor(A_ref, w, pigs.index("Chl") if "Chl" in pigs else None, self.package)
 
     def _solve(self, wl, y, pigs):
-        A = self.lib.matrix(wl, pigs, self.ids)
+        A_ref = self.lib.matrix(wl, pigs, self.ids)
+        if not self.package:
+            return self._solve_matrix(wl, y, A_ref)
+        # the correction depends on the composition: fit, recompute f from the fitted amounts, refit (fixed point)
+        f = np.ones(wl.size)
+        for it in range(1, PACKAGE_MAX_ITER + 1):
+            s = self._solve_matrix(wl, y, A_ref * f[:, None])
+            f_new = self._package_factor(A_ref, s["w"], pigs)
+            done = float(np.max(np.abs(f_new - f))) < PACKAGE_TOL
+            f = f_new
+            if done:
+                break
+        s = self._solve_matrix(wl, y, A_ref * f[:, None])
+        s["package"] = {"factor": f, "iterations": it, "converged": done}
+        return s
+
+    def _solve_matrix(self, wl, y, A):
         best = None
         if self.baseline == "power_law":
             options = [(b, (wl / REF_WL) ** (-b)) for b in np.arange(B_RANGE[0], B_RANGE[1] + 1e-9, 0.25)]
@@ -267,7 +291,7 @@ class NNLSDeconvolver(Deconvolver):
             fit = M @ w
             rss = float(np.sum((y - fit) ** 2))
             if best is None or rss < best["rss"]:
-                best = {"w": w[:len(pigs)], "base_w": float(w[-1]) if col is not None else 0.0, "b": b,
+                best = {"w": w[:A.shape[1]], "base_w": float(w[-1]) if col is not None else 0.0, "b": b,
                         "fitted": fit, "rss": rss, "A": A, "col": col}
         return best
 
@@ -290,15 +314,30 @@ class NNLSDeconvolver(Deconvolver):
         elif self.baseline == "power_law":
             bp = {"a500": s["base_w"], "b": float(s["b"])}
         k = int(np.sum(s["w"] > 1e-12)) + (0 if self.baseline == "none" else len(bp) if self.baseline == "power_law" else 1)
-        return {"method": "nnls", "wavelength": wl, "observed": y, "fitted": s["fitted"],
-                "residual": y - s["fitted"], "baseline": base, "baseline_params": bp, "components": comps,
-                "bands": [], "pigments": {p: {"area": areas[p], "share": basis[p] / tot,
-                                              **({"conc": conc[p]} if mass else {})} for p in PIGMENTS},
-                "ratios": pigment_ratios(basis), "ratio_basis": "mass" if mass else "area",
-                "fit": fit_stats(y, s["fitted"], k),
-                "model": {"pigments": list(pigs), "baseline": self.baseline, "library_version": self.lib.version,
-                          "library_units": self.lib.units},
-                "model_selection": selection or [], "warnings": []}
+        res = {"method": "nnls", "wavelength": wl, "observed": y, "fitted": s["fitted"],
+               "residual": y - s["fitted"], "baseline": base, "baseline_params": bp, "components": comps,
+               "bands": [], "pigments": {p: {"area": areas[p], "share": basis[p] / tot,
+                                             **({"conc": conc[p]} if mass else {})} for p in PIGMENTS},
+               "ratios": pigment_ratios(basis), "ratio_basis": "mass" if mass else "area",
+               "fit": fit_stats(y, s["fitted"], k),
+               "model": {"pigments": list(pigs), "baseline": self.baseline, "library_version": self.lib.version,
+                         "library_units": self.lib.units},
+               "model_selection": selection or [], "warnings": []}
+        if self.package:
+            pk = s.get("package") or {}
+            f = pk.get("factor", np.ones(wl.size))
+            res["model"]["package"] = dict(self.package)
+            res["package"] = {**self.package, **_package.summary(wl, f), "factor": f,
+                              "iterations": pk.get("iterations", 0), "converged": pk.get("converged", True)}
+            if "Chl" not in pigs or not conc or conc.get("Chl", 0) <= 1e-12:
+                res["warnings"].append({"code": "PACKAGE_NO_CHL", "message": "Cell-size correction not applied: no Chl a in the fit"})
+            elif float(np.min(f)) < _package.STRONG:
+                res["warnings"].append({"code": "PACKAGE_STRONG", "message": f"Cell-size correction above 2x (absorption "
+                                        f"x{float(np.min(f)):.2f} at its strongest): check the cell diameter and "
+                                        "the Chl a content per cell volume"})
+            if not pk.get("converged", True):
+                res["warnings"].append({"code": "PACKAGE_NOT_CONVERGED", "message": "Cell-size correction did not converge"})
+        return res
 
     def _candidates(self):
         base = [p for p in self.pigments if not (p == "PE" and self.include_pe is False)]
@@ -335,10 +374,14 @@ class NNLSDeconvolver(Deconvolver):
             raise ValueError("no pigment amounts given")
         A = self.lib.matrix(wl, pigs, self.ids)
         w = np.array([max(float(amounts[p]), 0.0) for p in pigs])
+        pk = None
+        if self.package:   # the same cell-size correction as a fit, for the amounts set by hand
+            f = self._package_factor(A, w, pigs)
+            A, pk = A * f[:, None], {"factor": f, "iterations": 0, "converged": True}
         col, bw, bexp = manual_baseline(self.baseline, wl, params.get("baseline"))
         fitted = A @ w + (bw * col if col is not None else 0.0)
         s = {"w": w, "base_w": bw, "b": bexp, "fitted": fitted, "rss": float(np.sum((y - fitted) ** 2)),
-             "A": A, "col": col}
+             "A": A, "col": col, "package": pk}
         return _mark_manual(self._assemble(wl, y, pigs, s))
 
 
@@ -573,6 +616,13 @@ def evaluate_curves(result: dict, wl, library=None) -> dict:
         # the NNLS weight of a pigment is its concentration (mass-specific library) or its area (unit-area)
         comps = {p: (v["conc"] if "conc" in v else v["area"]) * lib.render(wl, p)
                  for p, v in result["pigments"].items() if p in result["components"]}
+        cfg = (result.get("model") or {}).get("package")
+        if cfg and comps:   # cell-size correction: recomputed on this grid from the same amounts
+            pigs = list(comps)
+            A_ref = np.column_stack([lib.render(wl, p) for p in pigs])
+            w = np.array([result["pigments"][p]["conc"] for p in pigs])
+            f = _package.composition_factor(A_ref, w, pigs.index("Chl") if "Chl" in pigs else None, cfg)
+            comps = {p: c * f for p, c in comps.items()}
     elif result.get("shape_params"):
         dec = ShapeGaussianDeconvolver(library=lib, pigments=list(result["shape_params"]))
         comps = {p: dec._comp(wl, p, v["amplitude"], v["shift"], v["width"]) for p, v in result["shape_params"].items()}

@@ -113,7 +113,12 @@ DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pig
             "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
             "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5,
-            "freedom": 1, "bands": None, "pigments": None}
+            "freedom": 1, "bands": None, "pigments": None,
+            # cell-size (package effect) correction of the reference-spectra fit (cyanospectra/package.py):
+            # 'none' = off; diameter of the cells or filaments in µm; Chl a per cell volume in mg/mL
+            "cell_shape": "none", "cell_diameter": cs.package.REF_DIAMETER_UM,
+            "chl_density": cs.package.CHL_DENSITY_MG_ML}
+CELL_SHAPES = ("none",) + cs.package.SHAPES
 # Gaussian constraint level (Deconvolution tab, as in the 77 K tool): k x the nominal limits
 # (centre +-5 nm, FWHM x0.6-1.6); 0 = free. -> (max_shift nm, (fwhm low, high factor))
 FREEDOM = {1: (5.0, (0.6, 1.6)), 2: (10.0, (0.36, 2.56)), 3: (15.0, (0.216, 4.1)), 5: (25.0, (0.1, 5.0)),
@@ -176,6 +181,10 @@ def clean_settings(raw) -> dict:
     except (TypeError, ValueError):
         f = 1
     s["freedom"] = f if f in FREEDOM else 1
+    if raw.get("cell_shape") in CELL_SHAPES:
+        s["cell_shape"] = raw["cell_shape"]
+    s["cell_diameter"] = _num(raw.get("cell_diameter"), *cs.package.LIMITS["diameter_um"], DEFAULTS["cell_diameter"])
+    s["chl_density"] = _num(raw.get("chl_density"), *cs.package.LIMITS["chl_density_mg_ml"], DEFAULTS["chl_density"])
     s["bands"] = clean_bands(raw.get("bands"), cs.pigments.PIGMENTATION[s["pigmentation"]])
     if s["bands"] and raw.get("band_mode") not in BAND_MODES:
         s["band_mode"] = "free"           # edited bands are free bands (the band editor's model)
@@ -516,6 +525,14 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
             "reference": reference_payload(settings["library"]), **model_info(settings)}
 
 
+def package_config(settings: dict):
+    """Cell-size correction of the reference-spectra fit, or None (off, or a library without µg units)."""
+    if settings.get("cell_shape", "none") == "none" or not cs.get_library(settings["library"]).mass_specific:
+        return None
+    return {"diameter_um": settings["cell_diameter"], "shape": settings["cell_shape"],
+            "chl_density_mg_ml": settings["chl_density"]}
+
+
 def analyze_whole(sp: dict, settings: dict, include=None, manual=None) -> dict:
     """manual: {sample: (method, params)} -> that method only, assembled from the parameters (Adjust panel)."""
     sp, used_blank = _apply_blank(sp, settings["blank"])
@@ -560,6 +577,9 @@ def analyze_whole(sp: dict, settings: dict, include=None, manual=None) -> dict:
             dec["gaussian"]["include_pe"] = "PE" in sel
             if not dec["gaussian"]["bands"]:
                 raise InputError("no Gaussian band belongs to the chosen pigments")
+    pkg = package_config(settings)
+    if pkg:
+        dec["nnls"] = {**(dec.get("nnls") or {}), "package": pkg}
     n_unc = settings["uncertainty_n"]
     if manual:
         dec["manual"] = {n: {m: prm} for n, (m, prm) in manual.items()}
@@ -637,6 +657,9 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
                  "bands": [{k: _r(v) if not isinstance(v, str) else v for k, v in b.items()} for b in r["bands"]],
                  "model": r["model"], "model_selection": r.get("model_selection", []),
                  "warnings": r.get("warnings", [])}
+            if r.get("package"):           # cell-size correction: settings and its size (no curve)
+                d["package"] = {k: (_r(v) if isinstance(v, float) else v) for k, v in r["package"].items()
+                                if k != "factor"}
             if r.get("manual"):
                 d["manual"] = True           # parameters set by hand (Adjust panel), not a least-squares fit
             if r.get("shape_params"):

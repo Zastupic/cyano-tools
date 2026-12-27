@@ -112,6 +112,17 @@ This copy is maintained independently of the original repository (developer deci
 
 ## Lint
 - ruff (repo pre-commit hook) removed unused imports and split `import a, b` lines; no behaviour change.
+- 2026-12-27 `package.py` (new): package-effect efficiency Q*(a·d) for randomly oriented spheres (chord average,
+  equals the closed form of Duysens 1956 / Morel & Bricaud 1981) and long cylinders (filaments), and
+  `composition_factor()` — the cell-size correction f(λ) = Q*(a d, shape) / Q*(a d_ref, sphere) relative to the
+  2 µm Synechocystis reference cells, with a(λ) from the fitted composition per µg Chl a × Chl a per cell volume
+  (default 15 mg/mL, Zavrel et al. 2019 eLife). `NNLSDeconvolver(package={diameter_um, shape, chl_density_mg_ml})`
+  fits A = f(λ)·Σ cᵢεᵢ + baseline by fixed-point iteration (f from the fitted amounts, refit; ≤200 iterations,
+  tol 1e-6); `manual()` and `evaluate_curves()` use the same `composition_factor`. Result keys `package`
+  (settings, factor_red, factor_440, factor_min, factor curve, iterations, converged) and `model.package`;
+  warnings PACKAGE_STRONG (f < 0.5), PACKAGE_NO_CHL, PACKAGE_NOT_CONVERGED. `pipeline.analyze` skips
+  METHOD_DISAGREEMENT when the correction is on (the Gaussian fit is not corrected) and adds an info finding
+  METHOD_COMPARISON_SKIPPED. `_solve` split into `_solve` + `_solve_matrix`; behaviour without `package` unchanged.
 
 ## Data files (provenance)
 | File | Source | Licence |
