@@ -948,7 +948,8 @@ def test_manual_handles_on_the_plot(abs_page):
 
 
 def test_calibration_plots(abs_page):
-    """Calibration plots (2026-12-26): the link in "How the analysis works" opens them; three views; CSV of the points."""
+    """Calibration plots: the link in "How the analysis works" opens them. Developer 2026-12-27: two views,
+    Synechocystis (µg mL⁻¹, growth phase 1, cited paper) and other algae; same units on both axes with the 1:1 line."""
     page = abs_page
     page.locator("[data-target='#cHow']").click()
     page.wait_for_selector("#cHow.show", timeout=5000)
@@ -956,11 +957,15 @@ def test_calibration_plots(abs_page):
     page.locator("#abs-how-conc .abs-cal-link").click()
     page.wait_for_selector("#cRef.show", timeout=5000)
     page.wait_for_function("ABS._state.calibration && Object.keys(ABS._state.calCharts || {}).length === 4", timeout=20000)
-    assert "Car/Chl" in page.locator("#abs-cal-grid").text_content()
-    assert page.evaluate("ABS._state.calCharts[0].data.datasets.filter(d => !d._guide).reduce((a, d) => a + d.data.length, 0)") == 21
-    page.locator("#abs-cal-views [data-view='abs']").click()
-    assert "cannot calibrate absolute" in page.locator("#abs-cal-caption").text_content()
-    assert page.locator("#abs-cal-grid canvas").count() == 4
+    assert page.locator("#abs-cal-views .btn").count() == 2
+    assert "Chl a (µg mL⁻¹)" in page.locator("#abs-cal-grid").text_content()
+    cap = page.locator("#abs-cal-caption")
+    assert "cannot calibrate absolute" in cap.text_content()
+    assert cap.locator("a[href='https://doi.org/10.1016/j.algal.2021.102328']").count() == 1
+    # growth phase 1 only: 11 cultures; log axes, one range for x and y, 1:1 diagonal
+    assert page.evaluate("ABS._state.calCharts[0].data.datasets.filter(d => !d._guide).reduce((a, d) => a + d.data.length, 0)") == 11
+    assert page.evaluate("Object.values(ABS._state.calCharts).every(c => c.options.scales.x.type === 'logarithmic' && c.options.scales.x.max === c.options.scales.y.max)")
+    assert page.evaluate("ABS._state.calCharts[0].data.datasets.some(d => d.label === '1:1')")
     page.locator("#abs-cal-views [data-view='algae']").click()
     assert page.locator("#abs-cal-grid canvas").count() == 2
     assert page.evaluate("ABS._state.calCharts[0].options.scales.x.type") == "logarithmic"
@@ -971,4 +976,17 @@ def test_calibration_plots(abs_page):
     assert dl.value.suggested_filename == "absorption_calibration_algae_cw2019.csv" and len(lines) == 23
     page.locator("#abs-cal-btn").click()                                    # hide
     assert page.locator("#abs-cal-box").is_hidden()
+    no_errors(page)
+
+
+def test_methods_text_cites_fuente_2021(abs_page):
+    """The exported Methods text names the published approach the reference spectra follow (developer 2026-12-27)."""
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-export")
+    page.locator("#abs-methods-btn").click()
+    page.wait_for_selector("#abs-methods-modal.show", timeout=5000)
+    text = page.locator("#abs-methods-text").input_value()
+    assert "Fuente et al. (2021)" in text and "doi:10.1007/s11120-020-00799-8" in text
     no_errors(page)

@@ -1071,7 +1071,11 @@ def _json_field(name):
 def absorption_page():
     cal = calibration_payload()
     alg = ((cal.get("algae") or {}).get("stats") or {}).get("chl") or {}
-    cal_info = {"car_factor": (cal.get("synechocystis") or {}).get("amplitude_factor_car"),
+    try:        # fitted Chl a Soret flattening of the shipped library (stands in for the package effect)
+        soret = float(cs.get_library("synechocystis").select("Chl")["transform"]["chl_soret_scale"])
+    except (KeyError, TypeError, ValueError):
+        soret = None
+    cal_info = {"car_factor": (cal.get("synechocystis") or {}).get("amplitude_factor_car"), "soret_scale": soret,
                 "algae_chl_ratio": alg.get("median_pred_over_obs"), "algae_n": alg.get("n")}
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"), cal_info=cal_info,
                            validation_gauss=validation_summary("synechocystis", "gaussian"),

@@ -988,3 +988,15 @@ def test_page_explains_the_concentration_scale(client):
     html = client.get("/absorption").data.decode("utf-8")
     assert 'id="abs-how-conc"' in html and "1/12.9447" in html and 'id="abs-cal-btn"' in html
     assert "Interpretation tab" not in html and "<strong>Interpretation</strong>" not in html   # tab removed 2026-12-23
+
+
+def test_page_relates_the_method_to_fuente_2021(client):
+    """Developer 2026-12-27: say whether and how the method follows Fuente et al. 2021 (Photosynth Res 147:75-90)."""
+    html = client.get("/absorption").get_data(as_text=True)
+    start = html.index('id="abs-how-fuente"')
+    block = html[start:html.index('id="abs-how-extracts"', start)]
+    assert 'href="https://doi.org/10.1007/s11120-020-00799-8"' in block
+    soret = A.cs.get_library("synechocystis").select("Chl")["transform"]["chl_soret_scale"]
+    assert f"({soret:.2f})" in block and "package effect" in block       # the fitted Soret factor, from the library
+    car = A.calibration_payload()["synechocystis"]["amplitude_factor_car"]
+    assert f"{car:.2f}×" in block

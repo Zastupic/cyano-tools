@@ -702,51 +702,51 @@ const ABS = (() => {
   // ── calibration plots ("Reference spectra, validation and limitations"): the points behind the validation table
   // (Synechocystis, cross-validated) and the independent algae check. Shipped data only (/api/absorption_calibration);
   // every statistic shown is computed on the server with the function that wrote the table.
-  const CAL_PHASE = { 1: { c: SERIES[0], l: 'growth phase 1' }, 2: { c: SERIES[1], l: 'growth phase 2' } };
   const CAL_GROUP = { dino: ['Dinoflagellates', SERIES[0]], diatom: ['Diatoms', SERIES[1]], hapto: ['Haptophytes', SERIES[2]],
     green: ['Green algae', SERIES[5]], red: ['Red alga', SERIES[7]], eustig: ['Eustigmatophyte', SERIES[3]],
     pbs_pe: ['Cyanobacterium (Synechococcus)', SERIES[6]] };
   const CAL_PIG = { Chl: 'Chl a', Car: 'Carotenoids', PC: 'Phycocyanin', APC: 'Allophycocyanin' };
   const CAL_MARKER = { Perid: 'Peridinin', Fuco: 'Fucoxanthins', Chlb: 'Chl b' };
+  // growth phase 1 only (developer, 2026-12-27): the exponential-phase cultures, the same as the example data
+  const CAL_PHASE_SHOWN = '1';
   const CAL_CAPTION = {
-    ratios: 'Each point is one culture of <em>Synechocystis</em> sp. PCC 6803 (light × CO₂ conditions, growth phases 1 and 2). ' +
-      'x: ratio from methanol and PBS extracts of the same culture; y: ratio from the whole-cell spectrum, fitted with the reference ' +
-      'spectra calibrated on the <em>other</em> growth phase (cross-validated). Grey line: 1:1. PC/Chl and PBS/Chl: the PBS extraction ' +
-      'volumes were not recorded, so the extract values are about 7× too high: judge the correlation, not the scale (axes differ).',
-    abs: 'Whole-cell concentration (µg mL⁻¹ of the measured suspension, 1 cm) against the extract concentration (µg mL⁻¹ culture). ' +
-      'The whole-cell samples were diluted by a factor that was not recorded and differs between growth phases (coloured lines: ' +
-      'fit through zero per phase), and the PBS extraction volumes are unknown, so these data <strong>cannot calibrate absolute ' +
-      'amounts</strong>. That needs whole-cell spectra of known dilution and extracts of known volumes from the same cultures.',
-    algae: 'Independent data: Clementson &amp; Wojtasiewicz 2019 (Data in Brief 25: 104020, CC BY 4.0), 22 cultures of seven algal ' +
-      'groups, filter-pad absorption and HPLC pigments. Each culture fitted with the reference spectra of its group (450–750 nm, no ' +
-      'scattering term); nothing was tuned on these data. Grey: 1:1; dotted: factor 2. Only the <em>Synechocystis</em> shapes are ' +
-      'calibrated: the other groups use literature shapes with the cyanobacterial in vivo transform.',
+    abs: '<em>Synechocystis</em> sp. PCC 6803, cultures from Zavřel et al. 2021 (Algal Research 56: 102328, ' +
+      '<a href="https://doi.org/10.1016/j.algal.2021.102328" target="_blank" rel="noopener">doi:10.1016/j.algal.2021.102328</a>), ' +
+      'growth phase 1, one point per culture. y: pigment from the whole-cell spectrum (µg per mL of the measured suspension), ' +
+      'fitted with reference spectra calibrated on other cultures (growth phase 2); x: the same pigment from extracts of the ' +
+      'culture (µg per mL of culture). Grey line: 1:1; dotted: factor 2 (log axes). The whole-cell samples were diluted by a ' +
+      'factor that was not recorded, and the PBS extraction volumes are unknown, so these data <strong>cannot calibrate ' +
+      'absolute amounts</strong>: points below the 1:1 line may only reflect that dilution. A calibration needs whole-cell ' +
+      'spectra of known dilution and extracts of known volumes.',
+    algae: 'Independent data (Clementson &amp; Wojtasiewicz 2019, Data in Brief 25: 104020, CC BY 4.0): 22 cultures of seven ' +
+      'algal groups, absorption measured on filters, pigments by HPLC. Each culture was fitted with the reference spectra of its ' +
+      'group; nothing was adjusted to these data. Grey line: 1:1; dotted: factor 2.',
   };
   function calChart(canvas, sets, o) {
     const all = sets.flatMap(d => d.pts);
     const xs = all.map(p => p.x), ys = all.map(p => p.y);
-    const lo = o.log ? Math.min(...xs, ...ys) / 1.6 : 0;
+    // log axes start on 1, 2 or 5 × 10^k below the data
+    const loNice = v => { const e = 10 ** Math.floor(Math.log10(v)); return [5, 2, 1].map(m => m * e).find(m => m <= v); };
+    const lo = o.log ? loNice(Math.min(...xs, ...ys) / 1.3) : 0;
     // linear axes end on a round number (1, 2, 2.5, 5 × 10^k)
-    const nice = v => { if (o.log || !(v > 0)) return v; const e = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(m => m * e).find(m => m >= v); };
-    const hiX = nice(Math.max(...xs) * (o.log ? 1.6 : 1.05)), hiY = nice(Math.max(...ys) * (o.log ? 1.6 : 1.05));
-    const square = o.square !== false;
-    const hi = Math.max(hiX, hiY);
+    const nice = v => { if (!(v > 0)) return v; const e = 10 ** Math.floor(Math.log10(v)); return (o.log ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]).map(m => m * e).find(m => m >= v); };
+    const hiX = nice(Math.max(...xs) * (o.log ? 1.3 : 1.05)), hiY = nice(Math.max(...ys) * (o.log ? 1.3 : 1.05));
+    const hi = Math.max(hiX, hiY);           // same units on both axes: one range, 1:1 diagonal
     const ds = sets.map(d => ({ type: 'scatter', label: d.label, data: d.pts, backgroundColor: d.color + 'cc', borderColor: '#fff',
       borderWidth: 1, pointRadius: 4.5, pointHoverRadius: 6 }));
     const line = (pts, label, color, dash, width = 1.2) => ({ type: 'line', label, data: pts, borderColor: color, borderDash: dash,
       borderWidth: width, pointRadius: 0, pointHitRadius: 0, _guide: true });
-    if (square) ds.push(line([{ x: lo || 1e-9, y: lo || 1e-9 }, { x: hi, y: hi }], '1:1', '#adb5bd', []));
+    ds.push(line([{ x: lo, y: lo }, { x: hi, y: hi }], '1:1', '#adb5bd', []));
     if (o.factor2) {
       ds.push(line([{ x: lo, y: 2 * lo }, { x: hi / 2, y: hi }], '×2 / ÷2', '#ced4da', [2, 3]));
       ds.push(line([{ x: 2 * lo, y: lo }, { x: hi, y: hi / 2 }], '', '#ced4da', [2, 3]));
     }
-    (o.slopes || []).forEach(sl => ds.push(line([{ x: 0, y: 0 }, { x: hiX, y: sl.k * hiX }], sl.label, sl.color, [5, 3], 1.4)));
     const ax = (t, max) => ({ type: o.log ? 'logarithmic' : 'linear', min: o.log ? lo : 0, max, title: { display: true, text: t },
       grid: { color: '#eef0f2' }, ticks: { maxTicksLimit: 6 } });
     return new Chart(canvas, { data: { datasets: ds }, options: {
       responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
       interaction: { mode: 'nearest', intersect: true },
-      scales: { x: ax(o.xTitle, square ? hi : hiX), y: ax(o.yTitle, square ? hi : hiY) },
+      scales: { x: ax(o.xTitle, hi), y: ax(o.yTitle, hi) },
       plugins: { legend: { labels: { boxWidth: 10, font: { size: 10 }, filter: it => it.text !== '' } },
         tooltip: { filter: c => !c.dataset._guide, callbacks: { label: c => `${c.raw.name}: extract/HPLC ${fmt(c.raw.x, 3)}, tool ${fmt(c.raw.y, 3)}` } } } } });
   }
@@ -763,27 +763,20 @@ const ABS = (() => {
     st.calView = view;
     document.querySelectorAll('#abs-cal-views .btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
     $('abs-cal-caption').innerHTML = CAL_CAPTION[view];
-    const syn = cal.synechocystis || {}, pts = syn.points || [];
-    const byPhase = get => ['1', '2'].map(ph => ({ label: CAL_PHASE[ph].l, color: CAL_PHASE[ph].c,
-      pts: pts.filter(p => p.phase === ph).map(p => ({ ...get(p), name: p.sample })).filter(q => isNum(q.x) && isNum(q.y)) }));
-    if (view === 'ratios') {
-      calCards(['Car/Chl', 'PC/Chl', 'APC/PC', 'PBS/Chl'].map(r => {
-        const S = (syn.ratio_stats || {})[r] || {}, folds = Object.values(S.folds || {}), P = S.pooled || {};
-        const mr = P.median_ratio_wholecell_to_extract;
-        return { title: r, aria: `${r}: whole cells against extracts`,
-          stats: `r = ${folds.map(calR).join(' / ')} (two cross-validated folds), n = ${P.n || 0} · median whole-cell / extract ${fmt(mr, 2)}`,
-          sets: byPhase(p => ({ x: p.ratios_extract[r], y: p.ratios_whole[r] })),
-          opt: { xTitle: `${r}, extracts`, yTitle: `${r}, whole cells`, square: mr > 0.5 && mr < 2 } };
-      }));
-    } else if (view === 'abs') {
+    const syn = cal.synechocystis || {};
+    const pts = (syn.points || []).filter(p => p.phase === CAL_PHASE_SHOWN);
+    // colour = culture condition (first token of the sample name, e.g. LL, HL)
+    const conds = [...new Set(pts.map(p => p.condition))];
+    const byCond = get => conds.map((c, i) => ({ label: c, color: SERIES[i % SERIES.length],
+      pts: pts.filter(p => p.condition === c).map(p => ({ ...get(p), name: p.sample })).filter(q => isNum(q.x) && isNum(q.y) && q.x > 0 && q.y > 0) }));
+    const ph = CAL_PHASE_SHOWN;
+    if (view === 'abs') {
       calCards(['Chl', 'Car', 'PC', 'APC'].map(pg => {
-        const A = (syn.absolute_stats || {})[pg] || {}, B = A.by_phase || {};
+        const S = ((((syn.absolute_stats || {})[pg] || {}).by_phase) || {})[ph] || {};
         return { title: `${CAL_PIG[pg]} (µg mL⁻¹)`, aria: `${CAL_PIG[pg]}: whole cells against extracts`,
-          stats: `r: phase 1 ${calR(B['1'])}, phase 2 ${calR(B['2'])}, all ${calR(A.pooled)} · whole-cell / extract (median): ` +
-            `${fmt((B['1'] || {}).median_ratio_wholecell_to_extract, 2)} / ${fmt((B['2'] || {}).median_ratio_wholecell_to_extract, 2)}`,
-          sets: byPhase(p => ({ x: p.extract[pg], y: p.whole[pg] })),
-          opt: { xTitle: 'extract, µg mL⁻¹ culture', yTitle: 'whole cells, µg mL⁻¹ suspension', square: false,
-            slopes: ['1', '2'].filter(ph => B[ph]).map(ph => ({ k: B[ph].slope_through_origin, color: CAL_PHASE[ph].c, label: `phase ${ph}: slope ${fmt(B[ph].slope_through_origin, 2)}` })) } };
+          stats: `r = ${calR(S)}, n = ${S.n || 0} · median whole cells / extracts ${fmt(S.median_ratio_wholecell_to_extract, 2)}`,
+          sets: byCond(p => ({ x: p.extract[pg], y: p.whole[pg] })),
+          opt: { xTitle: 'extracts, µg mL⁻¹', yTitle: 'whole cells, µg mL⁻¹', log: true, factor2: true } };
       }));
     } else {
       const al = cal.algae || {}, ap = al.points || [], S = al.stats || {};
@@ -814,7 +807,7 @@ const ABS = (() => {
         st.calibration = j;
       } catch (e) { $('abs-cal-grid').innerHTML = `<span class="small text-danger">Calibration data not available (${esc(e.message)}).</span>`; return; }
     }
-    renderCalibration(st.calView || 'ratios');
+    renderCalibration(st.calView || 'abs');
   }
   function calibrationCSV() {
     const cal = st.calibration; if (!cal) return;
@@ -829,7 +822,7 @@ const ABS = (() => {
       const R = ['Car/Chl', 'PC/Chl', 'APC/PC', 'PBS/Chl'], P = ['Chl', 'Car', 'PC', 'APC'];
       rows = [['sample', 'growth phase', 'fold', ...P.map(p => `whole ${p} (ug/mL suspension)`), ...P.map(p => `extract ${p} (ug/mL culture)`),
         ...R.map(r => `whole ${r}`), ...R.map(r => `extract ${r}`)]]
-        .concat(((cal.synechocystis || {}).points || []).map(p => [p.sample, p.phase, p.fold, ...P.map(k => p.whole[k]), ...P.map(k => p.extract[k]),
+        .concat(((cal.synechocystis || {}).points || []).filter(p => p.phase === CAL_PHASE_SHOWN).map(p => [p.sample, p.phase, p.fold, ...P.map(k => p.whole[k]), ...P.map(k => p.extract[k]),
           ...R.map(r => p.ratios_whole[r]), ...R.map(r => p.ratios_extract[r])]));
     }
     const a = document.createElement('a');
@@ -2054,6 +2047,8 @@ const ABS = (() => {
         adjL.own.length ? `${adjL.own.length} sample(s) (${adjL.own.join(', ')}) were fitted with their own settings (pigments, baseline, constraints or bands; see the Results sheet).` : '',
         adjL.manual.length ? `For ${adjL.manual.length} sample(s) (${adjL.manual.join(', ')}) the pigment amounts${shapes ? ', shifts, widths' : ''} or baseline were set manually; these values are not least-squares fits.` : '',
         `Reference library: ${res.library.name} v${res.library.version} (${res.library.units}). ${res.library.description}`,
+        // every mass-specific library uses the in vivo transform modelled on Fuente et al. 2021 (invivo.py)
+        massBasis(res) ? 'The in vivo reference spectra were derived from in vitro pigment spectra by a wavelength shift and Gaussian broadening that keep the band area (mean weight-specific absorption) constant, following Fuente et al. (2021) Photosynth Res 147: 75–90 (doi:10.1007/s11120-020-00799-8); the Chl a Soret band was flattened by a fitted factor in place of an explicit package-effect calculation, and the carotenoid absorption was scaled to agree with extracts.' : '',
         massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
         groups,
         'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption), built on the cyanospectra library (T. Danišová).',
