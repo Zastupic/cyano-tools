@@ -329,9 +329,9 @@
           </ul>
           <p class="mb-1"><strong>Recommendations</strong></p>
           <ol class="mb-0">
-            <li><strong>Strain-specific calibration.</strong> Quantify the pigments of a subset of samples in extracts with recorded volumes, and multiply the
-              whole-cell concentrations by the ratio of the extract to the whole-cell value. The ratio is valid only for the given strain, optical
-              geometry and range of growth conditions.</li>
+            <li><strong>Strain-specific calibration.</strong> Quantify the pigments of a subset of samples (at least three, preferably from different
+              cultures) in extracts with recorded volumes, and use them as calibration in the <em>Validate</em> tab. The factors are valid only for the given
+              strain, optical geometry and range of growth conditions.</li>
             <li><strong>Optical geometry.</strong> Use an integrating sphere where available and state its use in the settings bar. The validation does not
               apply to spectra measured without a sphere.</li>
             <li><strong>Linear range.</strong> Keep the maximum absorbance below 1 to limit self-shading and multiple scattering; a warning is issued above
@@ -1129,6 +1129,7 @@
       <div id="abs-source-note" class="alert alert-light border small py-2 mb-2"></div>
       <div id="abs-vol-banner" style="display:none"></div>
       <div id="abs-geom-note" style="display:none"></div>
+      <div id="abs-calib-note" style="display:none"></div>
       <div id="abs-units-note" class="small text-muted mb-2"></div>
       <div id="abs-p-validation" class="small text-muted mb-2"></div>
       <div id="abs-pig-controls">
@@ -1196,10 +1197,15 @@
       <button class="btn btn-sm btn-outline-success mb-2 ml-1" id="abs-val-example">&#9654; Load all three example files and compare</button>
       <div class="small text-muted mb-2">Volumes and dilutions of the extracts are edited per sample in the
         <em>Data &amp; QC</em> tab after switching MEASUREMENT to the extract. PC/Chl and PBS/Chl combine two
-        extractions and depend on these volumes; Car/Chl and APC/PC do not. Whole-cell values are per mL of the
-        measured suspension: if the cells were diluted for the measurement, only the ratios are comparable.</div>
+        extractions and depend on these volumes; Car/Chl and APC/PC do not. Whole-cell concentrations refer to
+        the culture only if the dilution and path length of the cell suspension were entered there.</div>
       <div id="abs-val-warn"></div>
       <div class="row" id="abs-val-charts"></div>
+      <h6 class="mt-2 mb-1">Calibration on these extracts</h6>
+      <p class="small text-muted mb-2">One factor per pigment (median ratio of the extract to the whole-cell concentration) from at least three samples
+        measured both ways. The factors correct the scale of the concentrations for the strain and instrument used. They require that the volumes, dilutions
+        and path lengths of the cell suspensions and of the extracts were entered.</p>
+      <div id="abs-own-cal"></div>
     </div>
 
     <!-- ── Export ── -->

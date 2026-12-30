@@ -54,6 +54,13 @@ FIT_BLOCK_NM = 25.0      # residuals are correlated between neighbouring wavelen
 FIT_WIDEN = 1.7
 
 
+def fisher_ci(r: float, n: int, z: float = 1.96) -> list | None:
+    """95 % confidence interval of a Pearson r (Fisher transformation; assumes n independent points)."""
+    if n < 4 or not np.isfinite(r) or abs(r) >= 1:
+        return None
+    return [float(np.tanh(np.arctanh(r) + s * z / np.sqrt(n - 3))) for s in (-1, 1)]
+
+
 def effective_n(r, max_lag=40) -> float:
     """Number of independent points in an autocorrelated residual."""
     x = np.asarray(r, float) - np.mean(r)

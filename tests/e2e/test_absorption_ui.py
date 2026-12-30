@@ -1273,3 +1273,122 @@ def test_missing_pigment_is_flagged(abs_page):
     fit_all(page)
     assert page.evaluate("ABS._state.results.whole.qc.filter(f => f.code === 'RESIDUAL_PATTERN').map(f => f.sample)") == ["HH 3_2"]
     no_errors(page)
+
+
+# ---------------------------------------------------------------- calibration on own extracts (audit item 13)
+def _compare(page):
+    open_tab(page, "tab-validate")
+    page.locator("#abs-val-run").click()
+    page.wait_for_function("ABS._state.calibNew && !ABS._state.busy", timeout=60000)
+
+
+def _enter_volumes(page):
+    """Extracts: confirm the assumed values as correct; whole cells: undiluted, 1 cm."""
+    for m in ("chl_car", "pbs"):
+        page.select_option("#abs-mode-bar", m)
+        open_tab(page, "tab-pigments")
+        page.locator("#abs-vol-confirm").click()
+        page.wait_for_function(f"!ABS._state.busy && !Object.values(ABS._state.results.{m}.samples).some(s => s.assumed.length)", timeout=60000)
+    page.select_option("#abs-mode-bar", "whole")
+    open_tab(page, "tab-data")
+    for k, v in (("dilution", "1"), ("path_cm", "1")):
+        page.locator(f".abs-ss-all[data-k='{k}']").fill(v)
+        page.locator(f".abs-ss-all[data-k='{k}']").dispatch_event("change")
+
+
+def _load_three(page):
+    open_tab(page, "tab-validate")
+    page.locator("#abs-val-example").click()
+    page.wait_for_function("ABS._state.lastVal && ABS._state.calibNew && !ABS._state.busy", timeout=120000)
+
+
+HEAD = "[...document.querySelectorAll('#abs-result-table thead th')].map(t => t.firstChild ? t.firstChild.textContent : '')"
+
+
+def test_calibration_requires_entered_volumes(abs_page):
+    page = abs_page
+    load_example(page)
+    _load_three(page)
+    box = page.locator("#abs-own-cal")
+    assert "dilution and path length of the whole-cell suspensions: 10 sample(s)" in box.text_content()
+    assert page.locator("#abs-own-cal-none").count() == 1 and page.locator("#abs-own-cal-use").count() == 0
+    # "enter" opens the sample table of that measurement
+    page.locator("#abs-own-cal .abs-val-edit[data-mode='pbs']").click()
+    page.wait_for_function("document.getElementById('tab-data').classList.contains('active') && ABS._state.mode === 'pbs'", timeout=5000)
+    no_errors(page)
+
+
+def test_calibration_on_own_extracts(abs_page, tmp_path):
+    page = abs_page
+    load_example(page)
+    _load_three(page)
+    _enter_volumes(page)
+    _compare(page)
+    table = page.locator("#abs-own-cal-table").text_content()
+    assert "not applied: the original value is closer" in table and "scale only" in table
+    before = page.evaluate(HEAD) if page.locator("#abs-result-table thead").count() else []
+    assert not any("calibrated" in h for h in before)                           # nothing changes before the user decides
+    page.locator("#abs-own-cal-use").click()
+    open_tab(page, "tab-pigments")
+    head = page.evaluate(HEAD)
+    # next to the original values, which stay
+    for x in ("Chl a", "Phycocyanin", "PC/Chl"):
+        assert head[head.index(x) + 1] == f"{x}, calibrated"
+    assert "Car/Chl" in head and "Car/Chl, calibrated" not in head              # validated ratio: not replaced by a worse one
+    chk = page.evaluate("""() => { const c = ABS._state.calib;
+        return { f: c.pigments.Chl.factor, keep: Object.keys(c.cells).length }; }""")
+    i = head.index("Chl a")
+    cells = page.evaluate("[...document.querySelectorAll('#abs-result-table tbody tr')].map(r => [...r.children].map(c => parseFloat(c.textContent)))")
+    assert chk["keep"] == 10
+    for r in cells:
+        assert r[i + 1] == pytest.approx(r[i] * chk["f"], rel=2e-3)
+    # export: factors, errors and samples; strict workbook check; Methods text
+    open_tab(page, "tab-export")
+    with page.expect_download(timeout=90000) as d:
+        page.locator("#abs-dl-xlsx").click()
+    f = tmp_path / "c.xlsx"; d.value.save_as(f)
+    wb = openpyxl.load_workbook(f, data_only=True)
+    # sheet "Calibration": one row per pigment or ratio, no Group / Sample columns
+    assert not check_workbook(wb, level="strict", wide_sheets=(*WIDE, "Calibration"), summary_sheets=SUMMARY)
+    assert {"Calibration", "Calibration_samples"} <= set(wb.sheetnames) and wb.sheetnames[:3] == ["Info", "Results", "Results_long"]
+    methods = " ".join(str(c) for row in wb["Methods"].iter_rows(values_only=True) for c in row if c)
+    assert "median ratio of the concentration in extracts" in methods and "leave-one-out" in methods and "corrects their scale only" in methods
+    # another fit model: factors do not apply
+    open_tab(page, "tab-fit")
+    page.evaluate("() => { const e = document.getElementById('abs-baseline'); e.value = 'offset'; e.dispatchEvent(new Event('change')); }")
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    assert not any("calibrated" in h for h in page.evaluate(HEAD))
+    assert "scattering baseline" in page.locator("#abs-calib-note").text_content()
+    page.evaluate("() => { const e = document.getElementById('abs-baseline'); e.value = 'power_law'; e.dispatchEvent(new Event('change')); }")
+    fit_all(page)
+    assert any("calibrated" in h for h in page.evaluate(HEAD))
+    # a changed dilution of a calibration sample: outdated until compared again
+    open_tab(page, "tab-data")
+    page.locator(".abs-ss-all[data-k='dilution']").fill("4")
+    page.locator(".abs-ss-all[data-k='dilution']").dispatch_event("change")
+    page.wait_for_function("document.getElementById('abs-calib-note').textContent.includes('were changed')", timeout=5000)
+    assert not any("calibrated" in h for h in page.evaluate(HEAD))
+    no_errors(page)
+
+
+def test_calibration_applies_to_files_loaded_later_and_is_not_saved(abs_page):
+    page = abs_page
+    load_example(page)
+    _load_three(page)
+    _enter_volumes(page)
+    _compare(page)
+    page.locator("#abs-own-cal-use").click()
+    load_example(page)                                                           # a new whole-cell file: nothing entered yet
+    page.wait_for_function("ABS._state.calib.live.whole === false && !ABS._state.busy", timeout=60000)
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    head = page.evaluate(HEAD)
+    row = page.evaluate("[...document.querySelectorAll('#abs-result-table tbody tr:first-child td')].map(c => c.textContent)")
+    assert row[head.index("Chl a, calibrated")] == "—"                           # per mL of culture: needs the dilution
+    assert float(row[head.index("PC/Chl, calibrated")]) > 0
+    assert "without an entered dilution" in page.locator("#abs-calib-note").text_content()
+    open_tab(page, "tab-validate")
+    page.locator("#abs-own-cal-off").click()
+    assert page.evaluate("ABS._state.calib") is None and not any("calibrated" in h for h in page.evaluate(HEAD))
+    no_errors(page)

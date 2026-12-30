@@ -60,7 +60,7 @@ const ABS = (() => {
     mode: 'whole', files: [], results: {}, spectra: {}, include: {}, groups: {}, sampleSettings: {},
     charts: {}, busy: false, view: {}, viewSeq: 0, stopReq: false, fitCtl: null, notFitted: new Set(), refPreview: null,
     bands: null, adjBands: {}, adjSet: {}, manual: {}, manPreview: null, manReq: null, fitSel: null, fitStale: false, gOrder: 1, hiddenSeries: {},
-    figStyle: null, displayTouched: false, lastVal: null, gview: {}, gSeq: 0, gNorm: 'none',
+    figStyle: null, displayTouched: false, lastVal: null, calib: null, calibNew: null, gview: {}, gSeq: 0, gNorm: 'none',
   };
   // results of a fit are flagged for review below this R² (whole-cell fits are typically > 0.99)
   const R2_FLAG = 0.97;
@@ -121,6 +121,12 @@ const ABS = (() => {
     return { dilution: ss.dilution ?? meta.dilution ?? 1, path_cm: ss.path_cm ?? 1,
       given: ss.dilution !== undefined || ss.path_cm !== undefined || !!meta.dilution };
   }
+  // dilution and path length both known (entered, or the dilution noted in the file), none of them assumed
+  function cellEntered(n) {
+    const ss = (st.sampleSettings.whole || {})[n] || {};
+    const meta = (((st.spectra.whole || {}).metadata || {})[n]) || {};
+    return (ss.dilution !== undefined || !!meta.dilution) && ss.path_cm !== undefined;
+  }
   function cellFactor(n) { const s = cellSettings(n); return s.dilution / s.path_cm; }
   // what the whole-cell concentrations refer to (units note, Methods text, Excel: one sentence)
   function cellBasis(res) {
@@ -130,9 +136,9 @@ const ABS = (() => {
   }
   let cellTimer = null;
   function cellSettingsChanged() {           // "set for all samples" sends one event per sample: redraw once
-    clearTimeout(cellTimer);
+    clearTimeout(cellTimer); st.calibNew = null;
     cellTimer = setTimeout(() => { const res = st.results.whole; if (!res || st.mode !== 'whole') return;
-      renderUnitsNote('whole'); if (res.fitted) { renderPigments('whole'); renderGroupResults('whole'); } }, 0);
+      renderParamSelect('whole'); renderOwnCalibration(); if (res.fitted) { renderPigments('whole'); renderGroupResults('whole'); } }, 0);
   }
 
   // Chl a correction of buffer extracts is not defined together with PE
@@ -338,6 +344,7 @@ const ABS = (() => {
   function accept(mode, res, fresh) {
     st.results[mode] = res;
     if (res.spectra) st.spectra[mode] = res.spectra;
+    calibrationDataChanged(mode, fresh);
     if (fresh) {
       st.include[mode] = new Set(Object.keys(st.spectra[mode].samples));
       st.groups[mode] = {};
@@ -418,7 +425,15 @@ const ABS = (() => {
         unit: mass ? CELL_UNIT : 'A·nm', color: COLORS[k],
       }));
       p.push({ key: 'fit:r2', label: 'R²', unit: '' });
-      return p;
+      const cal = calibOf(res);
+      if (!cal) return p;
+      // calibrated values next to the original ones, only where the calibration brought them closer to the extracts
+      return p.flatMap(x => {
+        const [kind, k] = [x.key.slice(0, x.key.indexOf(':')), x.key.slice(x.key.indexOf(':') + 1)];
+        const c = kind === 'conc' ? cal.pigments[k] : kind === 'ratio' ? cal.ratios[k] : null;
+        return c && c.improves ? [x, { key: `${kind === 'conc' ? 'calconc' : 'calratio'}:${k}`, label: `${x.label}, calibrated`,
+          unit: kind === 'conc' ? 'µg mL⁻¹ culture' : 'µg µg⁻¹', color: x.color }] : [x];
+      });
     }
     if (mode === 'chl_car') return [
       { key: 'culture:Chl a', label: 'Chl a', unit: 'µg mL⁻¹ culture', color: COLORS.Chl },
@@ -450,6 +465,7 @@ const ABS = (() => {
       if (kind === 'area') return (r.pigments[k] || {}).area;
       if (kind === 'ratio') return r.ratios[k];
       if (kind === 'fit') return r.fit[k];
+      if (kind.startsWith('cal')) return calibrated(res, name, kind, k, method || methodOf(res));
       return NaN;
     }
     if (kind === 'culture') return (s.culture || {})[k];
@@ -1102,6 +1118,7 @@ const ABS = (() => {
 
   // groups feed the plots, the tables, the export and the replicate QC
   function groupsChanged() {
+    st.calibNew = null; renderOwnCalibration();     // groups decide which samples are left out together
     const mode = st.mode; const res = st.results[mode];
     renderGroupsTab(mode); renderSampleTable(mode); renderRaw(mode); renderPigments(mode);
     fillReferenceSelect(mode); delete st.view[mode];
@@ -1227,7 +1244,7 @@ const ABS = (() => {
         await reapplyManual(n);
       }
       if (st.stopReq) throw new DOMException('stopped', 'AbortError');
-      res.fitted = true; st.fitStale = false; st.notFitted = new Set();
+      res.fitted = true; st.fitStale = false; st.notFitted = new Set(); st.calibNew = null;
       const nf = names.filter(n => flagOf((res.samples[n] || {})[methodOf(res)]) !== 'ok').length;
       prog.textContent = `Done: ${names.length} fitted${nf ? `, ${nf} to check` : ''}.`;
     } catch (e) {
@@ -1880,7 +1897,7 @@ const ABS = (() => {
     ['abs-pig-controls', 'abs-pig-body'].forEach(id => { $(id).style.display = empty ? 'none' : ''; });
     $('abs-source-note').style.display = empty ? 'none' : '';
     $('abs-source-note').innerHTML = empty ? '' : sourceNote(mode, res);
-    renderVolumeBanner(mode, res); renderGeometryNote(mode, res);
+    renderVolumeBanner(mode, res); renderGeometryNote(mode, res); renderCalibNote(mode, res, empty);
     if (empty) { destroy('grp'); $('abs-p-validation').textContent = ''; return; }
     const { ps, p, groups, stats } = pigmentStats(mode);
     const ratio = p.key.startsWith('ratio:') ? p.key.slice(6) : null;
@@ -2107,6 +2124,10 @@ const ABS = (() => {
   }
   // badge of a ratio in tables and plot headings (left out of copied tables: tableTSV)
   function validBadge(mode, res, key, line) {
+    if (mode === 'whole' && key.startsWith('cal')) {
+      const cal = calibOf(res); const c = cal && (cal.pigments[key.split(':')[1]] || cal.ratios[key.split(':')[1]]);
+      return c ? `${line ? '<br class="abs-vbadge">' : ''}<span class="badge abs-vbadge ${c.resolves ? 'badge-info' : 'badge-warning'}" title="${esc(calText(c))}">error ${errPct(c.loo_median)}</span>` : '';
+    }
     if (mode !== 'whole' || !key.startsWith('ratio:')) return '';
     const v = validity(res, key.slice(6));
     return `${line ? '<br class="abs-vbadge">' : ''}<span class="badge abs-vbadge ${v.ok ? 'badge-success' : 'badge-light border'}" title="${esc(v.title)}">${esc(v.label)}</span>`;
@@ -2221,6 +2242,7 @@ const ABS = (() => {
         massBasis(res) ? `Ratios are mass ratios. Pigment concentrations (µg mL⁻¹) are uncalibrated estimates, because the in vivo absorption coefficients were not calibrated for the measured strain and conditions; they refer to ${cellBasis(res)}.` : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
         massBasis(res) ? `Agreement with pigment extracts of ${((res.reference || {}).validated_settings || {}).organism || 'the reference strain'} (leave-one-culture-out test): ${validityText(res)}.` +
           (res.ratio_keys || RATIOS).filter(k => validity(res, k).ok).map(k => ` ${k}: ${validity(res, k).title}`).join('') : '',
+        calibOf(res) ? calibMethods(calibOf(res)) : '',
         GEOMETRY[geometry()].method,
         hasRanges(res) ? 'The fit uncertainty of each sample (95% range) was estimated from 200 refits to spectra with block-resampled residuals (blocks of 25 nm), with a power-law scattering background with and without an added constant and a scattering exponent chosen anew in each refit; the range was widened by a factor of 1.7 to reach the nominal coverage in simulated spectra. It does not include the uncertainty of the absorption coefficients and of the shapes of the reference spectra.' : '',
         groups,
@@ -2298,6 +2320,7 @@ const ABS = (() => {
   // ──────────────────────────────────────────────────────────── validation
   function updateValidationStatus() {
     if ($('abs-val-filter')) renderValFilters();
+    renderOwnCalibration();
     const ok = '<i class="fa fa-check text-success mr-1" aria-hidden="true"></i>', no = '<i class="fa fa-circle-o text-muted mr-1" aria-hidden="true"></i>';
     ['whole', 'chl_car', 'pbs'].forEach(m => {
       const r = st.results[m]; const n = r ? sampleNames(r).length : 0;
@@ -2376,12 +2399,155 @@ const ABS = (() => {
     $('abs-val-excluded').textContent = ex.length ? `Left out (${ex.length}): ` + ex.map(([n, r]) => `${n} (${r})`).join(', ') + '.' : 'All samples compared.';
     const whole = {}; sampleNames(w).forEach(n => { const r = w.samples[n][m]; if (r && sel.keep.has(n)) whole[n] = r.ratios; });
     if (!Object.keys(whole).length) { showError('No sample left to compare: relax the filters above the Compare button.'); return; }
+    const ci = calibInput(w, sel.keep);
     const cult = res => res ? Object.fromEntries(sampleNames(res).map(n => [n, res.samples[n].culture])) : {};
     const r = await fetch('/api/absorption_validate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ whole, chl_car: cult(st.results.chl_car), pbs: cult(st.results.pbs) }) });
+      body: JSON.stringify({ whole, chl_car: cult(st.results.chl_car), pbs: cult(st.results.pbs), conc: ci.conc, groups: st.groups.whole || {} }) });
     const j = await r.json().catch(() => ({ error: r.status === 429 ? RATE_MSG : `Server error (${r.status})` }));
     if (!r.ok || j.status !== 'ok') { showError(j.error || 'Validation failed'); return; }
     renderValidation(j, w);
+    const cal = j.calibration || {};
+    // ratios that include a pigment without a factor (total Chl with Chl b, c, d or f; PBS with PE)
+    const extra = (w.pigments_model || []).filter(p => !CAL_SOURCE[p]);
+    Object.keys(cal.ratios || {}).forEach(k => { if ((k.endsWith('/Chl') && extra.some(p => p.startsWith('Chl'))) || (k === 'PBS/Chl' && extra.includes('PE'))) delete cal.ratios[k]; });
+    const ordered = (keys, o) => Object.fromEntries(keys.filter(k => (o || {})[k]).map(k => [k, o[k]]));
+    st.calibNew = { ...ci, pigments: ordered(Object.keys(CAL_SOURCE), cal.pigments), ratios: ordered(RATIOS, cal.ratios), left_out: cal.left_out };
+    renderOwnCalibration();
+  }
+
+  // ── calibration on own extracts ─────────────────────────────────────────────────────────────────────────────────
+  // One factor per pigment (median of extract / whole cells), calculated and tested on the server (calibrate()). Kept in
+  // the browser session only; applied to every whole-cell result fitted in the same way, also of files loaded later.
+  // what the factors depend on: the fit and the measurement geometry
+  function calibSignature(res) {
+    const s = res.settings || {}; const m = methodOf(res); const cell = s.cell_shape && s.cell_shape !== 'none';
+    return { 'reference spectra': `${res.library.name} v${res.library.version}`, 'fit method': m, 'pigments': s.pigmentation, 'scattering baseline': s.baseline,
+      'fit range': (s.range || []).join('–'), 'cell-size correction': cell ? `${s.cell_shape} ${s.cell_diameter} ${s.chl_density}` : 'none',
+      'Gaussian model': m === 'gaussian' ? JSON.stringify([s.band_mode, s.freedom, s.band_mode === 'free' ? s.bands || null : null]) : '-',
+      'optical geometry': geometry() };
+  }
+  const CAL_SOURCE = { Chl: 'chl_car', Car: 'chl_car', PC: 'pbs', APC: 'pbs' };
+  // concentrations of the samples that can be used: common fit settings, all volumes, dilutions and path lengths entered
+  function calibInput(w, keep) {
+    const conc = {}, cells = {}, why = { whole: [], chl_car: [], pbs: [], own: [] }; const m = methodOf(w);
+    if (massBasis(w)) sampleNames(w).filter(n => keep.has(n)).forEach(n => {
+      const src = ['chl_car', 'pbs'].filter(k => ((st.results[k] || {}).samples || {})[n]);
+      if (!src.length || !(w.samples[n] || {})[m]) return;
+      if (fitKind(w, n, m) !== 'batch') { why.own.push(n); return; }
+      if (!cellEntered(n)) why.whole.push(n);
+      const ok = src.filter(k => { const full = !(st.results[k].samples[n].assumed || []).length; if (!full) why[k].push(n); return full; });
+      if (!cellEntered(n) || !ok.length) return;
+      cells[n] = cellFactor(n);
+      conc[n] = Object.fromEntries(Object.entries(CAL_SOURCE).filter(([, k]) => ok.includes(k)).map(([p]) => [p, value('whole', w, n, `conc:${p}`)]).filter(([, v]) => isNum(v)));
+    });
+    const files = k => [...new Set(Object.values((st.spectra[k] || {}).files || {}))];
+    return { conc, cells, why, mass: massBasis(w), signature: calibSignature(w), files: ['whole', 'chl_car', 'pbs'].flatMap(files), live: { whole: true, chl_car: true, pbs: true } };
+  }
+  // new files: a calibration stays valid for other samples. New values of the same samples: it has to be calculated again
+  function calibrationDataChanged(mode, fresh) {
+    if (fresh) { if (st.calib) st.calib.live[mode] = false; st.calibNew = null; }
+    else if (mode !== 'whole') { if (st.calib && st.calib.live[mode]) st.calib.stale = true; st.calibNew = null; }
+    renderOwnCalibration();
+  }
+  // -> '' if the calibration applies to this result, otherwise the reason why not
+  function calibProblem(res, cal) {
+    if (cal.stale || (cal.live.whole && Object.entries(cal.cells).some(([n, f]) => cellFactor(n) !== f))) return 'volumes, dilutions or settings of the calibration samples were changed';
+    const now = calibSignature(res);
+    const diff = Object.keys(now).filter(k => now[k] !== cal.signature[k]);
+    return diff.length ? `other settings than in the calibration (${diff.join(', ')})` : '';
+  }
+  function calibOf(res) { return st.calib && res.fitted && massBasis(res) && !calibProblem(res, st.calib) ? st.calib : null; }
+  function calibrated(res, n, kind, k, method) {
+    const cal = calibOf(res); const r = (res.samples[n] || {})[method];
+    if (!cal || !r || method !== cal.signature['fit method'] || fitKind(res, n, method) !== 'batch') return NaN;
+    const c = p => ((r.pigments[p] || {}).conc) * cal.pigments[p].factor;
+    if (kind === 'calconc') return cellEntered(n) ? c(k) * cellFactor(n) : NaN;            // per mL of culture: needs the dilution
+    const [num, den] = cal.ratios[k].parts; const d = c(den);
+    return d > 0 ? num.reduce((a, p) => a + c(p), 0) / d : NaN;
+  }
+  const errPct = x => (isNum(x) ? `${(100 * x).toFixed(100 * x < 9.95 ? 1 : 0)}%` : '—');
+  function calText(c) {
+    return `Leave-one-out error against the extracts: ${errPct(c.loo_median)} (median), at most ${errPct(c.loo_max)}; n = ${c.n}. Without calibration: ${errPct(c.before)}. Correlation with the extracts: ${rCI(c)}.` +
+      (c.resolves ? '' : ' The scale is corrected, but differences between the samples are not confirmed.');
+  }
+  const rCI = c => (isNum(c.r) ? `r = ${c.r.toFixed(2).replace('-', '−')} (${c.r_ci ? `95% CI ${c.r_ci.map(x => x.toFixed(2).replace('-', '−')).join(' to ')}` : 'too few samples for a confidence interval'})` : 'not defined');
+  const calNames = cal => [...Object.keys(cal.pigments).filter(p => cal.pigments[p].improves).map(p => LABELS[p]), ...Object.keys(cal.ratios).filter(k => cal.ratios[k].improves)];
+  const calLeftOut = cal => (cal.left_out === 'group' ? 'one group at a time' : 'one sample at a time');
+
+  function renderOwnCalibration() {
+    const box = $('abs-own-cal'); const c = st.calibNew; if (!box) return;
+    const on = st.calib; const w = st.results.whole;
+    let h = '';
+    if (on) {
+      const bad = w && w.fitted ? calibProblem(w, on) : '';
+      h += `<div class="alert ${bad ? 'alert-warning' : 'alert-success'} small py-2 mb-2" id="abs-own-cal-active"><strong>Calibration ${bad ? 'not applied' : 'in use'}</strong>: ` +
+        (bad ? `${esc(bad)}. Run <em>Compare</em> again.` : `${esc(calNames(on).join(', '))}. The calibrated values are shown next to the original ones in the <a href="#tab-pigments" class="abs-goto" data-tab="#abs-pigments-link">Pigments &amp; Ratios</a> tab and in the export.`) +
+        ' <button type="button" class="btn btn-sm btn-outline-dark py-0 ml-1" id="abs-own-cal-off">Remove calibration</button></div>';
+    }
+    if (c) h += ownCalibrationHTML(c);
+    else if (!on) h += '<p class="small text-muted mb-0">Run <em>Compare</em> to calculate the calibration.</p>';
+    box.innerHTML = h;
+    box.querySelectorAll('.abs-val-edit').forEach(a => a.addEventListener('click', e => { e.preventDefault(); setMode(a.dataset.mode); if (window.jQuery) jQuery('#abs-data-link').tab('show'); }));
+    const off = $('abs-own-cal-off'); if (off) off.addEventListener('click', () => { st.calib = null; calibrationSwitched(); });
+    const use = $('abs-own-cal-use'); if (use) use.addEventListener('click', () => { st.calib = { ...clone(c), stale: false }; calibrationSwitched(); });
+  }
+  function calibrationSwitched() {
+    renderOwnCalibration();
+    const w = st.results.whole;
+    if (w && st.mode === 'whole') { renderParamSelect('whole'); if (w.fitted) { renderPigments('whole'); renderGroupResults('whole'); } }
+  }
+  function ownCalibrationHTML(c) {
+    if (!c.mass) return '<p class="small text-muted mb-0">A calibration requires reference spectra; <em>Generic bands</em> give band areas, not concentrations.</p>';
+    const go = (m, t) => `<a href="#" class="abs-val-edit" data-mode="${m}">${t}</a>`;
+    const miss = [];
+    const list = ns => `${ns.length} sample(s)`;
+    if (c.why.whole.length) miss.push(`dilution and path length of the whole-cell suspensions: ${list(c.why.whole)}, ${go('whole', 'enter')}`);
+    if (c.why.chl_car.length) miss.push(`dilution, volumes and path length of the methanol extracts: ${list(c.why.chl_car)}, ${go('chl_car', 'enter')}`);
+    if (c.why.pbs.length) miss.push(`dilution, volumes and path length of the PBS extracts: ${list(c.why.pbs)}, ${go('pbs', 'enter')}`);
+    let h = miss.length ? `<div class="alert alert-warning small py-2 mb-2" id="abs-own-cal-missing"><strong>Not entered</strong> (the samples are not used for the calibration):<ul class="mb-0 pl-3">${miss.map(x => `<li>${x}</li>`).join('')}</ul>` +
+      'Enter also values of 1 (undiluted, 1 cm), so that assumed values cannot enter the calibration. Then run <em>Compare</em> again.</div>' : '';
+    if (c.why.own.length) h += `<p class="small text-muted mb-2">Not used, because fitted with own settings or manual values: ${esc(c.why.own.join(', '))}.</p>`;
+    const pig = Object.keys(c.pigments).filter(p => isNum(c.pigments[p].factor)), few = Object.keys(c.pigments).filter(p => !isNum(c.pigments[p].factor));
+    if (few.length) h += `<p class="small text-muted mb-2">Fewer than three usable pairs: ${esc(few.map(p => `${LABELS[p]} (n = ${c.pigments[p].n})`).join(', '))}.</p>`;
+    if (!pig.length) return h + '<p class="small mb-0" id="abs-own-cal-none">No calibration: at least three samples with whole-cell and extract values and entered volumes, dilutions and path lengths are required.</p>';
+    const result = x => (!x.improves ? '<span class="text-muted">not applied: the original value is closer to the extracts</span>'
+      : x.resolves ? 'applied' : 'applied, <span class="badge badge-warning">scale only</span>');
+    const row = (name, x, f) => `<tr><td>${esc(name)}</td><td>${x.n}</td><td>${f ? fmt(x.factor) : '—'}</td><td>${f ? `${fmt(x.min)}–${fmt(x.max)}` : '—'}</td><td>${f ? errPct(x.cv) : '—'}</td>` +
+      `<td>${errPct(x.before)}</td><td><strong>${errPct(x.loo_median)}</strong> (max. ${errPct(x.loo_max)})</td><td class="text-nowrap">${isNum(x.r) ? x.r.toFixed(2).replace('-', '−') : '—'}${x.r_ci ? ` <span class="text-muted">(${x.r_ci.map(v => v.toFixed(2).replace('-', '−')).join(' to ')})</span>` : ''}</td><td style="white-space:normal;min-width:9rem">${result(x)}</td></tr>`;
+    h += '<div class="table-responsive"><table class="table table-sm table-bordered abs-table mb-1" id="abs-own-cal-table"><thead><tr><th></th><th>n</th><th>Factor<br><span class="font-weight-normal text-muted">extract / whole cells, median</span></th>' +
+      '<th>Range</th><th>CV</th><th>Error, original</th><th>Error, calibrated<br><span class="font-weight-normal text-muted">leave-one-out</span></th><th>r<br><span class="font-weight-normal text-muted">with extracts (95% CI)</span></th><th>Result</th></tr></thead><tbody>' +
+      pig.map(p => row(LABELS[p], c.pigments[p], true)).join('') + Object.keys(c.ratios).map(k => row(k, c.ratios[k], false)).join('') + '</tbody></table></div>';
+    const zero = pig.filter(p => c.pigments[p].n_not_positive);
+    h += `<p class="small text-muted mb-2">Errors: median deviation from the extracts. Calibrated values were predicted for samples left out of the calibration (${calLeftOut(c)}` +
+      (c.left_out === 'group' ? ')' : '; replicates of one culture are not independent: assign them to one group in the <a href="#tab-groups" class="abs-goto" data-tab="#abs-groups-link">Groups</a> tab, with at least three groups, otherwise the error is underestimated)') +
+      '. <em>Scale only</em>: the confidence interval of the correlation with the extracts includes zero (or there are fewer than four independent samples). The calibration then corrects the scale, but differences between the samples are not confirmed; a small error can also result from samples that are alike. ' +
+      'Calibrated ratios are the quotients of the calibrated concentrations.' + (zero.length ? ` Pairs without a detectable pigment were left out: ${esc(zero.map(p => `${LABELS[p]} (${c.pigments[p].n_not_positive})`).join(', '))}.` : '') + '</p>';
+    return h + (calNames(c).length ? '<button type="button" class="btn btn-sm btn-primary" id="abs-own-cal-use">Use as calibration</button> <span class="small text-muted ml-1">Valid for the same strain, instrument, geometry and range of growth conditions. The factors are kept in this browser session only.</span>'
+      : '<p class="small mb-0" id="abs-own-cal-none">The calibration does not bring any value closer to the extracts.</p>');
+  }
+  function renderCalibNote(mode, res, empty) {
+    const el = $('abs-calib-note'); const cal = st.calib; const show = mode === 'whole' && !!cal && !empty;
+    el.style.display = show ? '' : 'none'; if (!show) { el.innerHTML = ''; return; }
+    const bad = massBasis(res) ? calibProblem(res, cal) : 'generic bands give no concentrations';
+    const own = sampleNames(res).filter(n => fitKind(res, n, methodOf(res)) !== 'batch').length, noDil = sampleNames(res).filter(n => !cellEntered(n)).length;
+    const link = '<a href="#tab-validate" class="abs-goto" data-tab="#abs-validate-link">Validate</a>';
+    el.className = `alert ${bad ? 'alert-warning' : 'alert-light border'} small py-2 mb-2`;
+    el.innerHTML = bad ? `<strong>Calibration not applied</strong>: ${esc(bad)}. See the ${link} tab.`
+      : `<strong>Calibrated on own extracts</strong> (${esc(calNames(cal).join(', '))}; ${Object.keys(cal.cells).length} samples). The label <em>error</em> gives the median leave-one-out error against the extracts; a yellow label means that only the scale is corrected and differences between the samples are not confirmed. Details in the ${link} tab. ` +
+        'Calibrated values apply to the strain, instrument and range of growth conditions of the calibration samples.' +
+        (noDil ? ` Calibrated concentrations are missing for ${noDil} sample(s) without an entered dilution and path length (Data &amp; QC tab).` : '') +
+        (own ? ` ${own} sample(s) with own settings or manual values are not calibrated.` : '');
+  }
+  // Methods text and Info sheet
+  function calibMethods(cal) {
+    const pig = Object.keys(cal.pigments).filter(p => cal.pigments[p].improves), rat = Object.keys(cal.ratios).filter(k => cal.ratios[k].improves);
+    const err = x => `${errPct(x.loo_median)} (at most ${errPct(x.loo_max)})`;
+    const weak = [...pig.filter(p => !cal.pigments[p].resolves).map(p => LABELS[p]), ...rat.filter(k => !cal.ratios[k].resolves)];
+    return 'Calibrated values: whole-cell concentrations were multiplied by one factor per pigment, the median ratio of the concentration in extracts to the whole-cell concentration of the same cultures: ' +
+      pig.map(p => { const x = cal.pigments[p]; return `${LABELS[p]} ${fmt(x.factor)} (range ${fmt(x.min)}–${fmt(x.max)}, n = ${x.n}, median error ${err(x)})`; }).join('; ') +
+      (rat.length ? `; ratios calculated from the calibrated concentrations: ${rat.map(k => `${k} (n = ${cal.ratios[k].n}, median error ${err(cal.ratios[k])})`).join('; ')}` : '') +
+      `. Errors are deviations from the extracts in leave-one-out predictions (${calLeftOut(cal)}).` +
+      (weak.length ? ` For ${weak.join(', ')}, the correlation with the extracts was not significant (95% confidence interval includes zero, or fewer than four independent samples); the calibration corrects their scale only.` : '');
   }
 
   function renderValidation(j, w) {
@@ -2485,6 +2651,7 @@ const ABS = (() => {
       rows.push(row);
     })));
     sheets.push({ name: 'Results', description: 'One row per sample' + (whole ? ' and method' : ''), columns: resCols, rows });
+    const cal = whole ? calibOf(res) : null;
     // long tables
     const longRows = [];
     rows.forEach(r => ps.forEach(p => longRows.push({ Group: r.Group, Sample: r.Sample, File: r.File, Method: r.Method || null, Parameter: p.label, Unit: p.unit || null, Value: r[p.key] })));
@@ -2496,6 +2663,19 @@ const ABS = (() => {
         ur.push({ Group: g, Sample: n, File: files[n] || null, Parameter: p.label, Unit: p.unit || null, Value: value(mode, res, n, p.key, m), low: iv[0], high: iv[1] }); })));
       sheets.push({ name: 'Fit_uncertainty', description: `95% range of every fitted value (noise and scattering background; ${mlabel(m)})`, block_by: 'Sample',
         columns: [...ID, { key: 'Parameter', type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'Value' }, { key: 'low', label: '95% range low' }, { key: 'high', label: '95% range high' }], rows: ur });
+    }
+    if (cal) {
+      const name = k => LABELS[k] || k; const all = [...Object.entries(cal.pigments), ...Object.entries(cal.ratios)].filter(([, x]) => isNum(x.loo_median));
+      sheets.push({ name: 'Calibration', description: `Calibration on own extracts: factors and errors (samples left out ${calLeftOut(cal)}; files: ${cal.files.join(', ')})`,
+        columns: [{ key: 'p', label: 'Parameter', id: true, type: 'text' }, { key: 'n', label: 'n' }, { key: 'factor', label: 'Factor (extract / whole cells)' }, { key: 'min', label: 'Factor min' }, { key: 'max', label: 'Factor max' },
+          { key: 'cv', label: 'Factor CV', unit: '%' }, { key: 'before', label: 'Median error, original', unit: '%' }, { key: 'loo', label: 'Median error, calibrated (leave-one-out)', unit: '%' }, { key: 'loomax', label: 'Maximum error, calibrated (leave-one-out)', unit: '%' },
+          { key: 'r', label: 'r with extracts' }, { key: 'rlo', label: 'r 95% CI low' }, { key: 'rhi', label: 'r 95% CI high' }, { key: 'use', label: 'Calibrated values reported', type: 'text' }],
+        rows: all.map(([k, x]) => ({ p: name(k), n: x.n, factor: x.factor ?? null, min: x.min ?? null, max: x.max ?? null, cv: isNum(x.cv) ? 100 * x.cv : null, before: 100 * x.before, loo: 100 * x.loo_median, loomax: 100 * x.loo_max, r: x.r, rlo: x.r_ci ? x.r_ci[0] : null, rhi: x.r_ci ? x.r_ci[1] : null,
+          use: !x.improves ? 'no, original values closer to the extracts' : x.resolves ? 'yes' : 'yes, scale only' })) });
+      sheets.push({ name: 'Calibration_samples', description: 'Calibration samples: whole cells, extract and leave-one-out prediction', block_by: 'Parameter',
+        columns: [{ key: 'Parameter', id: true, type: 'text' }, { key: 'Group', id: true, type: 'text' }, { key: 'Sample', id: true, type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'whole', label: 'Whole cells, original' }, { key: 'extract', label: 'Extract' },
+          { key: 'predicted', label: 'Whole cells, calibrated (leave-one-out)' }, { key: 'error', label: 'Error', unit: '%' }],
+        rows: all.flatMap(([k, x]) => x.rows.map(r => ({ Parameter: name(k), Group: r.group || 'Ungrouped', Sample: r.sample, Unit: cal.pigments[k] ? 'µg mL⁻¹ culture' : 'µg µg⁻¹', whole: r.whole, extract: r.extract, predicted: r.predicted, error: 100 * r.error }))) });
     }
     const m0 = whole ? methodOf(res) : null;
     if (whole) {
@@ -2547,6 +2727,7 @@ const ABS = (() => {
       ['Grouping', hasGroups(mode) ? 'assigned by the user (Groups tab); others "Ungrouped"' : 'none (all "Ungrouped")'], ['Blank subtracted', res.blank || 'no']];
     if (whole) info.push(['Ratios compared with extracts', validityText(res)],
       ...(massBasis(res) ? [['Concentrations (µg/mL)', `uncalibrated estimates; they refer to ${cellBasis(res)}`]] : []),
+      ['Calibration on own extracts', cal ? `${calNames(cal).join(', ')}; factors kept in the browser session only` : 'none'],
       ['Optical geometry', GEOMETRY[geometry()].short], ['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
       ['Library units', res.library.units], ['Fit range (nm)', `${s.range[0]}–${s.range[1]}`], ['Scattering baseline', s.baseline], ['Ratio basis', res.ratio_basis],
       ['Cell-size correction', s.cell_shape && s.cell_shape !== 'none' ? `${s.cell_diameter} µm ${s.cell_shape}, Chl a ${s.chl_density} mg mL⁻¹ cell volume (reference: 2 µm Synechocystis)` : 'off'],
@@ -2617,7 +2798,7 @@ const ABS = (() => {
       st.spectra = j.spectra || {}; st.groups = j.groups || {}; st.sampleSettings = j.sample_settings || {};
       st.adjBands = j.adjusted_bands || {}; st.adjSet = j.adjusted_settings || {}; st.manual = j.manual || {};
       st.include = Object.fromEntries(Object.entries(j.include || {}).map(([k, v]) => [k, new Set(v)]));
-      st.results = {};
+      st.results = {}; st.calib = null; st.calibNew = null;
       for (const m of Object.keys(st.spectra)) { st.mode = m; await rerun(m); }
       if (!st.spectra[j.mode]) j.mode = Object.keys(st.spectra)[0];
       setMode(j.mode || 'whole');
@@ -2654,7 +2835,8 @@ const ABS = (() => {
     $('abs-ref-norm').addEventListener('change', renderReferencePanel);
     $('abs-apply').addEventListener('click', () => rerun());
     $('abs-include-pe').addEventListener('change', syncChlCorr); syncChlCorr();
-    $('abs-geometry').addEventListener('change', () => { const res = st.results.whole; if (!res || st.mode !== 'whole') return;
+    $('abs-geometry').addEventListener('change', () => { const res = st.results.whole; st.calibNew = null; renderOwnCalibration(); if (!res || st.mode !== 'whole') return;
+      renderParamSelect('whole');
       renderPigments('whole'); if (res.fitted) { renderFit({ preview: true }); renderGroupResults('whole'); } });
     $('abs-fit-all').addEventListener('click', () => fitAll());
     $('abs-band-add').addEventListener('click', () => { const pg = $('abs-band-pigment').value;

@@ -1466,3 +1466,88 @@ def test_misfit_limits_named_on_the_page(client):
     assert "at most 4.1% in Synechocystis" in text and "at least 7.7% if APC" in text and "at least 6.4% if algae" in text
     half = A.fit_range_info()["half"]
     assert f"about {half['Car/Chl']:.0f}% for Car/Chl and {half['APC/PC']:.0f}% for APC/PC" in text
+
+
+# ---------------------------------------------------------------- calibration on own extracts (audit item 13)
+def _pairs(factors, scale=None, n=6, seed=0, noise=0.0):
+    rng = np.random.default_rng(seed)
+    names = [f"c{i // 2} _{i % 2 + 1}" for i in range(n)]
+    whole = {k: dict(zip(factors, rng.uniform(1, 5, len(factors)))) for k in names}
+    ext = {k: {p: v * factors[p] * float(np.exp(noise * rng.normal())) for p, v in whole[k].items()} for k in names}
+    return whole, ext, {k: k.split(" ")[0] for k in names}
+
+
+def test_calibration_recovers_known_factors():
+    F = {"Chl": 2.0, "Car": 0.5, "PC": 4.0, "APC": 3.0}
+    whole, ext, groups = _pairs(F, n=10)
+    c = A.calibrate(whole, ext, groups)
+    assert c["left_out"] == "group"
+    for p, f in F.items():
+        x = c["pigments"][p]
+        assert x["factor"] == pytest.approx(f, rel=1e-5) and x["loo_max"] == pytest.approx(0, abs=1e-5) and x["improves"]
+        assert x["n"] == 10 and x["n_groups"] == 5
+    assert set(c["ratios"]) == {"Car/Chl", "APC/PC", "PC/Chl", "PBS/Chl"}
+    for x in c["ratios"].values():
+        assert x["loo_max"] == pytest.approx(0, abs=1e-5)
+
+
+def test_calibration_leaves_out_whole_groups():
+    """Independent recomputation: the factor of a prediction must not contain any sample of the same group."""
+    whole, ext, groups = _pairs({"Chl": 2.0}, n=8, noise=0.3)
+    x = A.calibrate(whole, ext, groups)["pigments"]["Chl"]
+    for r in x["rows"]:
+        f = np.median([ext[n]["Chl"] / whole[n]["Chl"] for n in whole if groups[n] != groups[r["sample"]]])
+        assert r["predicted"] == pytest.approx(whole[r["sample"]]["Chl"] * f, rel=1e-4)
+    err = [abs(r["predicted"] / r["extract"] - 1) for r in x["rows"]]
+    assert x["loo_median"] == pytest.approx(np.median(err), rel=1e-3) and x["loo_max"] == pytest.approx(max(err), rel=1e-3)
+    # without groups: one sample at a time
+    y = A.calibrate(whole, ext)
+    assert y["left_out"] == "sample" and y["pigments"]["Chl"]["n_groups"] == 8
+
+
+def test_calibration_needs_three_pairs_and_detected_pigments():
+    whole, ext, _ = _pairs({"Chl": 2.0, "Car": 1.0}, n=4)
+    names = list(whole)
+    whole[names[0]]["Car"] = 0.0                      # not detected in the fit: no factor from this pair
+    ext[names[1]]["Car"] = -0.1
+    c = A.calibrate(whole, ext)["pigments"]
+    assert "factor" not in c["Car"] and c["Car"]["n"] == 2 and c["Car"]["n_not_positive"] == 2
+    assert c["Chl"]["n"] == 4
+    assert A.calibrate({n: whole[n] for n in names[:2]}, ext)["pigments"]["Chl"].keys() == {"n", "n_not_positive"}
+
+
+def test_calibration_scale_without_correlation_is_not_called_resolved():
+    """Alike samples: a factor gives small errors, but says nothing on differences between the samples."""
+    rng = np.random.default_rng(3)
+    names = [f"s{i}" for i in range(12)]
+    whole = {n: {"Chl": 1.0 + 0.05 * rng.normal()} for n in names}
+    ext = {n: {"Chl": 2.0 + 0.1 * rng.normal()} for n in names}
+    x = A.calibrate(whole, ext)["pigments"]["Chl"]
+    assert x["improves"] and x["loo_median"] < 0.1 and not x["resolves"] and x["r_ci"][0] < 0
+    three = A.calibrate({n: {"Chl": v} for n, v in zip("abc", (1, 2, 3))}, {n: {"Chl": v} for n, v in zip("abc", (2.1, 4, 6))})["pigments"]["Chl"]
+    assert three["r"] > 0.99 and three["r_ci"] is None and not three["resolves"]
+
+
+def test_calibration_of_the_example_agrees_with_the_validation(client, results):
+    """Same verdict as the published validation: only Car/Chl follows the extracts, and its original value is already
+    closer to them than the quotient of two calibrated concentrations."""
+    S = results["whole"]["samples"]
+    names = [n for n in S if not n.endswith("_3") and n != "HH 3_2"]
+    body = {"whole": {n: S[n]["nnls"]["ratios"] for n in names},
+            "conc": {n: {p: v["conc"] for p, v in S[n]["nnls"]["pigments"].items()} for n in names},
+            "groups": {n: n.rsplit("_", 1)[0] for n in names},
+            "chl_car": {n: s["culture"] for n, s in results["chl_car"]["samples"].items()},
+            "pbs": {n: s["culture"] for n, s in results["pbs"]["samples"].items()}}
+    c = client.post("/api/absorption_validate", json=body).get_json()["calibration"]
+    assert c["left_out"] == "group"
+    assert {k for k, x in c["ratios"].items() if x["resolves"]} == {"Car/Chl"}
+    assert not c["ratios"]["Car/Chl"]["improves"] and c["ratios"]["PC/Chl"]["improves"]
+    # no concentrations sent (volumes not entered): comparison only
+    del body["conc"]
+    assert client.post("/api/absorption_validate", json=body).get_json()["calibration"] == {}
+
+
+@pytest.mark.parametrize("conc", [{"a": None}, {"a": {"Chl": "x"}}, {"a": {"Chl": 1e400}, "b": 3}, [1], "x"])
+def test_calibration_with_malformed_input(client, conc):
+    r = client.post("/api/absorption_validate", json={"whole": {"a": {"Car/Chl": 0.3}}, "conc": conc, "groups": ["x"], "chl_car": {"a": 1}, "pbs": 5})
+    assert r.status_code in (200, 400)

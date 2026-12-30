@@ -134,6 +134,7 @@ This copy is maintained independently of the original repository (developer deci
   backgrounds, widened by `FIT_WIDEN` = 1.7 (coverage checked by simulation); `_fit_many` solves the NNLS fits in one
   batch. `qc.residual_misfit` (new): systematic residual at 600–700 nm, limit `RESIDUAL_LIMIT` = 0.055.
   `build_reference --intervals` writes the summary to the validation report. `analyze()` itself is unchanged.
+  `fisher_ci` moved from `build_reference` to `uncertainty` (also used by the calibration on own extracts of the web page).
 
 ## Data files (provenance)
 | File | Source | Licence |

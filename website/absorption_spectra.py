@@ -24,6 +24,7 @@ from . import limiter
 from . import cyanospectra as cs
 
 from .cyanospectra import extracts
+from .cyanospectra.uncertainty import fisher_ci
 
 absorption_bp = Blueprint("absorption_spectra", __name__)
 
@@ -1624,6 +1625,79 @@ def _f(v):
     return x if math.isfinite(x) else math.nan
 
 
+MIN_CALIBRATION = 3          # paired samples per pigment
+CALIBRATED_PIGMENTS = {"Chl": ("chl_car", "Chl a"), "Car": ("chl_car", "Car"), "PC": ("pbs", "PC"), "APC": ("pbs", "APC")}
+CALIBRATED_RATIOS = {"Car/Chl": (("Car",), "Chl"), "APC/PC": (("APC",), "PC"), "PC/Chl": (("PC",), "Chl"),
+                     "PBS/Chl": (("PC", "APC"), "Chl")}
+
+
+def _errors(pred, true) -> np.ndarray:
+    return np.abs(np.asarray(pred, float) / np.asarray(true, float) - 1.0)
+
+
+def calibrate(whole: dict, extract: dict, groups: dict | None = None) -> dict:
+    """Factors that convert whole-cell concentrations into extract concentrations of the same cultures.
+
+    whole, extract: {sample: {pigment: ug per mL culture}}; groups: {sample: group}. One factor per pigment = median of
+    extract / whole. Its error is tested by leaving out one group at a time (one sample at a time with fewer than three
+    groups) and predicting the samples left out with the factor of the others: replicates of one culture are not
+    independent, so they must be left out together. A factor corrects the scale; whether the spectra follow the
+    differences between the samples is a separate question ('resolves'): the 95% confidence interval of the correlation
+    with the extracts must be above zero, counting groups, not replicates (never met with fewer than four). The error
+    cannot answer it, because it is small whenever the samples are alike. Calibrated ratios are quotients of the calibrated
+    concentrations; the page shows calibrated values only where they are closer to the extracts than the original ones
+    ('improves'; not self-evident for ratios). Errors are medians (and maxima) of |predicted / extract - 1|."""
+    groups = groups or {}
+    unit = {n: groups.get(n) or n for n in whole}
+    data, skipped, out = {}, {}, {"pigments": {}, "ratios": {}}
+    for p in CALIBRATED_PIGMENTS:
+        pairs = {n: (_f(whole[n].get(p)), _f((extract.get(n) or {}).get(p))) for n in whole}
+        both = {n: v for n, v in pairs.items() if all(map(math.isfinite, v))}
+        ok = {n: v for n, v in both.items() if min(v) > 0}
+        skipped[p] = len(both) - len(ok)            # not detected in the fit or in the extract: no factor
+        if len(ok) >= MIN_CALIBRATION:
+            data[p] = ok
+        elif both:
+            out["pigments"][p] = {"n": len(ok), "n_not_positive": skipped[p]}
+    by_group = len({unit[n] for ok in data.values() for n in ok}) >= MIN_CALIBRATION \
+        and all(len({unit[n] for n in ok}) >= MIN_CALIBRATION for ok in data.values())
+    left = unit if by_group else {n: n for n in whole}
+    factor = lambda p, without=None: float(np.median([e / w for n, (w, e) in data[p].items() if left[n] != without]))  # noqa: E731
+
+    def tested(names, w, e, predict):
+        """Leave-one-out predictions of e (extract) from w (whole cells) and their errors."""
+        rows = [{"sample": n, "group": groups.get(n) or None, "whole": w[n], "extract": e[n], "predicted": predict(n)} for n in names]
+        for x in rows:
+            x["error"] = x["predicted"] / x["extract"] - 1.0
+        true = [x["extract"] for x in rows]
+        x, n_groups = [w[n] for n in names], len({left[n] for n in names})
+        loo, before = _errors([row["predicted"] for row in rows], true), float(np.median(_errors(x, true)))
+        r = float(np.corrcoef(x, true)[0, 1]) if np.std(x) > 0 and np.std(true) > 0 else math.nan
+        ci = fisher_ci(r, n_groups)
+        return {"n": len(rows), "n_groups": n_groups, "before": _r(before), "loo_median": _r(np.median(loo)), "loo_max": _r(loo.max()),
+                "improves": bool(np.median(loo) < before), "r": _r(r) if math.isfinite(r) else None,
+                "r_ci": [_r(v) for v in ci] if ci else None, "resolves": bool(ci and ci[0] > 0),
+                "rows": [{k: _r(v) if isinstance(v, float) else v for k, v in x.items()} for x in rows]}
+
+    for p, ok in data.items():
+        w, e = {n: v[0] for n, v in ok.items()}, {n: v[1] for n, v in ok.items()}
+        f = np.array([e[n] / w[n] for n in ok])
+        out["pigments"][p] = {**tested(list(ok), w, e, lambda n: w[n] * factor(p, left[n])), "factor": _r(factor(p)),
+                              "min": _r(f.min()), "max": _r(f.max()), "cv": _r(np.std(f, ddof=1) / np.mean(f)),
+                              "n_not_positive": skipped[p]}
+    for q, (num, den) in CALIBRATED_RATIOS.items():
+        if not all(p in data for p in (*num, den)):
+            continue
+        names = [n for n in whole if all(n in data[p] for p in (*num, den))]
+        if len({left[n] for n in names}) < MIN_CALIBRATION:
+            continue
+        ratio = lambda n, k, f=lambda p: 1.0: sum(data[p][n][k] * f(p) for p in num) / (data[den][n][k] * f(den))  # noqa: E731
+        out["ratios"][q] = {**tested(names, {n: ratio(n, 0) for n in names}, {n: ratio(n, 1) for n in names},
+                                     lambda n: ratio(n, 0, lambda p: factor(p, left[n]))), "parts": [list(num), den]}
+    out["left_out"] = "group" if by_group and any(groups.get(n) for ok in data.values() for n in ok) else "sample"
+    return out
+
+
 def validate_payload(body: dict) -> dict:
     whole = body.get("whole") or {}
     cc = body.get("chl_car") or {}
@@ -1633,9 +1707,9 @@ def validate_payload(body: dict) -> dict:
     if len(whole) > MAX_SAMPLES:
         raise InputError(f"at most {MAX_SAMPLES} samples")
     ext = {}
+    row = lambda d, n: d.get(n) if isinstance(d, dict) and isinstance(d.get(n), dict) else {}  # noqa: E731
     for n in whole:
-        c = (cc.get(n) or {}) if isinstance(cc, dict) else {}
-        p = (pb.get(n) or {}) if isinstance(pb, dict) else {}
+        c, p = row(cc, n), row(pb, n)
         chl, car = _f(c.get("Chl a")), _f(c.get("Car"))
         pc, apc = _f(p.get("PC")), _f(p.get("APC"))
         r = {}
@@ -1654,7 +1728,7 @@ def validate_payload(body: dict) -> dict:
         rows = []
         for n, wr in whole.items():
             n = _clean_name(n)
-            a, b = _f((wr or {}).get(k)), _f(ext.get(n, {}).get(k))
+            a, b = _f(wr.get(k) if isinstance(wr, dict) else None), _f(ext.get(n, {}).get(k))
             if math.isfinite(a) and math.isfinite(b):
                 rows.append({"sample": n, "whole": a, "extract": b})
         stats = {}
@@ -1665,4 +1739,20 @@ def validate_payload(body: dict) -> dict:
                      "median_ratio": _r(np.median(a / b)) if np.all(b != 0) else None,
                      "median_abs_rel_error": _r(np.median(np.abs(a - b) / np.abs(b))) if np.all(b != 0) else None}
         pairs[k] = {"rows": rows, "stats": stats}
-    return {"pairs": pairs, "n_matched": len(ext)}
+    return {"pairs": pairs, "n_matched": len(ext), "calibration": _calibration(body, cc, pb)}
+
+
+def _calibration(body: dict, cc: dict, pb: dict) -> dict:
+    """Calibration from the culture concentrations the page sends: only samples whose volumes, dilutions and path lengths
+    were entered (whole cells and extract)."""
+    conc, groups = body.get("conc"), body.get("groups")
+    if not isinstance(conc, dict) or not conc:
+        return {}
+    if len(conc) > MAX_SAMPLES:
+        raise InputError(f"at most {MAX_SAMPLES} samples")
+    src = {"chl_car": cc, "pbs": pb}
+    row = lambda d, n: d.get(n) if isinstance(d, dict) and isinstance(d.get(n), dict) else {}  # noqa: E731
+    whole = {_clean_name(n): {p: v.get(p) for p in CALIBRATED_PIGMENTS} for n, v in conc.items() if isinstance(v, dict)}
+    extract = {_clean_name(n): {p: row(src[m], n).get(k) for p, (m, k) in CALIBRATED_PIGMENTS.items()} for n in conc}
+    groups = {_clean_name(n): _clean_name(g) for n, g in groups.items() if g} if isinstance(groups, dict) else {}
+    return calibrate(whole, extract, groups)

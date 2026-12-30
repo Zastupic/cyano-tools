@@ -30,6 +30,7 @@ from . import extracts, invivo
 from .deconvolution import NNLSDeconvolver
 from .parsing import parse_table
 from .qc import run_qc
+from .uncertainty import fisher_ci
 from .reference import ReferenceLibrary, LIBRARIES, get_library, MASS_SPECIFIC
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -343,13 +344,6 @@ def evaluate_methods(write=True) -> dict:
         rep["method_check"] = out
         REPORT_PATH.write_text(json.dumps(rep, indent=1), encoding="utf-8")
     return out
-
-
-def fisher_ci(r: float, n: int, z: float = 1.96) -> list | None:
-    """95 % confidence interval of a Pearson r (Fisher transformation; assumes n independent points)."""
-    if n < 4 or not np.isfinite(r) or abs(r) >= 1:
-        return None
-    return [float(np.tanh(np.arctanh(r) + s * z / np.sqrt(n - 3))) for s in (-1, 1)]
 
 
 def culture(name: str) -> str:
