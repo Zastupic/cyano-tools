@@ -64,7 +64,7 @@ const ABS = (() => {
   };
   // results of a fit are flagged for review below this R² (whole-cell fits are typically > 0.99)
   const R2_FLAG = 0.97;
-  const FIT_QC = new Set(['FIT_FAILED', 'METHOD_DISAGREEMENT']);
+  const FIT_QC = new Set(['FIT_FAILED', 'METHOD_DISAGREEMENT', 'RESIDUAL_PATTERN']);
   const clone = x => JSON.parse(JSON.stringify(x));
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -456,6 +456,18 @@ const ABS = (() => {
     return s[k];
   }
 
+  // whole cells: 95% range of a fitted value (noise and choice of the scattering background), or null
+  function fitRange(mode, res, name, key, method) {
+    if (mode !== 'whole') return null;
+    const iv = (((res.samples[name] || {})[method || methodOf(res)] || {}).interval || {})[key];
+    if (!iv) return null;
+    const f = key.startsWith('conc:') ? cellFactor(name) : 1;
+    return iv.map(x => x * f);
+  }
+  const showRange = () => $('abs-show-range').checked;
+  const rangeHTML = iv => (iv ? ` <span class="abs-ci">${fmt(iv[0], 2)}–${fmt(iv[1], 2)}</span>` : '');
+  function hasRanges(res) { return sampleNames(res).some(n => ((res.samples[n] || {})[methodOf(res)] || {}).interval); }
+
   function sampleNames(res) { return Object.keys(res.samples); }
   // explicit groups only (Groups tab); '' = ungrouped. A plotting "unit" is a group, or an ungrouped sample.
   function groupOf(mode, res, n) { return (st.groups[mode] || {})[n] || ''; }
@@ -744,15 +756,16 @@ const ABS = (() => {
       (fr ? `fit ${fr[0]}–${fr[1]} nm · ` : '') + `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
       (bp.a500 !== undefined ? ` · scattering a500 ${fmt(bp.a500, 3)}, b ${fmt(bp.b, 3)}` : '');
     const mass = r.ratio_basis === 'mass';
-    let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th title="Of the measured suspension, path length 1 cm">µg mL⁻¹ as measured<br><span class="font-weight-normal">uncalibrated estimate</span></th>' : '') +
+    const ivText = k => { const v = (r.interval || {})[k]; return v ? `${fmt(v[0], 2)}–${fmt(v[1], 2)}` : '—'; };
+    let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th title="Of the measured suspension, path length 1 cm">µg mL⁻¹ as measured<br><span class="font-weight-normal">uncalibrated estimate</span></th>' + (r.interval ? '<th>95% range</th>' : '') : '') +
       '<th>Area (A·nm)</th><th>Share</th></tr></thead><tbody>';
     Object.entries(r.pigments).sort((a, b) => byPig(a[0], b[0])).forEach(([p, v]) => {
       if (!(v.area > 0) && !(v.conc > 0)) return;
       t += `<tr><td><span class="abs-legend-dot" style="background:${COLORS[p]}"></span>${esc(LABELS[p] || p)}</td>` +
-        (mass ? `<td>${fmt(v.conc)}</td>` : '') + `<td>${fmt(v.area)}</td><td>${fmt(100 * v.share, 2)} %</td></tr>`;
+        (mass ? `<td>${fmt(v.conc)}</td>` + (r.interval ? `<td class="text-muted">${ivText(`conc:${p}`)}</td>` : '') : '') + `<td>${fmt(v.area)}</td><td>${fmt(100 * v.share, 2)} %</td></tr>`;
     });
     t += '</tbody></table><table class="table table-sm abs-table"><tbody>' +
-      ((res.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios)).map(k => `<tr><td>${esc(k)} ${validBadge('whole', res, `ratio:${k}`)}</td><td>${fmt(r.ratios[k])}</td></tr>`).join('') + '</tbody></table>';
+      ((res.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios)).map(k => `<tr><td>${esc(k)} ${validBadge('whole', res, `ratio:${k}`)}</td><td>${fmt(r.ratios[k])}</td>${r.interval ? `<td class="text-muted">${ivText(`ratio:${k}`)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
     if (r.shape_params) {
       t += '<table class="table table-sm abs-table"><thead><tr><th>Pigment shape</th><th title="Shift of all bands of the pigment relative to its reference spectrum">Shift (nm)</th>' +
         '<th title="Width of the bands relative to the reference spectrum (1 = as in the reference)">Width factor</th></tr></thead><tbody>' +
@@ -1654,6 +1667,9 @@ const ABS = (() => {
     if (st.fitStale) alert += '<div class="alert alert-info py-2 small mb-2"><i class="fa fa-refresh mr-1"></i>Settings changed since the last fit: click <strong>Refit all samples</strong> to apply them.</div>';
     if (bad.length) alert += `<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>${bad.length} sample(s) to check ` +
       `(R² below ${R2_FLAG} or a failed fit): ${bad.map(x => esc(x.n)).join(', ')}. Click <strong>Adjust</strong> to review.</div>`;
+    const mis = (res.qc || []).filter(f => f.code === 'RESIDUAL_PATTERN' && names.includes(f.sample)).map(f => f.sample);
+    if (mis.length) alert += `<div class="alert alert-warning py-2 small mb-2"><i class="fa fa-exclamation-triangle mr-1"></i>${mis.length} sample(s) with a systematic misfit at 600–700 nm: ` +
+      `${mis.map(esc).join(', ')}. A pigment may be missing in the model, the selected organism may not apply, or the wavelength scale may be shifted; the pigment amounts and ratios are not reliable.</div>`;
     const lim = rows.filter(x => atLimit(x.r)).length;
     if (lim) alert += `<div class="small text-muted mb-2"><i class="fa fa-info-circle mr-1"></i>${lim} of ${rows.length} fits have a band shift or width at its ` +
       'constraint limit (marked <em>at limit</em>). This is common with the 1× constraints and harmless when R² is high; if a fit looks poor, ' +
@@ -1879,9 +1895,15 @@ const ABS = (() => {
     // tables
     const names = sampleNames(res);
     const m = mode === 'whole' ? methodOf(res) : null;
+    const canR = mode === 'whole' && hasRanges(res); const withR = canR && showRange();
+    $('abs-range-wrap').style.display = mode === 'whole' ? '' : 'none';
+    $('abs-show-range').disabled = !canR;
+    $('abs-range-note').style.display = mode === 'whole' ? '' : 'none';
+    $('abs-range-note').textContent = canR ? 'Small numbers: fit uncertainty (95% range) of each sample. It includes noise and the choice of the scattering background, but not errors of the absorption coefficients; a narrow range does not indicate an accurate value.'
+      : 'Fit uncertainty is available for the fit with reference spectra and a power-law scattering baseline.';
     let h = '<thead><tr><th title="Set in the Groups tab">Group</th><th>Sample</th>' + ps.map(x => `<th>${esc(x.label)}${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit).replace(', ', ',<br>') + '</span>' : ''}${validBadge(mode, res, x.key, true)}</th>`).join('') + '<th>QC</th></tr></thead><tbody>';
     groups.forEach(([g, ns, isG]) => ns.forEach(n => {
-      h += `<tr><td>${isG ? esc(g) : '<span class="text-muted">—</span>'}</td><td>${esc(n)}</td>` + ps.map(x => `<td>${fmt(value(mode, res, n, x.key, m))}</td>`).join('') + `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
+      h += `<tr><td>${isG ? esc(g) : '<span class="text-muted">—</span>'}</td><td>${esc(n)}</td>` + ps.map(x => `<td>${fmt(value(mode, res, n, x.key, m))}${withR ? rangeHTML(fitRange(mode, res, n, x.key, m)) : ''}</td>`).join('') + `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
     }));
     $('abs-result-table').innerHTML = h + '</tbody>';
     $('abs-group-table').innerHTML = grouped ? groupTableHTML(mode, ps, groups) : '';
@@ -2200,6 +2222,7 @@ const ABS = (() => {
         massBasis(res) ? `Agreement with pigment extracts of ${((res.reference || {}).validated_settings || {}).organism || 'the reference strain'} (leave-one-culture-out test): ${validityText(res)}.` +
           (res.ratio_keys || RATIOS).filter(k => validity(res, k).ok).map(k => ` ${k}: ${validity(res, k).title}`).join('') : '',
         GEOMETRY[geometry()].method,
+        hasRanges(res) ? 'The fit uncertainty of each sample (95% range) was estimated from 200 refits to spectra with block-resampled residuals (blocks of 25 nm), with a power-law scattering background with and without an added constant and a scattering exponent chosen anew in each refit; the range was widened by a factor of 1.7 to reach the nominal coverage in simulated spectra. It does not include the uncertainty of the absorption coefficients and of the shapes of the reference spectra.' : '',
         groups,
         'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption), built on the cyanospectra library (T. Danišová, https://github.com/teridan28/AI-agents/tree/main).',
       ].filter(Boolean);
@@ -2230,7 +2253,7 @@ const ABS = (() => {
   }
   function tableTSV(id) {
     return [...$(id).querySelectorAll('tr')].map(tr => [...tr.children].filter(c => !c.querySelector('button'))
-      .map(c => { const x = c.cloneNode(true); x.querySelectorAll('.abs-vbadge').forEach(b => b.remove()); x.querySelectorAll('br').forEach(b => b.replaceWith(' ')); return x; })
+      .map(c => { const x = c.cloneNode(true); x.querySelectorAll('.abs-vbadge, .abs-ci').forEach(b => b.remove()); x.querySelectorAll('br').forEach(b => b.replaceWith(' ')); return x; })
       .map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t')).filter(l => l.trim()).join('\n');
   }
 
@@ -2467,6 +2490,13 @@ const ABS = (() => {
     rows.forEach(r => ps.forEach(p => longRows.push({ Group: r.Group, Sample: r.Sample, File: r.File, Method: r.Method || null, Parameter: p.label, Unit: p.unit || null, Value: r[p.key] })));
     sheets.push({ name: 'Results_long', description: 'Results as a long table (for pivots)', block_by: 'Sample',
       columns: [...ID, { key: 'Method', type: 'text' }, { key: 'Parameter', type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'Value' }], rows: longRows });
+    if (whole && hasRanges(res)) {
+      const m = methodOf(res); const ur = [];
+      groups.forEach(([g, ns]) => ns.forEach(n => ps.forEach(p => { const iv = fitRange(mode, res, n, p.key, m); if (!iv) return;
+        ur.push({ Group: g, Sample: n, File: files[n] || null, Parameter: p.label, Unit: p.unit || null, Value: value(mode, res, n, p.key, m), low: iv[0], high: iv[1] }); })));
+      sheets.push({ name: 'Fit_uncertainty', description: `95% range of every fitted value (noise and scattering background; ${mlabel(m)})`, block_by: 'Sample',
+        columns: [...ID, { key: 'Parameter', type: 'text' }, { key: 'Unit', type: 'text' }, { key: 'Value' }, { key: 'low', label: '95% range low' }, { key: 'high', label: '95% range high' }], rows: ur });
+    }
     const m0 = whole ? methodOf(res) : null;
     if (whole) {
       // curves within the fit range only (the plots also show 400 nm onwards, marked "not fitted")
@@ -2688,6 +2718,7 @@ const ABS = (() => {
     $('abs-fit-prev').addEventListener('click', () => step(-1));
     $('abs-fit-next').addEventListener('click', () => step(1));
     $('abs-param').addEventListener('change', () => renderPigments(st.mode));
+    $('abs-show-range').addEventListener('change', () => renderPigments(st.mode));
     $('abs-show-points').addEventListener('change', () => renderPigments(st.mode));
     document.querySelectorAll('.abs-v').forEach(el => el.addEventListener('change', () => {
       if (el.id === 'abs-v-display') { st.displayTouched = true; fillReferenceSelect(st.mode); }

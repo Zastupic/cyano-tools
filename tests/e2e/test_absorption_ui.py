@@ -1218,3 +1218,58 @@ def test_chlorophyll_correction_control(abs_page):
     page.wait_for_function("ABS._state.results.pbs.settings.include_pe === true", timeout=20000)
     assert page.evaluate("ABS._state.results.pbs.settings.chl_correction") == "none"
     no_errors(page)
+
+
+def test_fit_uncertainty_shown_and_exported(abs_page, tmp_path):
+    """Range under every value of the results table (scaled with the dilution), switchable, not in copied tables; its own
+    sheet in the export."""
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    ci = "[...document.querySelectorAll('#abs-result-table tbody tr:first-child .abs-ci')].map(x => x.textContent)"
+    shown = page.evaluate(ci)
+    assert len(shown) == 8 and all("–" in x for x in shown)
+    page.evaluate("() => { window._tsv = null; navigator.clipboard.writeText = t => { window._tsv = t; return Promise.resolve(); }; }")
+    page.locator(".abs-copy[data-table='abs-result-table']").click()
+    page.wait_for_function("window._tsv !== null", timeout=5000)
+    float(page.evaluate("window._tsv").split("\n")[1].split("\t")[2])         # a plain number
+    page.locator("label[for='abs-show-range']").click()
+    assert page.evaluate(ci) == []
+    page.locator("label[for='abs-show-range']").click()
+    open_tab(page, "tab-data")
+    page.locator(".abs-ss-all[data-k='dilution']").fill("10")
+    page.locator(".abs-ss-all[data-k='dilution']").dispatch_event("change")
+    page.wait_for_function("document.getElementById('abs-units-note').textContent.includes('refer to the culture')", timeout=5000)
+    after = page.evaluate(ci)
+    assert after[:4] == shown[:4]                                               # ratios
+    assert abs(float(after[4].split("–")[0]) / float(shown[4].split("–")[0]) - 10) < 0.1
+    open_tab(page, "tab-export")
+    with page.expect_download(timeout=90000) as d:
+        page.locator("#abs-dl-xlsx").click()
+    f = tmp_path / "u.xlsx"; d.value.save_as(f)
+    wb = openpyxl.load_workbook(f, data_only=True)
+    assert not check_workbook(wb, level="strict", wide_sheets=WIDE, summary_sheets=SUMMARY)
+    rows = [list(r) for r in wb["Fit_uncertainty"].iter_rows(values_only=True)]
+    h = next(r for r in rows if "Sample" in r and "Value" in r)
+    v, lo, hi = (h.index(x) for x in ("Value", "95% range low", "95% range high"))
+    data = [r for r in rows[rows.index(h) + 1:] if isinstance(r[v], (int, float))]
+    assert len(data) >= 8 * 30 and all(r[lo] <= r[v] * (1 + 1e-3) and r[v] <= r[hi] * (1 + 1e-3) for r in data)
+    no_errors(page)
+
+
+def test_missing_pigment_is_flagged(abs_page):
+    page = abs_page
+    load_example(page)
+    open_tab(page, "tab-fit")
+    page.select_option("#abs-pigmentation", "chl_car")
+    fit_all(page)
+    assert "33 sample(s) with a systematic misfit" in page.locator("#abs-fit-flagged").text_content()
+    assert page.evaluate("ABS._state.results.whole.qc.filter(f => f.code === 'RESIDUAL_PATTERN').length") == 33
+    open_tab(page, "tab-data")
+    assert "a pigment may be missing in the model" in page.locator("#abs-qc").text_content()
+    open_tab(page, "tab-fit")
+    page.select_option("#abs-pigmentation", "pbs")
+    fit_all(page)
+    assert page.evaluate("ABS._state.results.whole.qc.filter(f => f.code === 'RESIDUAL_PATTERN').map(f => f.sample)") == ["HH 3_2"]
+    no_errors(page)

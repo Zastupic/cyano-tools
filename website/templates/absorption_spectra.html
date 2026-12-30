@@ -81,6 +81,7 @@
   .abs-legend-dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px;
                     margin-right: 4px; vertical-align: -1px; }
   .abs-note { font-size: .85rem; }
+  .abs-ci { display: block; font-size: .72rem; line-height: 1.1; color: #6c757d; white-space: nowrap; }  /* fit uncertainty */
   .abs-vbadge { font-size: .68rem; font-weight: 600; vertical-align: 1px; cursor: help; }
   .abs-table input.abs-assumed { font-style: italic; color: #6c757d; }  /* value not entered by the user */
   /* segmented pill toggles (same look as the EEM / OJIP pages) */
@@ -449,7 +450,16 @@
             <li id="abs-lim-scatter"><strong>Scattering model: +11 to +14%</strong> for PC and Chl a if a constant background replaces the power law. In addition,
               scattering changes selectively near absorption bands ({{ cite('merzlyak2000') }}; {{ cite('naqvi2004') }}). The power law does not
               describe this effect, which may contribute to the residuals near 625 and 680 nm.</li>
-            <li><strong>Measurement noise: 2–4%</strong> for Car/Chl and PC/Chl. The precision of repeated measurements is therefore higher than their accuracy.</li>
+            <li id="abs-lim-fit"><strong>Fit uncertainty.</strong> Measurement noise alone changes Car/Chl and PC/Chl by 2–4%. The 95% range reported for
+              each sample additionally includes the choice of the scattering background (power law with a variable exponent, with and without a constant).
+              For the <em>Synechocystis</em> spectra its median half-width is about {{ '%.0f'|format(fit_range.half['Car/Chl']) }}% for Car/Chl and {{ '%.0f'|format(fit_range.half['APC/PC']) }}% for
+              APC/PC. In simulated spectra with different types of noise, the range contained the true value in 91–99% of cases. It does not include
+              errors of the absorption coefficients or of the shapes of the reference spectra, which do not appear in the residuals; a narrow range
+              therefore does not indicate an accurate value.</li>
+            <li id="abs-lim-misfit"><strong>Incomplete pigment model.</strong> A warning is issued if the systematic misfit at 600–700 nm exceeds
+              {{ fit_range.limit }}% of the absorbance range (maximum − minimum) in this region. It was at most 4.1% in <em>Synechocystis</em> spectra with a correct wavelength scale, at least 7.7% if APC was omitted from the
+              model, and at least 6.4% if algae ({{ cite('clementson2019') }}) were analysed as cyanobacteria. The check is applied only to the cyanobacterial
+              reference spectra with the power-law background; the reference spectra of algal groups are approximate and do not permit it.</li>
           </ul>
           <p class="mb-0"><strong>Sources of error, extracts.</strong> The effects of turbidity and wavelength error given in part 3 were calculated from the
             <em>Synechocystis</em> example extracts (growth phases 1 and 2), assuming turbidity proportional to λ<sup>−1</sup>; a steeper wavelength dependence
@@ -1129,12 +1139,17 @@
           <input type="checkbox" class="custom-control-input" id="abs-show-points" checked>
           <label class="custom-control-label" for="abs-show-points">Show replicates</label>
         </div>
+        <div class="custom-control custom-checkbox small ml-3" id="abs-range-wrap" style="display:none">
+          <input type="checkbox" class="custom-control-input" id="abs-show-range" checked>
+          <label class="custom-control-label" for="abs-show-range">Show fit uncertainty in the table</label>
+        </div>
         <span class="ml-auto small text-nowrap">Figure: <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="groups" data-fmt="png">PNG</button> <button class="btn btn-sm btn-outline-secondary abs-fig" data-fig="groups" data-fmt="svg">SVG</button> <button class="btn btn-sm btn-outline-secondary abs-figstyle-btn" title="Figure style: size, DPI, font, legend, line width"><i class="fa fa-cog" aria-hidden="true"></i> Style<span class="badge badge-info ml-1 abs-fig-custom" style="display:none">custom</span></button></span>
       </div>
       </div>
       <div id="abs-pig-body">
       <div class="abs-chart"><canvas id="abs-group-chart" aria-label="Pigment amount or ratio per sample, or mean and standard deviation per group" role="img"></canvas></div>
       <div class="text-right mt-3"><button class="btn btn-sm btn-outline-secondary abs-copy" data-table="abs-result-table" title="Copy as tab-separated text (paste into Excel)"><i class="fa fa-clipboard mr-1"></i>Copy table</button></div>
+      <div id="abs-range-note" class="small text-muted" style="display:none"></div>
       <div class="table-responsive mt-1" style="max-height:420px; overflow-y:auto">
         <table class="table table-sm table-hover abs-table" id="abs-result-table"></table>
       </div>

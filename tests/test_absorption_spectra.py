@@ -1373,3 +1373,96 @@ def test_figure_labels_have_no_missing_characters(client, font):
         r = client.post("/api/absorption_figure", json=body)
     assert r.status_code == 200 and r.data[:4] == b"\x89PNG"
     assert not [str(x.message) for x in w if "missing from" in str(x.message)]
+
+
+# ---------------------------------------------------------------- audit items 14 and 15 (developer 2026-12-30)
+def _nnls(pigs, baseline="power_law", library="synechocystis"):
+    from website.cyanospectra.deconvolution import NNLSDeconvolver
+    lib = A.cs.get_library(library)
+    pigs = [p for p in lib.pigments() if p in pigs]
+    return lib, pigs, NNLSDeconvolver(library=lib, pigments=pigs, baseline=baseline, select_model=False)
+
+
+def test_fit_range_contains_the_true_value_in_simulated_spectra():
+    """Known pigment amounts + scattering + correlated noise of the size of real residuals: the 95% range holds the true
+    value in >= 85% of the cases of every quantity (91-99% in 300 simulations per noise type, docs)."""
+    from website.cyanospectra import build_reference as B
+    from website.cyanospectra.derived import pigment_ratios
+    from website.cyanospectra.uncertainty import fit_interval
+    D = B.load_dataset(); wl = np.asarray(D["wl"], float)
+    lib, pigs, dec = _nnls(["Chl", "Car", "PC", "APC"])
+    M = lib.matrix(wl, pigs, {})
+    rng = np.random.default_rng(11)
+    names = [n for n in D["samples"] if B.phase(n) in ("1", "2")]
+    hits = {}
+    for i in range(60):
+        f = dec.fit(wl, D["samples"][names[i % len(names)]])
+        amount = {p: f["pigments"][p]["conc"] for p in pigs}
+        blocks = [np.roll(f["residual"], -int(rng.integers(wl.size)))[:int(rng.integers(8, 40))] for _ in range(60)]
+        y = M @ np.array([amount[p] for p in pigs]) + f["baseline_params"]["a500"] * (wl / 500) ** -rng.uniform(0.8, 1.9) \
+            + np.concatenate(blocks)[:wl.size]
+        g = dec.fit(wl, y)
+        iv = fit_interval(M, wl, y, pigs, g)
+        for k, t in {**{f"conc:{p}": v for p, v in amount.items()}, **{f"ratio:{r}": v for r, v in pigment_ratios(amount).items()}}.items():
+            if k in iv:
+                hits.setdefault(k, []).append(iv[k][0] <= t <= iv[k][1])
+                est = g["pigments"][k[5:]]["conc"] if k.startswith("conc") else g["ratios"][k[6:]]
+                assert iv[k][0] <= est <= iv[k][1]
+    assert len(hits) == 8 and all(len(v) == 60 for v in hits.values())
+    assert min(np.mean(v) for v in hits.values()) >= 0.85, {k: np.mean(v) for k, v in hits.items()}
+
+
+def test_fit_range_in_the_response(client, results):
+    """Range of every ratio and concentration for the reference-spectra fit; none for other methods, backgrounds or
+    pigments that are not in the model; the same input gives the same range."""
+    s = results["whole"]["samples"]["LL 1_1"]
+    iv = s["nnls"]["interval"]
+    assert set(iv) == {f"ratio:{r}" for r in ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl")} | {f"conc:{p}" for p in ("Chl", "Car", "PC", "APC")}
+    for r, v in s["nnls"]["ratios"].items():
+        lo, hi = iv[f"ratio:{r}"]
+        assert 0 <= lo <= v <= hi and hi - lo < 1.5 * v
+    assert "interval" not in s.get("gaussian", {})
+    sp = results["whole"]["spectra"]
+    one = {"mode": "whole", "spectra": sp, "include": ["LL 1_1"], "fit": True}
+    again = client.post("/api/absorption_analyze", json={**one, "settings": {}}).get_json()
+    assert again["samples"]["LL 1_1"]["nnls"]["interval"] == iv
+    off = client.post("/api/absorption_analyze", json={**one, "settings": {"baseline": "offset"}}).get_json()
+    assert "interval" not in off["samples"]["LL 1_1"]["nnls"]
+
+
+def test_systematic_misfit_is_reported(client, results):
+    """RESIDUAL_PATTERN: of the 33 example spectra only HH 3_2, whose wavelength scale is shifted; every spectrum when the
+    phycobilisome pigments are missing in the model; not applied to the approximate algal reference spectra."""
+    flagged = lambda j: {f["sample"] for f in j["qc"] if f["code"] == "RESIDUAL_PATTERN"}      # noqa: E731
+    assert flagged(results["whole"]) == {"HH 3_2"}
+    sp = results["whole"]["spectra"]; some = ["LL 1_1", "HL 1_1", "HH 1_2", "LH 2_3"]
+    post = lambda **s: client.post("/api/absorption_analyze", json={"mode": "whole", "spectra": sp, "include": some,        # noqa: E731
+                                                                     "fit": True, "settings": s}).get_json()
+    assert flagged(post(pigmentation="chl_car")) == set(some)
+    assert flagged(post(pigments=["Chl", "Car", "PC"])) == set(some)
+    assert not flagged(post(pigmentation="green", library="green"))
+
+
+def test_misfit_limits_named_on_the_page(client):
+    """4.1% at most / 7.7% without APC / 6.4% for algae analysed as cyanobacteria: recomputed; the limit separates them."""
+    from website.cyanospectra import algae as G, build_reference as B, qc as Q
+    D = B.load_dataset(); wl = np.asarray(D["wl"], float); full = ["Chl", "Car", "PC", "APC"]
+    def mis(pigs, w, y):
+        f = _nnls(pigs)[2].fit(w, np.asarray(y, float))
+        return Q.residual_misfit(w, f["observed"], f["residual"])
+    S = [y for n, y in D["samples"].items() if n != "HH 3_2"]
+    rng = np.random.default_rng(0)
+    normal, noapc = [mis(full, wl, y) for y in S], [mis(["Chl", "Car", "PC"], wl, y) for y in S]
+    noisy = [mis(full, wl, y + rng.normal(0, 0.002, wl.size)) for y in S]
+    c = json.loads(G.CW_PATH.read_text(encoding="utf-8")); w2 = np.asarray(c["wavelength"], float)
+    algae = []
+    for s in c["strains"]:
+        if "PC" not in A.cs.pigments.PIGMENTATION[s["pigmentation"]]:
+            a = np.asarray(s[G.CW_PROTOCOL["spectrum"]], float)
+            algae.append(mis(full, wl, np.interp(wl, w2, a - np.interp(G.CW_PROTOCOL["null_point"], w2, a)) / (np.log(10) * 100)))
+    assert max(normal + noisy) < Q.RESIDUAL_LIMIT < min(noapc + algae) and len(algae) == 20
+    text = " ".join(re.sub(r"<[^>]+>", "", client.get("/absorption").get_data(as_text=True)).split())
+    assert max(normal) <= 0.0411 and min(noapc) >= 0.0765 and min(algae) >= 0.0635
+    assert "at most 4.1% in Synechocystis" in text and "at least 7.7% if APC" in text and "at least 6.4% if algae" in text
+    half = A.fit_range_info()["half"]
+    assert f"about {half['Car/Chl']:.0f}% for Car/Chl and {half['APC/PC']:.0f}% for APC/PC" in text

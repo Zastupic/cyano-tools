@@ -8,6 +8,26 @@ def _f(code, severity, message, sample=None, value=None):
     return {"code": code, "severity": severity, "message": message, "sample": sample, "value": value}
 
 
+RESIDUAL_LIMIT = 0.055       # fraction of the signal, see residual_misfit
+RESIDUAL_REGION = (600.0, 700.0)
+
+
+def residual_misfit(wl, observed, residual, window=9) -> float:
+    """Systematic misfit at 600-700 nm: RMS of the smoothed residual, random noise subtracted, relative to the signal
+    range there. Reference-spectra fit with a power-law background, 32 Synechocystis spectra: at most 0.041 (also with
+    6x noise added), without APC in the model at least 0.077, 20 algae fitted as cyanobacteria at least 0.064.
+    Not usable with the algal libraries: correct choices give 0.08-0.31, their reference spectra are approximate."""
+    wl = np.asarray(wl, float)
+    m = (wl >= RESIDUAL_REGION[0]) & (wl <= RESIDUAL_REGION[1])
+    if m.sum() < 3 * window:
+        return float("nan")
+    smooth = lambda v: np.convolve(np.pad(np.asarray(v, float), window // 2, mode="edge"), np.ones(window) / window, "valid")  # noqa: E731
+    y, r = smooth(observed)[m], smooth(residual)[m]
+    signal = float(y.max() - y.min())
+    noise = estimate_noise_sd(observed) / np.sqrt(window)
+    return float(np.sqrt(max(np.mean(r ** 2) - noise ** 2, 0.0)) / signal) if signal > 0 else float("nan")
+
+
 def run_qc(spectra, saturation=1.5, noise_warn=0.005, min_span=200.0, groups=None, outlier_factor=3.0,
            chl_peak_range=None, high_absorbance=None) -> list:
     """Structured QC findings. ``groups`` maps sample -> replicate group (default: ``group_of``).

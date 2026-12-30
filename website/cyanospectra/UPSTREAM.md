@@ -130,6 +130,11 @@ This copy is maintained independently of the original repository (developer deci
   METHOD_DISAGREEMENT when the correction is on (the Gaussian fit is not corrected) and adds an info finding
   METHOD_COMPARISON_SKIPPED. `_solve` split into `_solve` + `_solve_matrix`; behaviour without `package` unchanged.
 
+- 2026-12-30 `uncertainty.fit_interval` (new): 95 % range per fitted value from a block residual bootstrap over power-law
+  backgrounds, widened by `FIT_WIDEN` = 1.7 (coverage checked by simulation); `_fit_many` solves the NNLS fits in one
+  batch. `qc.residual_misfit` (new): systematic residual at 600–700 nm, limit `RESIDUAL_LIMIT` = 0.055.
+  `build_reference --intervals` writes the summary to the validation report. `analyze()` itself is unchanged.
+
 ## Data files (provenance)
 | File | Source | Licence |
 |---|---|---|

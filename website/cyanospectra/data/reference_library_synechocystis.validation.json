@@ -751,5 +751,15 @@
     }
    }
   ]
+ },
+ "fit_interval": {
+  "n": 21,
+  "median_half_width_percent": {
+   "Car/Chl": 10.52,
+   "APC/PC": 31.69,
+   "PC/Chl": 8.09,
+   "PBS/Chl": 9.38
+  },
+  "max_misfit": 0.0268
  }
 }

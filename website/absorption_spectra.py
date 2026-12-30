@@ -760,10 +760,40 @@ def analyze_whole(sp: dict, settings: dict, include=None, manual=None) -> dict:
                "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
                "interpret": False}
     res = cs.analyze(payload)
+    assess_fits(res, settings)
     extend_display(res, wl, S, pre, lo, settings["library"])
     out = slim_result(res, sp, groups, mode, used_blank, settings)
     out["fit_range"] = [lo, hi]
     return out
+
+
+def assess_fits(res: dict, settings: dict) -> None:
+    """Reference-spectra fits with a power-law background: 95% range of every ratio and concentration
+    (``uncertainty.fit_interval``) and, for the cyanobacterial reference spectra, the check for a systematic misfit at
+    600-700 nm (``qc.residual_misfit``). Both were tested for this fit only; values set by hand are left out."""
+    if settings["baseline"] != "power_law" or settings["scattering"] != "none" or res["ratio_basis"] != "mass":
+        return
+    lib = cs.get_library(settings["library"])
+    wl = np.asarray(res["wavelength"], float)
+    for name, by in res["deconvolution"].items():
+        r = by.get("nnls")
+        if not r or r.get("manual"):
+            continue
+        pigs = r["model"]["pigments"]
+        A = lib.matrix(wl, pigs, {})
+        if r.get("package"):                       # cell-size correction: held at the fitted size
+            A = A * np.asarray(r["package"]["factor"], float)[:, None]
+        r["interval"] = cs.uncertainty.fit_interval(A, wl, r["observed"], pigs, r)
+        if settings["library"] != "synechocystis":
+            continue
+        x = cs.qc.residual_misfit(wl, r["observed"], r["residual"])
+        r["misfit"] = x
+        if x > cs.qc.RESIDUAL_LIMIT:
+            res["qc"].append({"code": "RESIDUAL_PATTERN", "severity": "warning", "sample": name, "value": x, "message":
+                              f"{name}: systematic misfit of {100 * x:.0f}% of the signal at 600–700 nm (limit "
+                              f"{100 * cs.qc.RESIDUAL_LIMIT:g}%). The reference spectra do not describe this spectrum: a pigment "
+                              "may be missing in the model, the selected organism may not apply, or the wavelength scale may be "
+                              "shifted. The pigment amounts and ratios of this sample are not reliable."})
 
 
 def extend_display(res: dict, wl, S: dict, pre: dict, lo: float, library: str) -> None:
@@ -824,6 +854,9 @@ def slim_result(res: dict, sp: dict, groups: dict, mode: str, blank, settings) -
                  "bands": [{k: _r(v) if not isinstance(v, str) else v for k, v in b.items()} for b in r["bands"]],
                  "model": r["model"], "model_selection": r.get("model_selection", []),
                  "warnings": r.get("warnings", [])}
+            if r.get("interval"):
+                d["interval"] = {k: _r(v, 4) for k, v in r["interval"].items()}
+                d["misfit"] = _r(r.get("misfit"), 3)
             if r.get("package"):           # cell-size correction: settings and its size (no curve)
                 d["package"] = {k: (_r(v) if isinstance(v, float) else v) for k, v in r["package"].items()
                                 if k != "factor"}
@@ -897,6 +930,12 @@ VALIDATION_SCALE_KNOWN = ("Car/Chl", "APC/PC")
 def is_validated(loco) -> bool:
     return (bool(loco) and loco["r"] >= VALIDATED_MIN_R and loco["median_ratio"] is not None
             and abs(loco["median_ratio"] - 1.0) <= VALIDATED_MAX_BIAS)
+
+
+def fit_range_info() -> dict:
+    """Numbers of the fit uncertainty and the residual check quoted on the page (library build report)."""
+    rep = json.loads(cs.LIBRARIES["synechocystis"].with_suffix(".validation.json").read_text(encoding="utf-8")).get("fit_interval") or {}
+    return {"half": rep.get("median_half_width_percent") or {}, "limit": f"{100 * cs.qc.RESIDUAL_LIMIT:g}"}
 
 
 def validation_summary(name: str, method: str = "nnls") -> dict:
@@ -1302,6 +1341,7 @@ def absorption_page():
                 "error": cal.get("percent") or {}, "car_chl": interpretation_info(cal)}
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"), cal_info=cal_info,
                            cite=cite, cyanospectra_link=cyanospectra_link, chl_ratio_limit=extracts.CHL_CONTAMINATION_RATIO,
+                           fit_range=fit_range_info(),
                            references=reference_list(), references_js=references_js(),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),

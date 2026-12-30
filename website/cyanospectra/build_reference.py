@@ -410,6 +410,31 @@ def leave_one_culture_out(write=True, workers=4) -> dict:
     return out
 
 
+def interval_summary(write=True) -> dict:
+    """Median half-width (%) of the 95% fit range per ratio (``uncertainty.fit_interval``) and the largest systematic
+    misfit (``qc.residual_misfit``) of the calibration spectra, for the page text. Report key 'fit_interval'."""
+    from .qc import residual_misfit
+    from .uncertainty import fit_interval
+    d = load_dataset()
+    lib, pigs = get_library("synechocystis"), ["Chl", "Car", "PC", "APC"]
+    dec = NNLSDeconvolver(library=lib, pigments=pigs, baseline="power_law", select_model=False)
+    A, half, mis = lib.matrix(d["wl"], pigs, {}), {r: [] for r in RATIOS}, []
+    names = [n for n in d["samples"] if phase(n) in ("1", "2") and n in d["extract_ratios"]]
+    for n in names:
+        f = dec.fit(d["wl"], d["samples"][n])
+        iv = fit_interval(A, d["wl"], f["observed"], pigs, f)
+        mis.append(residual_misfit(d["wl"], f["observed"], f["residual"]))
+        for r in RATIOS:
+            half[r].append(50.0 * (iv[f"ratio:{r}"][1] - iv[f"ratio:{r}"][0]) / f["ratios"][r])
+    out = {"n": len(names), "median_half_width_percent": {r: round(float(np.median(v)), 2) for r, v in half.items()},
+           "max_misfit": round(float(max(mis)), 4)}
+    if write:
+        rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        rep["fit_interval"] = out
+        REPORT_PATH.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    return out
+
+
 def _extra_record(pig, units_src, method, wl, y, rid, transform):
     return {"id": rid, "pigment": pig, "units": MASS_SPECIFIC, "origin": "in vivo (transformed from in vitro)",
             "calibrated": False, "method": method, "source": units_src,
@@ -472,6 +497,8 @@ def main(argv=None):
                     help="write the per-sample calibration points (page plots) from the shipped validation report")
     ap.add_argument("--loco", action="store_true",
                     help="leave-one-culture-out test of the reference spectra (adds it to the validation report)")
+    ap.add_argument("--intervals", action="store_true",
+                    help="median fit uncertainty of the calibration spectra (adds it to the validation report)")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--maxiter", type=int, default=60)
     a = ap.parse_args(argv)
@@ -488,6 +515,8 @@ def main(argv=None):
         rep = {k: v for k, v in calibration_points(write=not a.no_write).items() if k != "points"}
     elif a.loco:
         rep = {k: v for k, v in leave_one_culture_out(write=not a.no_write).items() if k != "points"}
+    elif a.intervals:
+        rep = interval_summary(write=not a.no_write)
     elif a.methods:
         rep = evaluate_methods(write=not a.no_write)
     else:
