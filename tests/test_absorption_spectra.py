@@ -1265,3 +1265,111 @@ def test_page_explains_the_cell_size_correction_and_cites_related_work(client):
     lim = html[html.index('id="abs-lim-scatter"'):]
     lim = lim[:lim.index("</li>")]
     assert "10.1016/s1011-1344(00)00114-7" in lim and "10.1039/b304781d" in lim and "625 and 680 nm" in lim
+
+
+# ---------------------------------------------------------------- audit items 8-19 (developer 2026-12-30)
+def test_validation_status_follows_from_the_leave_one_culture_out_test(client):
+    """Badge and table use one verdict: recomputed here from the stored points. Only Car/Chl of the reference-spectra fit
+    passes; the Gaussian bands were tested on their own calibration data only."""
+    from website.cyanospectra import build_reference as B
+    rep = json.loads(open(os.path.join(os.path.dirname(B.__file__), "data", "reference_library_synechocystis.validation.json"), encoding="utf-8").read())["leave_one_culture_out"]
+    v = A.validation_summary("synechocystis", "nnls")
+    assert {k for k, x in v.items() if x["validated"]} == {"Car/Chl"}
+    for ratio, x in v.items():
+        pts = [p for p in rep["points"] if (p["extract"] or {}).get(ratio) is not None]
+        a, b = np.array([p["whole"][ratio] for p in pts]), np.array([p["extract"][ratio] for p in pts])
+        r = np.corrcoef(a, b)[0, 1]
+        half = 1.959964 / np.sqrt(len(pts) - 3)
+        lo = x["loco"]
+        assert lo["n"] == len(pts) and lo["n_cultures"] == 11
+        np.testing.assert_allclose(lo["r"], r, atol=2e-3)
+        np.testing.assert_allclose(lo["ci"], np.tanh(np.arctanh(r) + np.array([-half, half])), atol=2e-3)
+        if ratio in ("Car/Chl", "APC/PC"):
+            np.testing.assert_allclose(lo["median_dev"], np.median(np.abs(a / b - 1)), rtol=5e-3)
+        else:                                      # volumes of the buffer extraction not recorded: no statement on the scale
+            assert lo["median_dev"] is None and lo["median_ratio"] is None and lo["max_dev"] is None
+    assert not any(x["validated"] for x in A.validation_summary("synechocystis", "gaussian").values())
+    assert not A.is_validated(None) and not A.is_validated({"r": 0.99, "median_ratio": 1.2})
+    html = client.get("/absorption").get_data(as_text=True)
+    tab = html[html.index('id="abs-valid-table"'):]; tab = tab[:tab.index("</table>")]
+    rows = [[re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td>(.*?)</td>", r, re.S)] for r in tab.split("<tr>")[2:]]
+    assert {r[0]: r[4] for r in rows} == {k: "validated" if x["validated"] else "not validated" for k, x in v.items()}
+    car = next(r for r in rows if r[0] == "Car/Chl")
+    assert car[1:4] == ["21", "0.97 (0.92 to 0.99)", "5%, 13%"]
+
+
+def test_whole_cells_warn_above_one_extracts_do_not(client):
+    """Cell suspensions: warning above 1, error above 1.5; extracts: only the limit of 1.5."""
+    wl = np.arange(400, 751)
+    def text(top):
+        return "Wavelength\tS1\n" + "\n".join(f"{w}\t{top * np.exp(-((w - 678) / 15) ** 2) + 0.05:.5f}" for w in wl)
+    def codes(mode, top):
+        j = _post(client, mode, [], text=text(top)).get_json()
+        return {f["code"]: f["severity"] for f in j["qc"]}
+    assert "HIGH_ABSORBANCE" not in codes("whole", 0.9) and codes("whole", 1.2)["HIGH_ABSORBANCE"] == "warning"
+    high = codes("whole", 1.6)
+    assert high["SATURATION"] == "error" and "HIGH_ABSORBANCE" not in high        # one finding, not two
+    ext = codes("chl_car", 1.2)
+    assert "HIGH_ABSORBANCE" not in ext and "SATURATION" not in ext
+
+
+def test_chlorophyll_in_buffer_extracts_is_reported(results, client):
+    """A680/A615 above 0.2: the dense third-phase extracts, none of phases 1 and 2 (limits named in the page text)."""
+    from website.cyanospectra import extracts as X
+    j = results["pbs"]
+    flagged = {f["sample"] for f in j["qc"] if f["code"] == "CHL_IN_EXTRACT"}
+    ratio = {n: s["A680/A615"] for n, s in j["samples"].items() if s["A680/A615"] is not None}
+    assert flagged == {n for n, x in ratio.items() if x > X.CHL_CONTAMINATION_RATIO}
+    assert flagged and all(n.endswith("_3") for n in flagged)
+    assert max(x for n, x in ratio.items() if n not in flagged) < 0.1 and min(ratio[n] for n in flagged) > 0.25
+    assert "A680/A615 is above 0.2" in " ".join(client.get("/absorption").get_data(as_text=True).split())
+
+
+def test_optional_chlorophyll_correction_of_buffer_extracts(client):
+    """Lauceri et al. 2018: A620 = 1.012 A620 - 0.215 A675, A652 = 1.038 A652 - 0.256 A675, then the same equations. Off by
+    default; not available with phycoerythrin."""
+    from website.cyanospectra import extracts as X
+    assert A.clean_settings({})["chl_correction"] == "none"
+    assert A.clean_settings({"chl_correction": "lauceri2018"})["chl_correction"] == "lauceri2018"
+    assert A.clean_settings({"chl_correction": "lauceri2018", "include_pe": True})["chl_correction"] == "none"
+    assert A.clean_settings({"chl_correction": "../x"})["chl_correction"] == "none"
+    wl = np.arange(500.0, 751.0)
+    y = np.interp(wl, [500, 562, 615, 620, 652, 675, 680, 720, 750], [.1, .2, .5, .52, .3, .2, .18, .02, .01])
+    out = X.phycobiliproteins(wl, y, chl_correction="lauceri2018")
+    x620 = 1.012 * (.52 - .02) - 0.215 * (.2 - .02); x652 = 1.038 * (.3 - .02) - 0.256 * (.2 - .02)
+    eq = X.phycobiliproteins(wl, np.interp(wl, [500, 610, 615, 620, 652, 675, 720, 750], [0, x620, x620, x620, x652, 0, 0, 0]))
+    np.testing.assert_allclose([out["PC"], out["APC"]], [eq["PC"], eq["APC"]], rtol=1e-9)
+    plain = X.phycobiliproteins(wl, y)
+    assert out["APC"] < plain["APC"]
+    with pytest.raises(ValueError):
+        X.phycobiliproteins(wl, y, include_pe=True, chl_correction="lauceri2018")
+    j = _post(client, "pbs", [FILES["pbs"]], settings={"chl_correction": "lauceri2018"}).get_json()
+    f = " ".join(j["equation_info"]["formulas"])
+    assert "1.012 A620 \u2212 0.215 A675" in f and "1.038 A652 \u2212 0.256 A675" in f and "Lauceri" in j["equation_info"]["turbidity"]
+
+
+def test_assumed_volumes_are_listed(client):
+    """Values that were neither entered nor read from the file are reported per sample."""
+    text = "\t10x diluted\t\nWavelength\tS1\tS2\n" + "\n".join(f"{w}\t{0.4 if w < 700 else 0.01}\t{0.3 if w < 700 else 0.01}" for w in range(400, 751))
+    j = _post(client, "chl_car", [], text=text).get_json()
+    assert j["samples"]["S1"]["settings"]["dilution"] == 10
+    assert set(j["samples"]["S1"]["assumed"]) == {"solvent_ml", "culture_ml", "path_cm"}
+    assert set(j["samples"]["S2"]["assumed"]) == {"dilution", "solvent_ml", "culture_ml", "path_cm"}
+    body = {"mode": "chl_car", "spectra": j["spectra"], "settings": j["settings"],
+            "sample_settings": {"S2": {"dilution": 1, "solvent_ml": 1, "culture_ml": 2, "path_cm": 1}}}
+    k = client.post("/api/absorption_analyze", json=body).get_json()
+    assert k["samples"]["S2"]["assumed"] == [] and len(k["samples"]["S1"]["assumed"]) == 3
+    np.testing.assert_allclose(k["samples"]["S2"]["culture"]["Chl a"], j["samples"]["S2"]["culture"]["Chl a"] / 2, rtol=1e-5)
+
+
+@pytest.mark.parametrize("font", ["sans", "serif"])
+def test_figure_labels_have_no_missing_characters(client, font):
+    """Arial and Times have no superscript minus: "mL\u207b\u00b9" was drawn with an empty box in the downloaded figures."""
+    import warnings
+    body = {"kind": "groups", "labels": ["A", "B"], "means": [1, 2], "sds": [0.1, 0.2], "points": [], "format": "png",
+            "y_label": "Chl a\n(\u00b5g mL\u207b\u00b9, uncalibrated estimate)", "style": {"font": font}}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = client.post("/api/absorption_figure", json=body)
+    assert r.status_code == 200 and r.data[:4] == b"\x89PNG"
+    assert not [str(x.message) for x in w if "missing from" in str(x.message)]

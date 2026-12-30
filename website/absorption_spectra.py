@@ -168,6 +168,10 @@ _REFS = {
     "taniguchi2021": ("Taniguchi & Lindsey 2021", "Taniguchi M, Lindsey JS (2021)",
                       "Absorption and fluorescence spectral database of chlorophylls and analogues",
                       "<em>Photochem Photobiol</em> 97(1): 136–165", "10.1111/php.13319", ""),
+    "solovchenko2011": ("Solovchenko et al. 2011", "Solovchenko A, Khozin-Goldberg I, Recht L, Boussiba S (2011)",
+                        "Stress-induced changes in optical properties, pigment and fatty acid content of <em>Nannochloropsis</em> sp.: "
+                        "implications for non-destructive assay of total fatty acids", "<em>Mar Biotechnol</em> 13: 527–535",
+                        "10.1007/s10126-010-9323-x", ""),
     "thrane2015": ("Thrane et al. 2015", "Thrane JE, Kyle M, Striebel M, Haande S, Grung M, Rohrlack T, Andersen T (2015)",
                    "Spectrophotometric analysis of pigments: a critical assessment of a high-throughput method for analysis of algal "
                    "pigment mixtures by spectral deconvolution", "<em>PLoS One</em> 10(9): e0137645", "10.1371/journal.pone.0137645",
@@ -255,6 +259,8 @@ WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
 # the red maximum of cells with Chl d / Chl f lies further in the red (Chl d ~711 nm, Chl f ~722 nm in vivo)
 PIGMENTATION_CHL_PEAK = {"chld": (670.0, 725.0), "chlf": (670.0, 735.0)}
 METHANOL_CHL_PEAK = (660.0, 670.0)
+# whole cells: warning above this absorbance, error above DEFAULTS["saturation"] (extracts: the latter only)
+WHOLE_HIGH_ABSORBANCE = 1.0
 # default fit range: the whole measured range (developer, 2026-12-25). The reference spectra were calibrated and
 # checked on 450-750 nm; from 400 nm Car/Chl vs extracts is less accurate (docs/absorption_spectra.md)
 DEFAULT_RANGE = (400.0, 750.0)
@@ -263,7 +269,7 @@ DISPLAY_FROM = 400.0
 DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pigments.DEFAULT_PIGMENTATION,
             "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
-            "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5,
+            "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5, "chl_correction": "none",
             "freedom": 1, "bands": None, "pigments": None,
             # cell-size (package effect) correction of the reference-spectra fit (cyanospectra/package.py):
             # 'none' = off; diameter of the cells or filaments in µm; Chl a per cell volume in mg/mL
@@ -327,6 +333,9 @@ def clean_settings(raw) -> dict:
     s["uncertainty_n"] = int(_num(raw.get("uncertainty_n"), 0, MAX_UNC_N, 0))
     s["include_pe"] = bool(raw.get("include_pe"))
     s["saturation"] = _num(raw.get("saturation"), 0.5, 4.0, 1.5)
+    # Chl a correction of aqueous extracts: not defined for extracts with phycoerythrin
+    if raw.get("chl_correction") in extracts.CHL_CORRECTIONS and not s["include_pe"]:
+        s["chl_correction"] = raw["chl_correction"]
     try:
         f = int(raw.get("freedom", 1))
     except (TypeError, ValueError):
@@ -460,7 +469,8 @@ def clean_bands(raw, pigments=None):
 
 
 def _sample_settings(raw) -> dict:
-    """Per-sample extract settings {name: {dilution, solvent_ml, culture_ml, path_cm}}, clamped."""
+    """Per-sample settings of extracts {name: {dilution, solvent_ml, culture_ml, path_cm}}, clamped. (Dilution and path
+    length of whole cells only rescale the concentrations: the page applies them, ``cellFactor`` in the JS.)"""
     out = {}
     if not isinstance(raw, dict):
         return out
@@ -651,6 +661,12 @@ def chl_peak_range(settings: dict) -> tuple:
     return PIGMENTATION_CHL_PEAK.get(settings.get("pigmentation"), WHOLE_CELL_CHL_PEAK)
 
 
+def whole_qc_options(settings: dict) -> dict:
+    """QC limits of whole-cell spectra (data step and fit use the same)."""
+    return {"saturation": settings["saturation"], "chl_peak_range": chl_peak_range(settings),
+            "high_absorbance": min(WHOLE_HIGH_ABSORBANCE, settings["saturation"])}
+
+
 def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
     """Whole cells without fitting: data QC, groups, measurement check. Deconvolution is its own step
     (Deconvolution tab -> /api/absorption_analyze with fit: true), as in the 77 K tool."""
@@ -661,7 +677,7 @@ def prepare_whole(sp: dict, settings: dict, include=None) -> dict:
     groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
     sub = {"wavelength": sp["wavelength"], "samples": {n: sp["samples"][n] for n in names},
            "source": sp.get("source") or {}}
-    qc = cs.run_qc(sub, groups=groups, saturation=settings["saturation"], chl_peak_range=chl_peak_range(settings))
+    qc = cs.run_qc(sub, groups=groups, **whole_qc_options(settings))
     lo, hi = settings["range"]
     wl = sp["wavelength"]
     grid = wl[(wl >= min(lo, DISPLAY_FROM)) & (wl <= hi)]
@@ -740,7 +756,7 @@ def analyze_whole(sp: dict, settings: dict, include=None, manual=None) -> dict:
                "metadata": {n: {"group": g} for n, g in groups.items()},
                "library": settings["library"], "pigmentation": settings["pigmentation"],
                "preprocessing": pre, "deconvolution": dec,
-               "qc": {"saturation": settings["saturation"], "chl_peak_range": chl_peak_range(settings)},
+               "qc": whole_qc_options(settings),
                "uncertainty": {"method": "bootstrap", "n": n_unc, "seed": 0} if n_unc else {"n": 0},
                "interpret": False}
     res = cs.analyze(payload)
@@ -860,13 +876,33 @@ def reference_payload(name: str) -> dict:
             "calibrated": {s["pigment"]: bool(s.get("calibrated", "calibration" in s)) for s in lib.spectra},
             "validation": validation_summary(name),
             "validation_by_method": {m: validation_summary(name, m) for m in ("gaussian", "nnls")},
+            "validated_settings": VALIDATED_SETTINGS,
         }
     return _ref_cache[name]
 
 
+# a ratio counts as validated if it passes both limits in the leave-one-culture-out test...
+VALIDATED_MIN_R = 0.9                # Pearson r against extracts
+VALIDATED_MAX_BIAS = 0.10            # |median (whole cells / extract) - 1|
+# ...and the fit uses the settings of that test (spectra measured with an integrating sphere)
+VALIDATED_SETTINGS = {"pigmentation": "pbs", "baseline": "power_law", "scattering": "none", "cell_shape": "none",
+                      "range": list(DEFAULT_RANGE), "organism": "Synechocystis sp. PCC 6803"}
+
+
+# the scale of a ratio of two extractions (PC/Chl, PBS/Chl) is unknown: the volumes of the buffer extraction were not
+# recorded, so only the correlation of these ratios can be judged and they cannot be validated with this dataset
+VALIDATION_SCALE_KNOWN = ("Car/Chl", "APC/PC")
+
+
+def is_validated(loco) -> bool:
+    return (bool(loco) and loco["r"] >= VALIDATED_MIN_R and loco["median_ratio"] is not None
+            and abs(loco["median_ratio"] - 1.0) <= VALIDATED_MAX_BIAS)
+
+
 def validation_summary(name: str, method: str = "nnls") -> dict:
     """Agreement with extracts per ratio, from the library's build report (if any):
-    {ratio: {n, r_min, r_max, median_ratio_min, median_ratio_max, basis}}.
+    {ratio: {n, r_min, r_max, median_ratio_min, median_ratio_max, basis, validated}}; NNLS also 'loco', the
+    leave-one-culture-out result {n, n_cultures, r, ci, median_ratio, median_dev, max_dev}, which decides 'validated'.
     NNLS: the two cross-validation folds. Gaussian: the in-sample method check (its bands do not use
     the calibrated shapes)."""
     path = cs.LIBRARIES.get(name)
@@ -885,9 +921,10 @@ def validation_summary(name: str, method: str = "nnls") -> dict:
             if isinstance(x, dict) and isinstance(x.get("pearson_r"), (int, float)):
                 r, mr = _r(x["pearson_r"], 3), _r(x.get("median_ratio_wholecell_to_extract"), 3)
                 out[ratio] = {"n": int(x.get("n") or 0), "r_min": r, "r_max": r, "median_ratio_min": mr,
-                              "median_ratio_max": mr, "basis": "in-sample"}
+                              "median_ratio_max": mr, "basis": "in-sample", "validated": False}
         return out
     folds = rep.get("cross_validation") or {}
+    lo = rep.get("leave_one_culture_out") or {}
     out = {}
     for ratio in ("Car/Chl", "PC/Chl", "APC/PC", "PBS/Chl"):
         st = [f["test"][ratio] for f in folds.values() if isinstance(f.get("test", {}).get(ratio), dict)]
@@ -898,6 +935,14 @@ def validation_summary(name: str, method: str = "nnls") -> dict:
             out[ratio] = {"n": sum(int(x.get("n") or 0) for x in st), "r_min": _r(min(rs), 3), "r_max": _r(max(rs), 3),
                           "median_ratio_min": _r(min(mr), 3) if mr else None,
                           "median_ratio_max": _r(max(mr), 3) if mr else None, "basis": "cross-validated"}
+            q = (lo.get("ratios") or {}).get(ratio)
+            loco = None if not q else {
+                "n": int(q["n"]), "n_cultures": int(lo["n_cultures"]), "r": _r(q["pearson_r"], 3),
+                "ci": [_r(x, 3) for x in q["r_ci95"]] if q.get("r_ci95") else None,
+                **{k: _r(q[src], 3) if ratio in VALIDATION_SCALE_KNOWN else None for k, src in (
+                    ("median_ratio", "median_ratio_wholecell_to_extract"), ("median_dev", "median_abs_rel_error"),
+                    ("max_dev", "max_abs_rel_error"))}}
+            out[ratio].update({"loco": loco, "validated": is_validated(loco)})
     return out
 
 
@@ -910,8 +955,8 @@ def analyze_extract(sp: dict, kind: str, settings: dict, sample_settings: dict, 
     groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
     out = extracts.analyze_extracts(sub, kind, turbidity_nm=TURBIDITY[settings["turbidity"]],
                                     include_pe=settings["include_pe"], saturation=settings["saturation"],
-                                    sample_settings=sample_settings)
-    samples = {n: {k: (_r(v) if not isinstance(v, dict) else {kk: _r(vv) for kk, vv in v.items()})
+                                    sample_settings=sample_settings, chl_correction=settings["chl_correction"])
+    samples = {n: {k: ({kk: _r(vv) for kk, vv in v.items()} if isinstance(v, dict) else v if isinstance(v, list) else _r(v))
                    for k, v in r.items()} for n, r in out["samples"].items()}
     qc = cs._utils.to_jsonable((sp.get("source") or {}).get("findings", [])) + out["flags"]
     if kind == "chl_car":
@@ -1144,8 +1189,8 @@ def clean_style(raw) -> dict:
 def build_figure(body: dict):
     """Validate a figure request and render it with ``cyanospectra.viz`` in the requested style."""
     sty = clean_style(body.get("style"))
-    rc = {"font.size": sty["font_size"], "font.family": "serif" if sty["font"] == "serif" else "sans-serif",
-          f"font.{'serif' if sty['font'] == 'serif' else 'sans-serif'}": FIG_FONTS[sty["font"]],
+    # fonts by name, not "sans-serif": only then a character missing in Arial (superscript minus) comes from the next font
+    rc = {"font.size": sty["font_size"], "font.family": FIG_FONTS[sty["font"]],
           "svg.fonttype": "none"}  # SVG text stays editable text
     from matplotlib import rc_context
     with rc_context(rc):
@@ -1221,7 +1266,7 @@ def _build_figure(body: dict, sty: dict):
         points = [list(_vec(p, len(p), "points")) if isinstance(p, list) and len(p) <= MAX_SAMPLES else []
                   for p in pts]
         fig = cs.viz.plot_group_bars([_text(x, 40) for x in labels], list(means), list(sds),
-                                     points, _text(body.get("y_label")), _bar_colors(body, n),
+                                     points, "\n".join(_text(x) for x in str(body.get("y_label") or "").split("\n")[:2]), _bar_colors(body, n),
                                      title)
     return fig, FIG_FORMATS[fmt], f"absorption_{kind}.{fmt}"
 
@@ -1253,9 +1298,10 @@ def absorption_page():
     pts = (cal.get("synechocystis") or {}).get("points") or []
     cal_info = {"car_factor": (cal.get("synechocystis") or {}).get("amplitude_factor_car"), "soret_scale": soret,
                 "n_spectra": len(pts), "n_cultures": len({p["sample"].rsplit("_", 1)[0] for p in pts}),
+                "min_r": VALIDATED_MIN_R, "max_bias": VALIDATED_MAX_BIAS,
                 "error": cal.get("percent") or {}, "car_chl": interpretation_info(cal)}
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"), cal_info=cal_info,
-                           cite=cite, cyanospectra_link=cyanospectra_link,
+                           cite=cite, cyanospectra_link=cyanospectra_link, chl_ratio_limit=extracts.CHL_CONTAMINATION_RATIO,
                            references=reference_list(), references_js=references_js(),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),

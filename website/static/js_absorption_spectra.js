@@ -94,8 +94,49 @@ const ABS = (() => {
       freedom: parseInt($('abs-freedom').value, 10), bands: st.bands,
       cell_shape: $('abs-cell-shape').value, cell_diameter: parseFloat($('abs-cell-diameter').value),
       chl_density: parseFloat($('abs-chl-density').value),
+      geometry: geometry(), chl_correction: $('abs-include-pe').checked ? 'none' : $('abs-chl-corr').value,
     };
   }
+
+  // optical geometry of the whole-cell measurement: stated by the user, changes no number
+  function geometry() { return $('abs-geometry').value; }
+  const GEOMETRY = {
+    unknown: { short: 'not stated', text: 'Integrating sphere: not stated. The validation applies to spectra measured with an integrating sphere.', method: 'The optical geometry (integrating sphere) was not stated.' },
+    none: { short: 'no integrating sphere', warn: true,
+      text: 'Measured without an integrating sphere: light scattered out of the beam by the cells is recorded as absorption. The fitted scattering background corrects this only in part, and the validation does not apply to these spectra.',
+      method: 'The spectra were measured without an integrating sphere; light scattered by the cells was accounted for only by the fitted scattering background, and the validation against extracts does not apply.' },
+    outside: { short: 'integrating sphere, cuvette in front of it',
+      text: 'Cuvette in front of the integrating sphere: part of the scattered light does not reach the detector; this residual scattering is described by the fitted background.',
+      method: 'The spectra were measured with the cuvette in front of an integrating sphere.' },
+    inside: { short: 'integrating sphere, cuvette inside',
+      text: 'Cuvette inside the integrating sphere: scattering losses are eliminated, but the absorbance is distorted, because absorption changes the distribution of the optical path lengths of the detected light.',
+      method: 'The spectra were measured with the cuvette inside an integrating sphere.' },
+  };
+
+  // whole cells: dilution and path length per sample (entered, otherwise the dilution noted in the file, otherwise 1).
+  // They scale the concentrations only; the fit and the ratios do not depend on them.
+  function cellSettings(n) {
+    const ss = (st.sampleSettings.whole || {})[n] || {};
+    const meta = (((st.spectra.whole || {}).metadata || {})[n]) || {};
+    return { dilution: ss.dilution ?? meta.dilution ?? 1, path_cm: ss.path_cm ?? 1,
+      given: ss.dilution !== undefined || ss.path_cm !== undefined || !!meta.dilution };
+  }
+  function cellFactor(n) { const s = cellSettings(n); return s.dilution / s.path_cm; }
+  // what the whole-cell concentrations refer to (units note, Methods text, Excel: one sentence)
+  function cellBasis(res) {
+    const ns = sampleNames(res); const k = ns.filter(n => cellSettings(n).given).length;
+    if (!k) return 'the measured suspension (no dilution, path length 1 cm)';
+    return 'the culture (fitted concentration × dilution / path length' + (k < ns.length ? `, entered for ${k} of ${ns.length} samples; no dilution and 1 cm assumed for the others)` : ')');
+  }
+  let cellTimer = null;
+  function cellSettingsChanged() {           // "set for all samples" sends one event per sample: redraw once
+    clearTimeout(cellTimer);
+    cellTimer = setTimeout(() => { const res = st.results.whole; if (!res || st.mode !== 'whole') return;
+      renderUnitsNote('whole'); if (res.fitted) { renderPigments('whole'); renderGroupResults('whole'); } }, 0);
+  }
+
+  // Chl a correction of buffer extracts is not defined together with PE
+  function syncChlCorr() { $('abs-chl-corr').disabled = $('abs-include-pe').checked; }
 
   // cell-size (package effect) correction: the numbers apply only when a shape is chosen
   function syncCellInputs() {
@@ -362,16 +403,20 @@ const ABS = (() => {
   function methodOf(res) { return res.default_method || (res.methods || ['nnls'])[0]; }
   function massBasis(res) { return res.ratio_basis === 'mass'; }
 
+  const CELL_UNIT = 'µg mL⁻¹, uncalibrated estimate';
+  // axis title of a parameter; the long unit of the whole-cell concentrations goes on a second line
+  const axisLabel = p => !p.unit ? p.label : p.unit === CELL_UNIT ? `${p.label}\n(${p.unit})` : `${p.label} (${p.unit})`;
   function params(mode, res) {
     if (mode === 'whole') {
       const mass = massBasis(res);
       // pigments and ratios of the model that was fitted (pigmentation); older results: the cyanobacterial set
       const pigs = res.pigments_model || ['Chl', 'Car', 'PC', 'APC'];
-      const p = pigs.map(k => ({
+      // ratios first: they do not depend on dilution, path length and the overall scale of the absorption coefficients
+      const p = (res.ratio_keys || RATIOS).map(r => ({ key: `ratio:${r}`, label: r, unit: mass ? 'µg µg⁻¹' : 'area ratio' }));
+      pigs.forEach(k => p.push({
         key: `${mass ? 'conc' : 'area'}:${k}`, label: mass ? `${LABELS[k] || k}` : `${LABELS[k] || k} area`,
-        unit: mass ? 'µg mL⁻¹' : 'A·nm', color: COLORS[k],
+        unit: mass ? CELL_UNIT : 'A·nm', color: COLORS[k],
       }));
-      (res.ratio_keys || RATIOS).forEach(r => p.push({ key: `ratio:${r}`, label: r, unit: mass ? 'µg µg⁻¹' : 'area ratio' }));
       p.push({ key: 'fit:r2', label: 'R²', unit: '' });
       return p;
     }
@@ -401,7 +446,7 @@ const ABS = (() => {
     if (mode === 'whole') {
       const r = s[method || methodOf(res)];
       if (!r) return NaN;
-      if (kind === 'conc') return (r.pigments[k] || {}).conc;
+      if (kind === 'conc') { const c = (r.pigments[k] || {}).conc; return isNum(c) ? c * cellFactor(name) : c; }
       if (kind === 'area') return (r.pigments[k] || {}).area;
       if (kind === 'ratio') return r.ratios[k];
       if (kind === 'fit') return r.fit[k];
@@ -576,16 +621,17 @@ const ABS = (() => {
     const names = Object.keys(sp.samples);
     const inc = st.include[mode];
     const ext = mode !== 'whole';
-    const SS = { dilution: ['Dilution', 'How many times the extract was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column.'],
+    const SS = !ext ? { dilution: ['Dilution', 'How many times the cell suspension was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column. Scales the concentrations; the ratios do not depend on it.'],
+      path_cm: ['Path (cm)', 'Optical path length of the cuvette. Scales the concentrations; the ratios do not depend on it.'] } : { dilution: ['Dilution', 'How many times the extract was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column.'],
       solvent_ml: ['Solvent (mL)', 'Volume of methanol or buffer the pellet was extracted into.'],
       culture_ml: ['Culture (mL)', 'Volume of culture that was harvested for the extraction.'],
       path_cm: ['Path (cm)', 'Optical path length of the cuvette.'] };
     let h = '<thead><tr><th title="Include in the analysis"><input type="checkbox" id="abs-inc-all" aria-label="Include all" checked></th>' +
       '<th>Sample</th><th title="File the spectrum was read from">File</th>' +
       '<th title="Set in the Groups tab">Group</th>';
-    if (ext) h += Object.values(SS).map(([l, t]) => `<th title="${esc(t)}">${esc(l)} <i class="fa fa-question-circle-o text-muted" aria-hidden="true"></i></th>`).join('');
+    h += Object.values(SS).map(([l, t]) => `<th title="${esc(t)}">${esc(l)} <i class="fa fa-question-circle-o text-muted" aria-hidden="true"></i></th>`).join('');
     h += '<th title="Quality findings for this sample (details in the list above)">QC</th></tr>';
-    if (ext) h += '<tr class="table-light"><td></td><td colspan="3" class="small text-muted text-right">Set for all samples:</td>' +
+    h += '<tr class="table-light"><td></td><td colspan="3" class="small text-muted text-right">Set for all samples:</td>' +
       Object.keys(SS).map(k => `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss-all" data-k="${k}" style="width:5.5rem" placeholder="all" aria-label="${esc(SS[k][0])} for all samples"></td>`).join('') + '<td></td></tr>';
     h += '</thead><tbody>';
     names.forEach(n => {
@@ -595,8 +641,9 @@ const ABS = (() => {
       h += `<tr data-name="${esc(n)}"><td><input type="checkbox" class="abs-inc" ${inc.has(n) ? 'checked' : ''} aria-label="Include ${esc(n)}"></td>` +
         `<td>${esc(n)}</td><td class="text-muted"${(sp.metadata[n] || {}).annotation ? ` title="${esc(sp.metadata[n].annotation)}"` : ''}>${esc((sp.files || {})[n] || '')}</td>` +
         `<td>${groupOf(mode, res, n) ? `<span class="badge badge-info">${esc(groupOf(mode, res, n))}</span>` : '<span class="text-muted">—</span>'}</td>`;
-      if (ext) Object.keys(SS).forEach(k => {
-        h += `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss" data-k="${k}" style="width:5.5rem" value="${esc(v(k))}" aria-label="${k} of ${esc(n)}"></td>`;
+      Object.keys(SS).forEach(k => {
+        const given = ss[k] !== undefined || (k === 'dilution' && (sp.metadata[n] || {}).dilution);
+        h += `<td><input type="number" min="0" step="any" class="form-control form-control-sm abs-ss${given ? '' : ' abs-assumed'}" data-k="${k}" style="width:5.5rem" value="${esc(v(k))}" aria-label="${k} of ${esc(n)}"${given ? '' : ' title="Assumed: not entered"'}></td>`;
       });
       h += `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
     });
@@ -606,7 +653,10 @@ const ABS = (() => {
       tr.querySelector('.abs-inc').addEventListener('change', e => { e.target.checked ? inc.add(n) : inc.delete(n); if (isActive('tab-spectra')) scheduleView(400); });
       tr.querySelectorAll('.abs-ss').forEach(inp => inp.addEventListener('change', e => {
         const x = parseFloat(e.target.value);
-        if (isFinite(x) && x > 0) ((st.sampleSettings[mode] = st.sampleSettings[mode] || {})[n] = st.sampleSettings[mode][n] || {})[inp.dataset.k] = x;
+        if (!(isFinite(x) && x > 0)) return;
+        ((st.sampleSettings[mode] = st.sampleSettings[mode] || {})[n] = st.sampleSettings[mode][n] || {})[inp.dataset.k] = x;
+        inp.classList.remove('abs-assumed'); inp.removeAttribute('title');
+        if (!ext) cellSettingsChanged();
       }));
     });
     $('abs-sample-table').querySelectorAll('.abs-ss-all').forEach(inp => inp.addEventListener('change', e => {
@@ -694,7 +744,7 @@ const ABS = (() => {
       (fr ? `fit ${fr[0]}–${fr[1]} nm · ` : '') + `R² ${fmt(f.r2, 5)} · RMSE ${fmt(f.rmse, 3)} · ${f.n_params} parameters` +
       (bp.a500 !== undefined ? ` · scattering a500 ${fmt(bp.a500, 3)}, b ${fmt(bp.b, 3)}` : '');
     const mass = r.ratio_basis === 'mass';
-    let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th>µg mL⁻¹ (1 cm)</th>' : '') +
+    let t = '<table class="table table-sm abs-table"><thead><tr><th>Pigment</th>' + (mass ? '<th title="Of the measured suspension, path length 1 cm">µg mL⁻¹ as measured<br><span class="font-weight-normal">uncalibrated estimate</span></th>' : '') +
       '<th>Area (A·nm)</th><th>Share</th></tr></thead><tbody>';
     Object.entries(r.pigments).sort((a, b) => byPig(a[0], b[0])).forEach(([p, v]) => {
       if (!(v.area > 0) && !(v.conc > 0)) return;
@@ -702,7 +752,7 @@ const ABS = (() => {
         (mass ? `<td>${fmt(v.conc)}</td>` : '') + `<td>${fmt(v.area)}</td><td>${fmt(100 * v.share, 2)} %</td></tr>`;
     });
     t += '</tbody></table><table class="table table-sm abs-table"><tbody>' +
-      ((res.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios)).map(k => `<tr><td>${esc(k)}</td><td>${fmt(r.ratios[k])}</td></tr>`).join('') + '</tbody></table>';
+      ((res.ratio_keys || Object.keys(r.ratios)).filter(k => k in r.ratios)).map(k => `<tr><td>${esc(k)} ${validBadge('whole', res, `ratio:${k}`)}</td><td>${fmt(r.ratios[k])}</td></tr>`).join('') + '</tbody></table>';
     if (r.shape_params) {
       t += '<table class="table table-sm abs-table"><thead><tr><th>Pigment shape</th><th title="Shift of all bands of the pigment relative to its reference spectrum">Shift (nm)</th>' +
         '<th title="Width of the bands relative to the reference spectrum (1 = as in the reference)">Width factor</th></tr></thead><tbody>' +
@@ -976,7 +1026,7 @@ const ABS = (() => {
     const ps = params(mode, res).filter(p => !p.key.startsWith('fit:'));
     const colors = units.map(([g]) => groupStyle(mode, g).color);
     box.innerHTML = ps.map((p, i) => `<div class="col-md-6 col-lg-4 mb-3"><div class="d-flex align-items-center small">
-        <strong>${esc(p.label)}</strong>${p.unit ? `<span class="text-muted ml-1">(${esc(p.unit)})</span>` : ''}
+        <strong>${esc(p.label)}</strong>${p.unit ? `<span class="text-muted ml-1">(${esc(p.unit.split(', ')[0])})</span>` : ''}<span class="ml-1">${validBadge(mode, res, p.key)}</span>
         <span class="ml-auto text-nowrap"><button class="btn btn-sm btn-outline-secondary py-0 abs-fig" data-fig="gparam" data-key="${esc(p.key)}" data-fmt="png">PNG</button>
         <button class="btn btn-sm btn-outline-secondary py-0 abs-fig" data-fig="gparam" data-key="${esc(p.key)}" data-fmt="svg">SVG</button></span></div>
         <div class="abs-gp-chart"><canvas id="abs-gp-${i}" aria-label="${esc(p.label)} per group, mean and standard deviation" role="img"></canvas></div></div>`).join('');
@@ -1688,12 +1738,44 @@ const ABS = (() => {
     const ps = params(mode, res);
     sel.innerHTML = ps.map(p => `<option value="${esc(p.key)}">${esc(p.label)}${p.unit ? ' (' + esc(p.unit) + ')' : ''}</option>`).join('');
     sel.value = ps.some(p => p.key === cur) ? cur : ps[0].key;
+    renderUnitsNote(mode);
+  }
+  function renderUnitsNote(mode) {
+    const res = st.results[mode];
     const note = mode === 'whole'
-      ? (massBasis(res) ? 'Concentrations are µg mL⁻¹ of the measured suspension for a 1 cm path (multiply by your dilution factor for the culture). Ratios are mass ratios.'
+      ? (massBasis(res) ? `Ratios are mass ratios. Concentrations are uncalibrated estimates, because the in vivo absorption coefficients of the pigments differ between strains and conditions; they refer to ${cellBasis(res)}. Dilution and path length are entered per sample in the Data & QC tab.`
                         : 'Parametric library: amounts are band areas (absorbance × nm) and ratios are area ratios, comparable between samples but not mass ratios.')
       : null;
     if (note) $('abs-units-note').textContent = note;
     else $('abs-units-note').innerHTML = equationNote(res);
+  }
+
+  // extract modes: volumes, dilution and path length behind the culture concentrations, and which of them were assumed
+  const VOLUME_WORDS = [['culture_ml', 'culture volume', ' mL'], ['solvent_ml', 'solvent volume', ' mL'], ['dilution', 'dilution', ''], ['path_cm', 'path length', ' cm']];
+  function volumeInfo(res) {
+    const ns = sampleNames(res); let nAssumed = 0;
+    const parts = VOLUME_WORDS.map(([k, label, unit]) => {
+      const v = ns.map(n => (res.samples[n].settings || {})[k]).filter(isNum); if (!v.length) return '';
+      const lo = Math.min(...v), hi = Math.max(...v);
+      const a = ns.filter(n => (res.samples[n].assumed || []).includes(k)).length; nAssumed += a;
+      return `${label} ${fmt(lo)}${lo === hi ? '' : '–' + fmt(hi)}${unit}` + (a ? (a === ns.length ? ' (assumed)' : ` (assumed for ${a} of ${ns.length} samples)`) : '');
+    }).filter(Boolean);
+    return { text: parts.join(', '), nAssumed };
+  }
+  function renderVolumeBanner(mode, res) {
+    const el = $('abs-vol-banner'); el.style.display = mode === 'whole' ? 'none' : '';
+    if (mode === 'whole') { el.innerHTML = ''; return; }
+    const v = volumeInfo(res);
+    el.className = `alert ${v.nAssumed ? 'alert-warning' : 'alert-light border'} small py-2 mb-2`;
+    const link = t => `<a href="#tab-data" class="abs-goto" data-tab="#abs-data-link">${t}</a>`;
+    el.innerHTML = `<i class="fa ${v.nAssumed ? 'fa-exclamation-triangle' : 'fa-flask'} mr-1" aria-hidden="true"></i><strong>Culture concentrations</strong> were calculated with: ${esc(v.text)}. ` +
+      (v.nAssumed ? `Assumed values were not entered; if they are wrong, the concentrations per mL of culture are wrong by the same proportion. ${link('Enter the volumes')} (Data &amp; QC tab). ` +
+        '<button type="button" class="btn btn-sm btn-outline-dark py-0 ml-1" id="abs-vol-confirm">These values are correct</button>' : link('Change'));
+    if (v.nAssumed) $('abs-vol-confirm').addEventListener('click', () => {
+      const ss = st.sampleSettings[mode] = st.sampleSettings[mode] || {};
+      sampleNames(res).forEach(n => { ss[n] = { ...(res.samples[n].settings || {}), ...(ss[n] || {}) }; });
+      rerun(mode);
+    });
   }
 
   // extract modes: the equations as used (from the server, written from the coefficients) + where they come from
@@ -1759,14 +1841,14 @@ const ABS = (() => {
             `${stats[c.dataIndex].g}: ${meanSD(stats[c.dataIndex])}${stats[c.dataIndex].n > 1 ? ` (n = ${stats[c.dataIndex].n})` : ''}` } } },
         scales: { x: { grid: { display: false } },
                   xs: { type: 'linear', display: false, min: -0.5, max: stats.length - 0.5, offset: false },
-                  y: { beginAtZero: true, grace: '10%', title: { display: true, text: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}` }, grid: { color: '#eef0f2' } } } },
+                  y: { beginAtZero: true, grace: '10%', title: { display: true, text: axisLabel(p).split('\n') }, grid: { color: '#eef0f2' } } } },
     });
   }
 
   // mean ± SD table of the assigned groups (Pigments tab and Groups tab)
   function groupTableHTML(mode, ps, groups) {
     const res = st.results[mode];
-    let gt = '<thead><tr><th>Group</th><th>n</th>' + ps.map(x => `<th>${esc(x.label)} mean ± SD${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit) + '</span>' : ''}</th>`).join('') + '</tr></thead><tbody>';
+    let gt = '<thead><tr><th>Group</th><th>n</th>' + ps.map(x => `<th>${esc(x.label)} mean ± SD${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit).replace(', ', ',<br>') + '</span>' : ''}${validBadge(mode, res, x.key, true)}</th>`).join('') + '</tr></thead><tbody>';
     groups.filter(x => x[2]).forEach(([g, ns]) => {
       gt += `<tr><td>${esc(g)}</td><td>${ns.length}</td>` + ps.map(x => { const s = groupStats(ns.map(n => value(mode, res, n, x.key))); return `<td>${meanSD(s)}</td>`; }).join('') + '</tr>';
     });
@@ -1782,11 +1864,11 @@ const ABS = (() => {
     ['abs-pig-controls', 'abs-pig-body'].forEach(id => { $(id).style.display = empty ? 'none' : ''; });
     $('abs-source-note').style.display = empty ? 'none' : '';
     $('abs-source-note').innerHTML = empty ? '' : sourceNote(mode, res);
+    renderVolumeBanner(mode, res); renderGeometryNote(mode, res);
     if (empty) { destroy('grp'); $('abs-p-validation').textContent = ''; return; }
     const { ps, p, groups, stats } = pigmentStats(mode);
     const ratio = p.key.startsWith('ratio:') ? p.key.slice(6) : null;
-    const conf = mode === 'whole' && ratio ? confidence(res, ratio) : null;
-    $('abs-p-validation').textContent = conf ? `Agreement with extracts for ${ratio}: ${conf.label}. ${conf.title}` : '';
+    $('abs-p-validation').innerHTML = mode === 'whole' && ratio ? `<strong>${esc(ratio)}</strong> ${validBadge(mode, res, p.key)} ${esc(validity(res, ratio).title)}` : '';
     const grouped = groups.some(x => x[2]);
         const reps = stats.some(s => s.n > 1);
     $('abs-show-points').disabled = !reps;
@@ -1797,7 +1879,7 @@ const ABS = (() => {
     // tables
     const names = sampleNames(res);
     const m = mode === 'whole' ? methodOf(res) : null;
-    let h = '<thead><tr><th title="Set in the Groups tab">Group</th><th>Sample</th>' + ps.map(x => `<th>${esc(x.label)}${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit) + '</span>' : ''}</th>`).join('') + '<th>QC</th></tr></thead><tbody>';
+    let h = '<thead><tr><th title="Set in the Groups tab">Group</th><th>Sample</th>' + ps.map(x => `<th>${esc(x.label)}${x.unit ? '<br><span class="text-muted font-weight-normal">' + esc(x.unit).replace(', ', ',<br>') + '</span>' : ''}${validBadge(mode, res, x.key, true)}</th>`).join('') + '<th>QC</th></tr></thead><tbody>';
     groups.forEach(([g, ns, isG]) => ns.forEach(n => {
       h += `<tr><td>${isG ? esc(g) : '<span class="text-muted">—</span>'}</td><td>${esc(n)}</td>` + ps.map(x => `<td>${fmt(value(mode, res, n, x.key, m))}</td>`).join('') + `<td class="small">${esc(qcNote(res, n))}</td></tr>`;
     }));
@@ -1977,17 +2059,46 @@ const ABS = (() => {
 
   function isNormalisedView(j) { return j.view.normalise !== 'none' && !j.view.derivative && !j.reference; }
 
-  // confidence of a whole-cell ratio: agreement with extracts for the method shown (library build report)
-  function confidence(res, ratio) {
-    const ref = res.reference || {};
-    const m = methodOf(res);
-    const v = (((ref.validation_by_method || {})[m]) || (m === 'nnls' ? ref.validation : null) || {})[ratio];
-    if (!v) return { label: 'not validated', title: 'No validation against extracts for this reference and method.' };
-    const label = v.r_min >= 0.9 ? 'good' : v.r_min >= 0.5 ? 'moderate' : 'low';
-    const how = v.basis === 'cross-validated' ? 'Cross-validated against extracts (calibrated on one growth phase, tested on the other)'
-      : 'Checked against extracts of the same cultures (in-sample)';
-    const r = v.r_min === v.r_max ? fmt(v.r_min, 2) : `${fmt(v.r_min, 2)}–${fmt(v.r_max, 2)}`;
-    return { label, title: `${methodLabel(m, res)}: ${how}: r = ${r} (n = ${v.n}).` };
+  // validation of a whole-cell ratio: does the comparison with extracts (library build report, leave-one-culture-out)
+  // support it, and was the fit run as in that comparison? The verdict comes from the server (validation_summary)
+  function validity(res, ratio) {
+    const ref = res.reference || {}; const m = methodOf(res); const s = res.settings || {};
+    const v = (((ref.validation_by_method || {})[m]) || {})[ratio];
+    const no = why => ({ ok: false, label: 'not validated', title: why });
+    if (!massBasis(res)) return no('Generic bands give ratios of band areas, which cannot be compared with mass ratios of extracts.');
+    if (!v) return no('This ratio was not compared with extracts for the selected reference spectra.');
+    const ref0 = ref.validated_settings || {};
+    if (!v.loco) return no(`The Gaussian bands were tested only on the data they were derived from (in-sample r = ${fmt(v.r_min, 2)}, n = ${v.n}).`);
+    const l = v.loco; const p100 = x => `${Math.round(100 * x)}%`;
+    const stat = `n = ${l.n} spectra of ${l.n_cultures} cultures, r = ${l.r.toFixed(2)}` + (l.ci ? ` (95% CI ${l.ci.map(x => x.toFixed(2).replace('-', '−')).join(' to ')})` : '') +
+      (isNum(l.median_dev) ? `, deviation from extracts ${p100(l.median_dev)} (median), at most ${p100(l.max_dev)}` : '');
+    const test = `Leave-one-culture-out comparison with extracts of ${ref0.organism || 'the reference strain'}: ${stat}.`;
+    if (!v.validated) return no(test);
+    const diff = [];
+    const same = (k, txt) => { if (JSON.stringify(s[k]) !== JSON.stringify(ref0[k])) diff.push(txt); };
+    same('pigmentation', 'pigments in the organism'); same('baseline', 'scattering baseline'); same('range', 'fit range');
+    same('cell_shape', 'cell-size correction'); same('scattering', 'scattering correction');
+    if (geometry() === 'none') diff.push('no integrating sphere');
+    if (diff.length) return no(`The measurement or fit differs from the validated procedure (${diff.join(', ')}). ${test}`);
+    const adj = adjustedLists(res); const nAdj = new Set([...adj.own, ...adj.manual]).size;
+    return { ok: true, label: 'validated', title: test + ' Not tested in other strains.' + (nAdj ? ` ${nAdj} sample(s) with own settings or manual values are not covered.` : '') };
+  }
+  // badge of a ratio in tables and plot headings (left out of copied tables: tableTSV)
+  function validBadge(mode, res, key, line) {
+    if (mode !== 'whole' || !key.startsWith('ratio:')) return '';
+    const v = validity(res, key.slice(6));
+    return `${line ? '<br class="abs-vbadge">' : ''}<span class="badge abs-vbadge ${v.ok ? 'badge-success' : 'badge-light border'}" title="${esc(v.title)}">${esc(v.label)}</span>`;
+  }
+  // "Car/Chl: validated (...)": Methods text and Info sheet
+  function validityText(res) {
+    return (res.ratio_keys || RATIOS).map(k => `${k}: ${validity(res, k).label}`).join('; ');
+  }
+  function renderGeometryNote(mode) {
+    const el = $('abs-geom-note'); const g = GEOMETRY[geometry()];
+    el.style.display = mode === 'whole' ? '' : 'none'; if (mode !== 'whole') return;
+    el.className = g.warn ? 'alert alert-warning small py-2 mb-2' : 'small text-muted mb-2';
+    el.innerHTML = (g.warn ? '<i class="fa fa-exclamation-triangle mr-1" aria-hidden="true"></i>' : '') + esc(g.text) +
+      (['inside', 'outside'].includes(geometry()) ? ` (${cite('merzlyak2000')})` : '');
   }
 
   // ──────────────────────────────────────────────────────────── publication figures (server, matplotlib)
@@ -2016,7 +2127,7 @@ const ABS = (() => {
       const stats = units.map(([g, ns]) => ({ g, ns, ...groupStats(ns.map(n => value(mode, res, n, p.key))) }));
       return { kind: 'groups', labels: stats.map(s => s.g), means: stats.map(s => s.mean), sds: stats.map(s => s.sd),
         points: $('abs-g-points').checked ? stats.map(s => (s.n > 1 ? s.ns.map(n => value(mode, res, n, p.key)).filter(isNum) : [])) : [],
-        y_label: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}`, colors: units.map(([g]) => groupStyle(mode, g).color) };
+        y_label: axisLabel(p), colors: units.map(([g]) => groupStyle(mode, g).color) };
     }
     if (kind === 'spectra') {
       const j = st.view[mode]; if (!j) throw new Error('Open the Spectra tab first.');
@@ -2031,7 +2142,7 @@ const ABS = (() => {
     const { p, stats } = pigmentStats(mode);
     return { kind: 'groups', labels: stats.map(s => s.g), means: stats.map(s => s.mean), sds: stats.map(s => s.sd),
       points: $('abs-show-points').checked ? stats.map(s => (s.n > 1 ? s.ns.map(n => value(mode, res, n, p.key)).filter(isNum) : [])) : [],
-      y_label: `${p.label}${p.unit ? ' (' + p.unit + ')' : ''}`, color: p.color || '#3b7dd8' };
+      y_label: axisLabel(p), color: p.color || '#3b7dd8' };
   }
 
   async function downloadFigure(btn) {
@@ -2085,7 +2196,10 @@ const ABS = (() => {
         // every mass-specific library uses the in vivo transform modelled on Fuente et al. 2021 (invivo.py)
         massBasis(res) ? 'The in vivo reference spectra were derived from in vitro pigment spectra by a wavelength shift and Gaussian broadening that keep the area of the whole spectrum (mean weight-specific absorption) constant, following Fuente et al. (2021) Photosynth Res 147: 75–90 (doi:10.1007/s11120-020-00799-8); the Chl a Soret band was lowered relative to the red band by a fitted factor in place of an explicit package-effect calculation, and the carotenoid absorption was scaled to agree with extracts.' : '',
         massBasis(res) ? packageText(res, true) : '',
-        massBasis(res) ? 'Pigment amounts are concentrations in µg mL⁻¹ of the measured suspension (1 cm path); ratios are mass ratios.' : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
+        massBasis(res) ? `Ratios are mass ratios. Pigment concentrations (µg mL⁻¹) are uncalibrated estimates, because the in vivo absorption coefficients were not calibrated for the measured strain and conditions; they refer to ${cellBasis(res)}.` : 'Pigment amounts are band areas (absorbance × nm); ratios are area ratios.',
+        massBasis(res) ? `Agreement with pigment extracts of ${((res.reference || {}).validated_settings || {}).organism || 'the reference strain'} (leave-one-culture-out test): ${validityText(res)}.` +
+          (res.ratio_keys || RATIOS).filter(k => validity(res, k).ok).map(k => ` ${k}: ${validity(res, k).title}`).join('') : '',
+        GEOMETRY[geometry()].method,
         groups,
         'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption), built on the cyanospectra library (T. Danišová, https://github.com/teridan28/AI-agents/tree/main).',
       ].filter(Boolean);
@@ -2094,7 +2208,8 @@ const ABS = (() => {
       `Pigments were calculated with: ${res.equation}`,
       res.equation_info ? `Equations: ${res.equation_info.formulas.join('; ')} (${res.equation_info.unit_note}).` : '',
       `Turbidity correction: ${s.turbidity === 'none' ? 'none' : 'absorbance at ' + s.turbidity + ' nm subtracted'}.`,
-      'Culture concentration = extract concentration × dilution × solvent volume / culture volume / path length.',
+      s.chl_correction === 'lauceri2018' && mode === 'pbs' ? 'The absorbances at 620 and 652 nm were corrected for Chl a with the absorbance at 675 nm (Lauceri et al. 2018; derived from extracts of Microcystis, not tested on other strains).' : '',
+      `Culture concentration = extract concentration × dilution × solvent volume / culture volume / path length, with ${volumeInfo(res).text}.`,
       groups,
       'Software: CyanoTools Absorption Spectra & Pigments (https://www.cyano.tools/absorption).',
     ].filter(Boolean);
@@ -2115,6 +2230,7 @@ const ABS = (() => {
   }
   function tableTSV(id) {
     return [...$(id).querySelectorAll('tr')].map(tr => [...tr.children].filter(c => !c.querySelector('button'))
+      .map(c => { const x = c.cloneNode(true); x.querySelectorAll('.abs-vbadge').forEach(b => b.remove()); x.querySelectorAll('br').forEach(b => b.replaceWith(' ')); return x; })
       .map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t')).filter(l => l.trim()).join('\n');
   }
 
@@ -2319,7 +2435,9 @@ const ABS = (() => {
     // Results: one row per sample (× method for whole cells)
     const resCols = [...ID];
     if (whole) resCols.push({ key: 'Method', type: 'text' });
-    else Object.entries(VOL).forEach(([k, [label, unit]]) => resCols.push({ key: k, label, unit }));
+    const volKeys = whole ? ['dilution', 'path_cm'] : Object.keys(VOL);
+    volKeys.forEach(k => resCols.push({ key: k, label: VOL[k][0], unit: VOL[k][1] }));
+    if (!whole) resCols.push({ key: 'assumed', label: 'Assumed values', type: 'text' });
     ps.forEach(p => resCols.push({ key: p.key, label: p.label, unit: p.unit }));
     if (whole) resCols.push({ key: 'rmse', label: 'RMSE' }, { key: 'a500', label: 'Scattering a500' }, { key: 'b', label: 'Scattering exponent b' },
       { key: 'fit_kind', label: 'Fit', type: 'text' });
@@ -2330,12 +2448,14 @@ const ABS = (() => {
       if (whole) {
         const r = res.samples[n][m];
         row.Method = mlabel(m);
+        const cs = cellSettings(n); volKeys.forEach(k => { row[k] = cs[k]; });
         ps.forEach(p => { row[p.key] = r ? value(mode, res, n, p.key, m) : NaN; });
         row.rmse = r ? r.fit.rmse : NaN; row.a500 = r ? r.baseline_params.a500 : NaN; row.b = r ? r.baseline_params.b : NaN;
         row.fit_kind = fitKind(res, n, m);
       } else {
         const s = res.samples[n].settings || {};
-        Object.keys(VOL).forEach(k => { row[k] = s[k]; });
+        volKeys.forEach(k => { row[k] = s[k]; });
+        row.assumed = (res.samples[n].assumed || []).map(k => VOL[k][0]).join(', ') || null;
         ps.forEach(p => { row[p.key] = value(mode, res, n, p.key); });
       }
       row.qc = qcNote(res, n) || null;
@@ -2395,7 +2515,9 @@ const ABS = (() => {
     const s = res.settings || {};
     const info = [['Mode', MODE_LABEL[mode]], ['Files', [...new Set(Object.values(files))].join(', ')], ['Samples', sampleNames(res).length],
       ['Grouping', hasGroups(mode) ? 'assigned by the user (Groups tab); others "Ungrouped"' : 'none (all "Ungrouped")'], ['Blank subtracted', res.blank || 'no']];
-    if (whole) info.push(['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
+    if (whole) info.push(['Ratios compared with extracts', validityText(res)],
+      ...(massBasis(res) ? [['Concentrations (µg/mL)', `uncalibrated estimates; they refer to ${cellBasis(res)}`]] : []),
+      ['Optical geometry', GEOMETRY[geometry()].short], ['Methods', res.methods.map(mlabel).join(', ')], ['Default method', mlabel(methodOf(res))], ['Reference library', `${res.library.name} v${res.library.version}`],
       ['Library units', res.library.units], ['Fit range (nm)', `${s.range[0]}–${s.range[1]}`], ['Scattering baseline', s.baseline], ['Ratio basis', res.ratio_basis],
       ['Cell-size correction', s.cell_shape && s.cell_shape !== 'none' ? `${s.cell_diameter} µm ${s.cell_shape}, Chl a ${s.chl_density} mg mL⁻¹ cell volume (reference: 2 µm Synechocystis)` : 'off'],
       ['Pigments in the organism', (PIGM()[s.pigmentation] || {}).label || s.pigmentation], ['Pigments fitted', (res.pigments_model || []).map(p => LABELS[p] || p).join(', ')],
@@ -2404,7 +2526,8 @@ const ABS = (() => {
       ['Gaussian bands', s.band_mode === 'free' ? pigmBands(s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ') : 'reference-spectrum templates'],
       ['Samples fitted with own settings', adjustedLists(res).own.join(', ') || 'none'],
       ['Samples with manual values', adjustedLists(res).manual.join(', ') || 'none']);
-    else info.push(['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
+    else info.push(['Volumes, dilution, path length', volumeInfo(res).text], ['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
+      ...(mode === 'pbs' ? [['Chl a correction', s.chl_correction === 'lauceri2018' ? 'Lauceri et al. 2018' : 'none']] : []),
       ...(res.equation_info ? [['Equations used', res.equation_info.formulas.join('; ')]] : []));
     return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
   }
@@ -2458,6 +2581,8 @@ const ABS = (() => {
       if (s.cell_diameter) $('abs-cell-diameter').value = s.cell_diameter;
       if (s.chl_density) $('abs-chl-density').value = s.chl_density;
       syncCellInputs();
+      $('abs-geometry').value = s.geometry in GEOMETRY ? s.geometry : 'unknown';
+      $('abs-include-pe').checked = !!s.include_pe; $('abs-chl-corr').value = s.chl_correction || 'none'; syncChlCorr();
       st.bands = s.bands || null; renderBatchBands();
       st.spectra = j.spectra || {}; st.groups = j.groups || {}; st.sampleSettings = j.sample_settings || {};
       st.adjBands = j.adjusted_bands || {}; st.adjSet = j.adjusted_settings || {}; st.manual = j.manual || {};
@@ -2498,6 +2623,9 @@ const ABS = (() => {
     $('abs-fit-stop').addEventListener('click', stopFit);
     $('abs-ref-norm').addEventListener('change', renderReferencePanel);
     $('abs-apply').addEventListener('click', () => rerun());
+    $('abs-include-pe').addEventListener('change', syncChlCorr); syncChlCorr();
+    $('abs-geometry').addEventListener('change', () => { const res = st.results.whole; if (!res || st.mode !== 'whole') return;
+      renderPigments('whole'); if (res.fitted) { renderFit({ preview: true }); renderGroupResults('whole'); } });
     $('abs-fit-all').addEventListener('click', () => fitAll());
     $('abs-band-add').addEventListener('click', () => { const pg = $('abs-band-pigment').value;
       batchBands().push({ pigment: pg, centre: BAND_START[pg], fwhm: 25, optional: false, lock_centre: false, lock_width: false });

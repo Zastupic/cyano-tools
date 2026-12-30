@@ -354,5 +354,402 @@
    },
    "median_r2": 0.9933411158987862
   }
+ },
+ "leave_one_culture_out": {
+  "basis": "leave one culture out: shapes and carotenoid factor refitted without the culture, then predicted",
+  "n_cultures": 11,
+  "n_spectra": 21,
+  "car_factor_range": [
+   0.5136561966664699,
+   0.528385604641868
+  ],
+  "ratios": {
+   "Car/Chl": {
+    "n": 21,
+    "pearson_r": 0.9671592428439604,
+    "median_ratio_wholecell_to_extract": 0.996337197589876,
+    "median_abs_rel_error": 0.05148640101201771,
+    "slope_through_origin": 0.9680572796973845,
+    "r_ci95": [
+     0.9192802751996354,
+     0.9868335859787132
+    ],
+    "max_abs_rel_error": 0.1343931275738388
+   },
+   "APC/PC": {
+    "n": 19,
+    "pearson_r": 0.3824030789931546,
+    "median_ratio_wholecell_to_extract": 1.6845747490755416,
+    "median_abs_rel_error": 0.6845747490755415,
+    "slope_through_origin": 1.5483831650283786,
+    "r_ci95": [
+     -0.08690888489061208,
+     0.7128090294813791
+    ],
+    "max_abs_rel_error": 2.235792829656104
+   },
+   "PC/Chl": {
+    "n": 19,
+    "pearson_r": 0.36379481881879966,
+    "median_ratio_wholecell_to_extract": 0.1259055930186434,
+    "median_abs_rel_error": 0.8740944069813565,
+    "slope_through_origin": 0.11256500675671825,
+    "r_ci95": [
+     -0.10832069760600051,
+     0.7020100056065895
+    ],
+    "max_abs_rel_error": 0.9347644104281272
+   },
+   "PBS/Chl": {
+    "n": 19,
+    "pearson_r": 0.4246443455821045,
+    "median_ratio_wholecell_to_extract": 0.13619190404797601,
+    "median_abs_rel_error": 0.8638080959520239,
+    "slope_through_origin": 0.12334153492128799,
+    "r_ci95": [
+     -0.03663904154813983,
+     0.7367551256059549
+    ],
+    "max_abs_rel_error": 0.9277994500223828
+   }
+  },
+  "points": [
+   {
+    "sample": "HH 1_1",
+    "culture": "HH 1",
+    "whole": {
+     "Car/Chl": 0.39096,
+     "APC/PC": 0.41606,
+     "PC/Chl": 8.8434,
+     "PBS/Chl": 12.523
+    },
+    "extract": {
+     "Car/Chl": 0.45166,
+     "APC/PC": 0.23639,
+     "PC/Chl": 94.852,
+     "PBS/Chl": 117.27
+    }
+   },
+   {
+    "sample": "HH 1_2",
+    "culture": "HH 1",
+    "whole": {
+     "Car/Chl": 0.43306,
+     "APC/PC": 0.36941,
+     "PC/Chl": 7.5421,
+     "PBS/Chl": 10.328
+    },
+    "extract": {
+     "Car/Chl": 0.47024,
+     "APC/PC": 0.28351,
+     "PC/Chl": 68.48,
+     "PBS/Chl": 87.894
+    }
+   },
+   {
+    "sample": "HH 2_1",
+    "culture": "HH 2",
+    "whole": {
+     "Car/Chl": 0.43074,
+     "APC/PC": 0.37976,
+     "PC/Chl": 8.1825,
+     "PBS/Chl": 11.29
+    },
+    "extract": {
+     "Car/Chl": 0.49058,
+     "APC/PC": 0.24663,
+     "PC/Chl": 125.43,
+     "PBS/Chl": 156.37
+    }
+   },
+   {
+    "sample": "HH 2_2",
+    "culture": "HH 2",
+    "whole": {
+     "Car/Chl": 0.44157,
+     "APC/PC": 0.39789,
+     "PC/Chl": 7.1214,
+     "PBS/Chl": 9.9549
+    },
+    "extract": {
+     "Car/Chl": 0.50038,
+     "APC/PC": 0.28979,
+     "PC/Chl": 66.183,
+     "PBS/Chl": 85.362
+    }
+   },
+   {
+    "sample": "HH 3_1",
+    "culture": "HH 3",
+    "whole": {
+     "Car/Chl": 0.42281,
+     "APC/PC": 0.38975,
+     "PC/Chl": 8.4239,
+     "PBS/Chl": 11.707
+    },
+    "extract": {
+     "Car/Chl": 0.46372,
+     "APC/PC": null,
+     "PC/Chl": null,
+     "PBS/Chl": null
+    }
+   },
+   {
+    "sample": "HL 1_1",
+    "culture": "HL 1",
+    "whole": {
+     "Car/Chl": 0.43349,
+     "APC/PC": 0.31869,
+     "PC/Chl": 8.7288,
+     "PBS/Chl": 11.511
+    },
+    "extract": {
+     "Car/Chl": 0.41728,
+     "APC/PC": 0.098489,
+     "PC/Chl": 55.381,
+     "PBS/Chl": 60.836
+    }
+   },
+   {
+    "sample": "HL 1_2",
+    "culture": "HL 1",
+    "whole": {
+     "Car/Chl": 0.59783,
+     "APC/PC": 0.33771,
+     "PC/Chl": 9.4019,
+     "PBS/Chl": 12.577
+    },
+    "extract": {
+     "Car/Chl": 0.57769,
+     "APC/PC": null,
+     "PC/Chl": null,
+     "PBS/Chl": null
+    }
+   },
+   {
+    "sample": "HL 2_1",
+    "culture": "HL 2",
+    "whole": {
+     "Car/Chl": 0.42293,
+     "APC/PC": 0.31911,
+     "PC/Chl": 8.9558,
+     "PBS/Chl": 11.814
+    },
+    "extract": {
+     "Car/Chl": 0.42036,
+     "APC/PC": 0.13518,
+     "PC/Chl": 64.521,
+     "PBS/Chl": 73.243
+    }
+   },
+   {
+    "sample": "HL 2_2",
+    "culture": "HL 2",
+    "whole": {
+     "Car/Chl": 0.54403,
+     "APC/PC": 0.33508,
+     "PC/Chl": 9.13,
+     "PBS/Chl": 12.189
+    },
+    "extract": {
+     "Car/Chl": 0.54603,
+     "APC/PC": 0.1983,
+     "PC/Chl": 79.895,
+     "PBS/Chl": 95.738
+    }
+   },
+   {
+    "sample": "LH 1_1",
+    "culture": "LH 1",
+    "whole": {
+     "Car/Chl": 0.26637,
+     "APC/PC": 0.32224,
+     "PC/Chl": 9.5751,
+     "PBS/Chl": 12.661
+    },
+    "extract": {
+     "Car/Chl": 0.26795,
+     "APC/PC": 0.18979,
+     "PC/Chl": 94.904,
+     "PBS/Chl": 112.92
+    }
+   },
+   {
+    "sample": "LH 1_2",
+    "culture": "LH 1",
+    "whole": {
+     "Car/Chl": 0.22698,
+     "APC/PC": 0.32105,
+     "PC/Chl": 8.8178,
+     "PBS/Chl": 11.649
+    },
+    "extract": {
+     "Car/Chl": 0.23301,
+     "APC/PC": 0.23517,
+     "PC/Chl": 74.737,
+     "PBS/Chl": 92.313
+    }
+   },
+   {
+    "sample": "LH 2_1",
+    "culture": "LH 2",
+    "whole": {
+     "Car/Chl": 0.25688,
+     "APC/PC": 0.34381,
+     "PC/Chl": 10.14,
+     "PBS/Chl": 13.626
+    },
+    "extract": {
+     "Car/Chl": 0.28262,
+     "APC/PC": 0.18484,
+     "PC/Chl": 84.442,
+     "PBS/Chl": 100.05
+    }
+   },
+   {
+    "sample": "LH 2_2",
+    "culture": "LH 2",
+    "whole": {
+     "Car/Chl": 0.23972,
+     "APC/PC": 0.32712,
+     "PC/Chl": 8.6471,
+     "PBS/Chl": 11.476
+    },
+    "extract": {
+     "Car/Chl": 0.23674,
+     "APC/PC": 0.23934,
+     "PC/Chl": 73.778,
+     "PBS/Chl": 91.436
+    }
+   },
+   {
+    "sample": "LH 3_1",
+    "culture": "LH 3",
+    "whole": {
+     "Car/Chl": 0.22494,
+     "APC/PC": 0.31889,
+     "PC/Chl": 10.317,
+     "PBS/Chl": 13.607
+    },
+    "extract": {
+     "Car/Chl": 0.23715,
+     "APC/PC": 0.1893,
+     "PC/Chl": 81.063,
+     "PBS/Chl": 96.408
+    }
+   },
+   {
+    "sample": "LH 3_2",
+    "culture": "LH 3",
+    "whole": {
+     "Car/Chl": 0.22514,
+     "APC/PC": 0.30189,
+     "PC/Chl": 9.1912,
+     "PBS/Chl": 11.966
+    },
+    "extract": {
+     "Car/Chl": 0.22235,
+     "APC/PC": 0.29821,
+     "PC/Chl": 67.996,
+     "PBS/Chl": 88.273
+    }
+   },
+   {
+    "sample": "LL 1_1",
+    "culture": "LL 1",
+    "whole": {
+     "Car/Chl": 0.2864,
+     "APC/PC": 0.32148,
+     "PC/Chl": 8.2489,
+     "PBS/Chl": 10.901
+    },
+    "extract": {
+     "Car/Chl": 0.27066,
+     "APC/PC": 0.19435,
+     "PC/Chl": 57.978,
+     "PBS/Chl": 69.246
+    }
+   },
+   {
+    "sample": "LL 1_2",
+    "culture": "LL 1",
+    "whole": {
+     "Car/Chl": 0.35574,
+     "APC/PC": 0.28176,
+     "PC/Chl": 7.8348,
+     "PBS/Chl": 10.042
+    },
+    "extract": {
+     "Car/Chl": 0.31997,
+     "APC/PC": 0.19723,
+     "PC/Chl": 61.235,
+     "PBS/Chl": 73.313
+    }
+   },
+   {
+    "sample": "LL 2_1",
+    "culture": "LL 2",
+    "whole": {
+     "Car/Chl": 0.25384,
+     "APC/PC": 0.32832,
+     "PC/Chl": 7.8062,
+     "PBS/Chl": 10.369
+    },
+    "extract": {
+     "Car/Chl": 0.2884,
+     "APC/PC": 0.15936,
+     "PC/Chl": 58.473,
+     "PBS/Chl": 67.792
+    }
+   },
+   {
+    "sample": "LL 2_2",
+    "culture": "LL 2",
+    "whole": {
+     "Car/Chl": 0.34609,
+     "APC/PC": 0.3215,
+     "PC/Chl": 7.9352,
+     "PBS/Chl": 10.486
+    },
+    "extract": {
+     "Car/Chl": 0.34253,
+     "APC/PC": 0.21684,
+     "PC/Chl": 63.025,
+     "PBS/Chl": 76.691
+    }
+   },
+   {
+    "sample": "LL 3_1",
+    "culture": "LL 3",
+    "whole": {
+     "Car/Chl": 0.29284,
+     "APC/PC": 0.33781,
+     "PC/Chl": 8.0443,
+     "PBS/Chl": 10.762
+    },
+    "extract": {
+     "Car/Chl": 0.26337,
+     "APC/PC": 0.11732,
+     "PC/Chl": 41.162,
+     "PBS/Chl": 45.991
+    }
+   },
+   {
+    "sample": "LL 3_2",
+    "culture": "LL 3",
+    "whole": {
+     "Car/Chl": 0.35973,
+     "APC/PC": 0.32311,
+     "PC/Chl": 7.9805,
+     "PBS/Chl": 10.559
+    },
+    "extract": {
+     "Car/Chl": 0.35187,
+     "APC/PC": 0.18767,
+     "PC/Chl": 61.393,
+     "PBS/Chl": 72.915
+    }
+   }
+  ]
  }
 }

@@ -9,12 +9,14 @@ def _f(code, severity, message, sample=None, value=None):
 
 
 def run_qc(spectra, saturation=1.5, noise_warn=0.005, min_span=200.0, groups=None, outlier_factor=3.0,
-           chl_peak_range=None) -> list:
+           chl_peak_range=None, high_absorbance=None) -> list:
     """Structured QC findings. ``groups`` maps sample -> replicate group (default: ``group_of``).
 
     chl_peak_range: optional (lo, hi) nm; warns when the Chl a red maximum (searched 640-720 nm) lies
     outside it - a sign of a wavelength-calibration error or a shifted spreadsheet column
-    (in vivo cyanobacteria ~675-682 nm; methanol extracts ~665 nm)."""
+    (in vivo cyanobacteria ~675-682 nm; methanol extracts ~665 nm).
+    high_absorbance: optional limit below ``saturation`` for cell suspensions, whose absorbance stops following
+    the pigment content earlier than that of clear solutions (Solovchenko et al. 2011: above 10 mg/L Chl a in the strong bands)."""
     sp = as_spectra(spectra)
     wl, S = sp["wavelength"], sp["samples"]
     # findings raised while parsing (empty / partial columns) come first
@@ -36,6 +38,10 @@ def run_qc(spectra, saturation=1.5, noise_warn=0.005, min_span=200.0, groups=Non
         if y.max() > saturation:
             out.append(_f("SATURATION", "error", f"{n}: maximum absorbance {y.max():.2f} exceeds {saturation}; "
                           "detector may be saturated, dilute the sample.", n, float(y.max())))
+        elif high_absorbance is not None and y.max() > high_absorbance:
+            out.append(_f("HIGH_ABSORBANCE", "warning", f"{n}: maximum absorbance {y.max():.2f} exceeds "
+                          f"{high_absorbance:g}; the absorbance of a cell suspension may no longer be proportional to "
+                          "its pigment content. Dilute the sample and measure it again.", n, float(y.max())))
         if y.min() < -0.01:
             out.append(_f("NEGATIVE_VALUES", "warning", f"{n}: negative absorbance (min {y.min():.3f}); "
                           "check the blank.", n, float(y.min())))

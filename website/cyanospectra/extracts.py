@@ -62,6 +62,18 @@ PBS_EQUATIONS = {BENNETT_BOGORAD_1973["id"]: BENNETT_BOGORAD_1973}
 DEFAULT_EQUATION = {"chl_car": ZAVREL_2015_METHANOL["id"], "pbs": BENNETT_BOGORAD_1973["id"]}
 DEFAULT_SATURATION = 1.5
 
+# Chl a in aqueous extracts: absorbances corrected before the phycobiliprotein equations are applied
+# (Lauceri et al. 2018, J Appl Phycol; Microcystis in phosphate buffer; PC read at 620 nm instead of 615 nm)
+LAUCERI_2018 = {
+    "id": "lauceri2018", "pc": 620.0, "apc": 652.0, "chl": 675.0,
+    "pc_a": 1.012, "pc_b": 0.215, "apc_a": 1.038, "apc_b": 0.256,
+    "short": "Lauceri et al. 2018",
+}
+CHL_CORRECTIONS = ("none", LAUCERI_2018["id"])
+# A680/A615 of an aqueous extract above this value: Chl a (example data: 0.03-0.09 in clean extracts, 0.29-0.61 in
+# extracts of dense cultures with a visible Chl a band)
+CHL_CONTAMINATION_RATIO = 0.2
+
 
 # --------------------------------------------------------------------------- equation text
 def _n(v: float) -> str:
@@ -69,7 +81,7 @@ def _n(v: float) -> str:
 
 
 def equation_info(kind: str, equation: str | None = None, turbidity_nm: float | None = 720.0,
-                  include_pe: bool = False) -> dict:
+                  include_pe: bool = False, chl_correction: str = "none") -> dict:
     """The equations as displayed text, written from the coefficients above (so the page and the
     numbers cannot diverge), with the citation and its DOI.
 
@@ -91,11 +103,20 @@ def equation_info(kind: str, equation: str | None = None, turbidity_nm: float | 
             turb = "no turbidity correction"
     else:
         w_pc, w_apc, w_pe = (f"{eq['wavelengths'][k]:.0f}" for k in ("pc", "apc", "pe"))
+        L = LAUCERI_2018
+        corrected = chl_correction == L["id"]
+        if corrected:
+            w_pc, w_apc = f"{L['pc']:.0f}*", f"{L['apc']:.0f}*"
         formulas = [f"PC = (A{w_pc} − {_n(eq['pc_A652'])} A{w_apc}) / {_n(eq['pc_div'])}",
                     f"APC = (A{w_apc} − {_n(eq['apc_A615'])} A{w_pc}) / {_n(eq['apc_div'])}"]
         if include_pe:
             formulas.append(f"PE = (A{w_pe} − {_n(eq['pe_pc'])} PC − {_n(eq['pe_apc'])} APC) / {_n(eq['pe_div'])}")
+        if corrected:
+            formulas += [f"A{w_pc} = {_n(L['pc_a'])} A{L['pc']:.0f} − {_n(L['pc_b'])} A{L['chl']:.0f}",
+                         f"A{w_apc} = {_n(L['apc_a'])} A{L['apc']:.0f} − {_n(L['apc_b'])} A{L['chl']:.0f}"]
         turb = f"{t} subtracted from each absorbance for turbidity" if t else "no turbidity correction"
+        if corrected:
+            turb += f"; absorbances corrected for Chl a ({L['short']})"
     unit_note = f"{eq['unit']} of extract, 1 cm path" + ("" if eq["unit"] == "µg mL⁻¹" else "; results shown in µg mL⁻¹")
     return {"citation": eq["citation"], "short": eq["short"], "doi": eq["doi"], "unit": eq["unit"],
             "unit_note": unit_note, "formulas": formulas, "turbidity": turb}
@@ -193,8 +214,15 @@ def chl_car(wl, y, equation: str = "zavrel2015_methanol", turbidity_nm: float | 
 
 # --------------------------------------------------------------------------- phycobiliproteins
 def phycobiliproteins(wl, y, equation: str = "bennett_bogorad_1973", turbidity_nm: float | None = 720.0,
-                      include_pe: bool = False, saturation: float = DEFAULT_SATURATION, name=None) -> dict:
-    """PC, APC (and optionally PE) in ug/mL extract (1 cm) from one aqueous extract spectrum."""
+                      include_pe: bool = False, saturation: float = DEFAULT_SATURATION, name=None,
+                      chl_correction: str = "none") -> dict:
+    """PC, APC (and optionally PE) in ug/mL extract (1 cm) from one aqueous extract spectrum.
+
+    chl_correction 'lauceri2018': A620 and A652 corrected for Chl a with A675 (not defined for PE)."""
+    if chl_correction not in CHL_CORRECTIONS:
+        raise ValueError(f"unknown Chl a correction {chl_correction!r}")
+    if include_pe and chl_correction != "none":
+        raise ValueError("the Chl a correction is not defined for extracts with phycoerythrin")
     eq = PBS_EQUATIONS[equation]
     t = _at(wl, y, turbidity_nm) if turbidity_nm else 0.0
     a615 = _at(wl, y, eq["wavelengths"]["pc"]) - t
@@ -204,9 +232,22 @@ def phycobiliproteins(wl, y, equation: str = "bennett_bogorad_1973", turbidity_n
         flags.append(_flag("WAVELENGTH_MISSING", "error", f"{name}: spectrum must cover 615-"
                            f"{max(652, turbidity_nm or 0):.0f} nm.", name))
         return {"PC": NAN, "APC": NAN, "PBS": NAN, "APC/PC": NAN, "flags": flags, "absorbance": {}}
-    pc = 1000.0 * (eq["pc_A615"] * a615 + eq["pc_A652"] * a652) / eq["pc_div"]
-    apc = 1000.0 * (eq["apc_A652"] * a652 + eq["apc_A615"] * a615) / eq["apc_div"]
+    x_pc, x_apc = a615, a652
+    a680 = _at(wl, y, 680.0) - t
+    chl_ratio = a680 / a615 if a615 > 0 else NAN
+    if chl_correction == LAUCERI_2018["id"]:
+        L = LAUCERI_2018
+        a620, a675 = _at(wl, y, L["pc"]) - t, _at(wl, y, L["chl"]) - t
+        x_pc, x_apc = L["pc_a"] * a620 - L["pc_b"] * a675, L["apc_a"] * a652 - L["apc_b"] * a675
+    pc = 1000.0 * (eq["pc_A615"] * x_pc + eq["pc_A652"] * x_apc) / eq["pc_div"]
+    apc = 1000.0 * (eq["apc_A652"] * x_apc + eq["apc_A615"] * x_pc) / eq["apc_div"]
     out = {"PC": pc, "APC": apc}
+    if math.isfinite(chl_ratio) and chl_ratio > CHL_CONTAMINATION_RATIO:
+        flags.append(_flag("CHL_IN_EXTRACT", "warning", f"{name}: A680/A615 = {chl_ratio:.2f}, above "
+                           f"{CHL_CONTAMINATION_RATIO:g}: the extract contains Chl a, " +
+                           ("which was corrected with the equations of " + LAUCERI_2018["short"] + "."
+                            if chl_correction != "none" else "so PC and especially APC are overestimated."),
+                           name, chl_ratio))
     pe = 0.0
     if include_pe:
         a562 = _at(wl, y, eq["wavelengths"]["pe"]) - t
@@ -214,6 +255,7 @@ def phycobiliproteins(wl, y, equation: str = "bennett_bogorad_1973", turbidity_n
         out["PE"] = pe
     out["PBS"] = pc + apc + (pe if include_pe and math.isfinite(pe) else 0.0)
     out["APC/PC"] = _ratio(apc, pc)
+    out["A680/A615"] = chl_ratio
     peak = max(a615 + t, a652 + t)
     if peak > saturation:
         flags.append(_flag("SATURATION", "warning", f"{name}: absorbance {peak:.2f} above {saturation}; "
@@ -231,11 +273,12 @@ def phycobiliproteins(wl, y, equation: str = "bennett_bogorad_1973", turbidity_n
 # --------------------------------------------------------------------------- batch
 def analyze_extracts(spectra: dict, kind: str, equation: str | None = None, turbidity_nm: float | None = 720.0,
                      include_pe: bool = False, saturation: float = DEFAULT_SATURATION,
-                     sample_settings: dict | None = None) -> dict:
+                     sample_settings: dict | None = None, chl_correction: str = "none") -> dict:
     """All samples of an extract file.
 
     kind: 'chl_car' or 'pbs'. sample_settings: {name: {dilution, solvent_ml, culture_ml, path_cm}};
     the dilution defaults to spectra['metadata'][name]['dilution'] (parsed from the file) or 1.
+    'assumed' lists the settings of a sample that were neither entered nor read from the file (value 1).
     Returns {'samples': {name: {..extract.., 'culture': {..ug/mL culture..}, 'settings': {..}}}, 'flags': [..]}.
     """
     wl = np.asarray(spectra["wavelength"], float)
@@ -247,16 +290,20 @@ def analyze_extracts(spectra: dict, kind: str, equation: str | None = None, turb
             r = chl_car(wl, y, equation or "zavrel2015_methanol", turbidity_nm, saturation, name)
             keys = ("Chl a", "Car")
         elif kind == "pbs":
-            r = phycobiliproteins(wl, y, equation or "bennett_bogorad_1973", turbidity_nm, include_pe, saturation, name)
+            r = phycobiliproteins(wl, y, equation or "bennett_bogorad_1973", turbidity_nm, include_pe, saturation, name,
+                                  chl_correction)
             keys = ("PC", "APC", "PE", "PBS")
         else:
             raise ValueError("kind must be 'chl_car' or 'pbs'")
-        s = {"dilution": float((meta.get(name) or {}).get("dilution") or 1.0), "solvent_ml": 1.0,
-             "culture_ml": 1.0, "path_cm": 1.0, **(settings.get(name) or {})}
+        given = dict(settings.get(name) or {})
+        if (meta.get(name) or {}).get("dilution"):
+            given.setdefault("dilution", float(meta[name]["dilution"]))
+        s = {"dilution": 1.0, "solvent_ml": 1.0, "culture_ml": 1.0, "path_cm": 1.0, **given}
         r["settings"] = s
+        r["assumed"] = [k for k in s if k not in given]
         r["culture"] = {k: to_culture(r[k], s["dilution"], s["solvent_ml"], s["culture_ml"], s["path_cm"])
                         for k in keys if k in r}
         flags += r.pop("flags")
         out[name] = r
-    info = equation_info(kind, equation, turbidity_nm, include_pe)
+    info = equation_info(kind, equation, turbidity_nm, include_pe, chl_correction)
     return {"kind": kind, "samples": out, "flags": flags, "equation": info["citation"], "equation_info": info}

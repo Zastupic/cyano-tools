@@ -53,6 +53,12 @@ This copy is maintained independently of the original repository (developer deci
 - `analyze(payload)` accepts `grouping: {"mode": ...}`; the result carries `groups`.
 
 ## QC
+- `run_qc(..., high_absorbance=None)`: `HIGH_ABSORBANCE` warning between this limit and `saturation`
+  (cell suspensions: 1.0; extracts do not use it).
+- `extracts.phycobiliproteins(..., chl_correction="none")`: optional Chl a correction (Lauceri et al. 2018),
+  `CHL_IN_EXTRACT` warning when A680/A615 > 0.2, `A680/A615` in the result; `analyze_extracts` lists per sample the
+  settings that were `assumed`.
+- `build_reference --loco`: leave-one-culture-out test with Fisher 95% CI, stored in the validation report.
 - `run_qc(..., chl_peak_range=None)`: `PEAK_POSITION` warning when the Chl a red maximum lies
   outside the given range (wavelength shift or misaligned column). Off by default.
 - Parse findings are included.

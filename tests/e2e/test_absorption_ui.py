@@ -1092,3 +1092,129 @@ def test_cell_size_correction_control(abs_page):
     page.wait_for_selector("#abs-methods-modal.show", timeout=5000)
     assert "package effect of 4 µm filaments" in page.locator("#abs-methods-text").input_value()
     no_errors(page)
+
+
+# ---------------------------------------------------------------- audit items 8-19 (developer 2026-12-30)
+def test_ratios_first_with_validation_status(abs_page):
+    """Whole cells: ratios before concentrations, each with its validation status; the concentrations are named
+    uncalibrated estimates. The status follows the fit settings and the measurement geometry."""
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    opts = page.locator("#abs-param option").all_text_contents()
+    assert opts[0].startswith("Car/Chl") and sum("uncalibrated estimate" in o for o in opts) == 4
+    assert page.locator("#abs-param").input_value() == "ratio:Car/Chl"
+    badges = "[...document.querySelectorAll('#abs-result-table thead .abs-vbadge.badge')].map(b => b.textContent)"
+    assert page.evaluate(badges) == ["validated", "not validated", "not validated", "not validated"]
+    note = page.locator("#abs-p-validation").text_content()
+    assert "r = 0.97 (95% CI 0.92 to 0.99)" in note and "11 cultures" in note
+    assert "uncalibrated estimates" in page.locator("#abs-units-note").text_content()
+    # no sphere: warning, the validation does not apply; no number changes
+    before = page.locator("#abs-result-table tbody").text_content()
+    page.select_option("#abs-geometry", "none")
+    assert "without an integrating sphere" in page.locator("#abs-geom-note").text_content()
+    assert page.evaluate(badges)[0] == "not validated" and "no integrating sphere" in page.locator("#abs-p-validation").text_content()
+    assert page.locator("#abs-result-table tbody").text_content() == before
+    page.select_option("#abs-geometry", "outside")
+    assert page.evaluate(badges)[0] == "validated"
+    # another scattering model than in the validation
+    page.evaluate("() => { ABS._state.results.whole.settings.baseline = 'offset'; document.getElementById('abs-geometry').dispatchEvent(new Event('change')); }")
+    assert page.evaluate(badges)[0] == "not validated" and "scattering baseline" in page.locator("#abs-p-validation").text_content()
+    # the badge is not part of a copied table
+    page.evaluate("() => { window._tsv = null; navigator.clipboard.writeText = t => { window._tsv = t; return Promise.resolve(); }; }")
+    page.locator(".abs-copy[data-table='abs-result-table']").click()
+    page.wait_for_function("window._tsv !== null", timeout=5000)
+    assert "validated" not in page.evaluate("window._tsv") and "Car/Chl" in page.evaluate("window._tsv")
+    assert "Chl a µg mL⁻¹, uncalibrated estimate" in page.evaluate("window._tsv")
+    page.select_option("#abs-param", "conc:Chl")                            # long unit on a second line of the axis title
+    assert page.evaluate("ABS._state.charts.grp.options.scales.y.title.text") == ["Chl a", "(µg mL⁻¹, uncalibrated estimate)"]
+    no_errors(page)
+
+
+def test_gaussian_ratios_are_not_validated(abs_page):
+    page = abs_page
+    load_example(page)
+    page.evaluate("document.querySelector('#abs-method-btns .btn[data-method=gaussian]').click()")
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    assert page.evaluate("[...document.querySelectorAll('#abs-result-table thead .abs-vbadge.badge')].every(b => b.textContent === 'not validated')")
+    assert "data they were derived from" in page.locator("#abs-p-validation").text_content()
+
+
+def test_whole_cell_dilution_scales_concentrations_only(abs_page, tmp_path):
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    head = page.locator("#abs-sample-table thead").text_content()
+    assert "Dilution" in head and "Path" in head and "Solvent" not in head
+    open_tab(page, "tab-pigments")
+    col = """k => { const h = [...document.querySelectorAll('#abs-result-table thead th')].findIndex(t => t.textContent.startsWith(k));
+        return [...document.querySelectorAll('#abs-result-table tbody tr')].map(r => parseFloat(r.children[h].textContent)); }"""
+    chl0, car0 = page.evaluate(col, "Chl a"), page.evaluate(col, "Car/Chl")
+    calls = []
+    page.on("request", lambda r: calls.append(r.url) if "absorption_fit" in r.url or "absorption_analyze" in r.url else None)
+    open_tab(page, "tab-data")
+    for k, v in (("dilution", "10"), ("path_cm", "2")):
+        page.locator(f".abs-ss-all[data-k='{k}']").fill(v)
+        page.locator(f".abs-ss-all[data-k='{k}']").dispatch_event("change")
+    page.wait_for_function("document.getElementById('abs-units-note').textContent.includes('refer to the culture')", timeout=5000)
+    chl1, car1 = page.evaluate(col, "Chl a"), page.evaluate(col, "Car/Chl")
+    assert car1 == car0 and all(abs(b / a - 5) < 0.01 for a, b in zip(chl0, chl1) if a > 0)
+    assert not calls                                                        # no new fit
+    # export: factors per sample, basis of the concentrations, status of the ratios
+    page.select_option("#abs-geometry", "none")
+    open_tab(page, "tab-export")
+    with page.expect_download(timeout=90000) as d:
+        page.locator("#abs-dl-xlsx").click()
+    f = tmp_path / "w.xlsx"; d.value.save_as(f)
+    wb = openpyxl.load_workbook(f, data_only=True)
+    info = " ".join(str(c) for row in wb["Info"].iter_rows(values_only=True) for c in row if c is not None)
+    assert "Car/Chl: not validated" in info and "no integrating sphere" in info and "uncalibrated estimates; they refer to the culture" in info
+    cells = [[c for c in row] for row in wb["Results"].iter_rows(values_only=True)]
+    h = next(r for r in cells if "Sample" in r)
+    row = cells[cells.index(h) + 1]
+    assert row[h.index("Dilution")] == 10 and row[h.index("Path length (cm)")] == 2
+    assert "Chl a (µg mL⁻¹, uncalibrated estimate)" in h and h.index("Car/Chl (µg µg⁻¹)") < h.index("Chl a (µg mL⁻¹, uncalibrated estimate)")
+    meth = " ".join(str(c) for r in wb["Methods"].iter_rows(values_only=True) for c in r if c is not None)
+    assert "without an integrating sphere" in meth and "uncalibrated estimates" in meth
+    no_errors(page)
+
+
+def test_assumed_volumes_banner(abs_page):
+    page = abs_page
+    load_example(page, "chl_car")
+    open_tab(page, "tab-pigments")
+    b = page.locator("#abs-vol-banner")
+    assert "alert-warning" in b.get_attribute("class") and "culture volume 1 mL (assumed)" in b.text_content()
+    assert not page.locator("#abs-geom-note").is_visible() and not page.locator("#abs-geometry").is_visible()
+    b.locator("a.abs-goto").click()
+    page.wait_for_selector("#tab-data.active", timeout=5000)
+    page.locator(".abs-ss-all[data-k='culture_ml']").fill("2")
+    page.locator(".abs-ss-all[data-k='culture_ml']").dispatch_event("change")
+    page.locator("#abs-rerun").click()
+    page.wait_for_function("document.getElementById('abs-vol-banner').textContent.includes('culture volume 2 mL,')", timeout=20000)
+    open_tab(page, "tab-pigments")
+    page.locator("#abs-vol-confirm").click()
+    page.wait_for_function("!document.getElementById('abs-vol-banner').textContent.includes('assumed')", timeout=20000)
+    assert "alert-warning" not in b.get_attribute("class")
+    assert page.evaluate("ABS.buildExportSpec('chl_car').sheets[0].rows.every(r => r.assumed === null && r.culture_ml === 2)")
+    no_errors(page)
+
+
+def test_chlorophyll_correction_control(abs_page):
+    page = abs_page
+    load_example(page, "pbs")
+    page.locator("#abs-fit-toggle").click()
+    page.wait_for_selector("#abs-chl-corr", state="visible", timeout=5000)
+    page.select_option("#abs-chl-corr", "lauceri2018")
+    page.locator("#abs-apply").click()
+    page.wait_for_function("ABS._state.results.pbs.settings.chl_correction === 'lauceri2018'", timeout=20000)
+    open_tab(page, "tab-pigments")
+    assert "0.215 A675" in page.locator("#abs-units-note").text_content()
+    page.locator("label[for='abs-include-pe']").click()
+    assert page.locator("#abs-chl-corr").is_disabled()
+    page.locator("#abs-apply").click()
+    page.wait_for_function("ABS._state.results.pbs.settings.include_pe === true", timeout=20000)
+    assert page.evaluate("ABS._state.results.pbs.settings.chl_correction") == "none"
+    no_errors(page)

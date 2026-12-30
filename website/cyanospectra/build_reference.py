@@ -303,6 +303,7 @@ def run(write=True, seed=0, maxiter=60) -> dict:
         _cache.pop("synechocystis", None)
         extend(write=True)              # re-add the approximate extras on top of the new calibration
         calibration_points(write=True)  # the per-sample points of the page's calibration plots
+        leave_one_culture_out(write=True)
     return report
 
 
@@ -340,6 +341,71 @@ def evaluate_methods(write=True) -> dict:
     if write and REPORT_PATH.is_file():
         rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
         rep["method_check"] = out
+        REPORT_PATH.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    return out
+
+
+def fisher_ci(r: float, n: int, z: float = 1.96) -> list | None:
+    """95 % confidence interval of a Pearson r (Fisher transformation; assumes n independent points)."""
+    if n < 4 or not np.isfinite(r) or abs(r) >= 1:
+        return None
+    return [float(np.tanh(np.arctanh(r) + s * z / np.sqrt(n - 3))) for s in (-1, 1)]
+
+
+def culture(name: str) -> str:
+    """'HL 1_2' -> 'HL 1': the culture; its growth phases are not independent samples."""
+    return name.rsplit("_", 1)[0]
+
+
+def _loco_one(args):
+    """Refit the shape parameters without one culture (from the shipped values), then fit that culture."""
+    left, wl, S, ext, start = args
+    train = {n: y for n, y in S.items() if culture(n) != left}
+    test = {n: y for n, y in S.items() if culture(n) == left}
+    keys = invivo.PARAM_NAMES
+    f = objective_factory(wl[::3], {n: y[::3] for n, y in train.items()})
+    res = minimize(f, [start[k] for k in keys], method="Powell", bounds=[invivo.PARAM_BOUNDS[k] for k in keys],
+                   options={"maxfev": 350, "xtol": 1e-2, "ftol": 1e-6})
+    params = dict(zip(keys, map(float, res.x)))
+    amp = amplitude_factors(_fit_all(make_library(params), wl, train), ext)
+    fits = _fit_all(make_library(params, amplitude=amp), wl, test)
+    return left, amp, {n: ft["ratios"] for n, ft in fits.items()}
+
+
+def loco_stats(points: list) -> dict:
+    """{ratio: agreement + 95 % CI of r + largest deviation} of the leave-one-culture-out points."""
+    out = {}
+    for r in RATIOS:
+        pairs = [(p["whole"].get(r), p["extract"].get(r)) for p in points]
+        st = agreement(pairs)
+        if st:
+            dev = [abs(a / b - 1.0) for a, b in pairs if a is not None and b]
+            out[r] = {**st, "r_ci95": fisher_ci(st["pearson_r"], st["n"]), "max_abs_rel_error": float(max(dev))}
+    return out
+
+
+def leave_one_culture_out(write=True, workers=4) -> dict:
+    """Stricter test than the two growth-phase folds, which share their cultures: the shape parameters and the
+    carotenoid factor are refitted without one whole culture, which is then predicted; repeated for every culture.
+    Stored in the report under 'leave_one_culture_out'."""
+    from concurrent.futures import ProcessPoolExecutor
+    d = load_dataset()
+    ext = d["extract_ratios"]
+    S = {n: y for n, y in d["samples"].items() if phase(n) in ("1", "2") and n in ext}
+    rep = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+    names = sorted({culture(n) for n in S})
+    jobs = [(c, d["wl"], S, ext, rep["final"]["params"]) for c in names]
+    points, car = [], []
+    with ProcessPoolExecutor(workers) as ex:
+        for left, amp, ratios in ex.map(_loco_one, jobs):
+            car.append(amp.get("Car"))
+            points += [{"sample": n, "culture": left, "whole": {r: _sig(q.get(r)) for r in RATIOS},
+                        "extract": {r: _sig(ext[n].get(r, np.nan)) for r in RATIOS}} for n, q in ratios.items()]
+    out = {"basis": "leave one culture out: shapes and carotenoid factor refitted without the culture, then predicted",
+           "n_cultures": len(names), "n_spectra": len(points), "car_factor_range": [min(car), max(car)],
+           "ratios": loco_stats(points), "points": points}
+    if write:
+        rep["leave_one_culture_out"] = out
         REPORT_PATH.write_text(json.dumps(rep, indent=1), encoding="utf-8")
     return out
 
@@ -404,6 +470,8 @@ def main(argv=None):
                     help="fit the Clementson & Wojtasiewicz cultures and compare with HPLC (writes the .report.json)")
     ap.add_argument("--points", action="store_true",
                     help="write the per-sample calibration points (page plots) from the shipped validation report")
+    ap.add_argument("--loco", action="store_true",
+                    help="leave-one-culture-out test of the reference spectra (adds it to the validation report)")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--maxiter", type=int, default=60)
     a = ap.parse_args(argv)
@@ -418,6 +486,8 @@ def main(argv=None):
         rep = extend(write=not a.no_write)
     elif a.points:
         rep = {k: v for k, v in calibration_points(write=not a.no_write).items() if k != "points"}
+    elif a.loco:
+        rep = {k: v for k, v in leave_one_culture_out(write=not a.no_write).items() if k != "points"}
     elif a.methods:
         rep = evaluate_methods(write=not a.no_write)
     else:
