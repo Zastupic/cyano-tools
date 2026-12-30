@@ -1009,7 +1009,7 @@ def test_calibration_plots(abs_page):
     # the HPLC statistic stays that of the 22 independent cultures; Synechocystis is reported separately
     stats = page.locator("#abs-cal-grid .abs-cal-card .s").first.text_content()
     assert "n = 22" in stats and "n = 11" in stats
-    assert "relative deviation 17% (median of absolute values), from −26% to +141%" in stats and "×" not in stats        # errors in percent
+    assert "relative deviation 18% (median of absolute values), from −26% to +140%" in stats and "×" not in stats        # errors in percent
     with page.expect_download() as dl:
         page.locator("#abs-cal-csv").click()
     lines = open(dl.value.path(), encoding="utf-8").read().splitlines()
@@ -1108,7 +1108,7 @@ def test_ratios_first_with_validation_status(abs_page):
     badges = "[...document.querySelectorAll('#abs-result-table thead .abs-vbadge.badge')].map(b => b.textContent)"
     assert page.evaluate(badges) == ["validated", "not validated", "not validated", "not validated"]
     note = page.locator("#abs-p-validation").text_content()
-    assert "r = 0.97 (95% CI 0.92 to 0.99)" in note and "11 cultures" in note
+    assert "r = 0.97 (95% CI 0.93 to 0.99)" in note and "11 cultures" in note
     assert "uncalibrated estimates" in page.locator("#abs-units-note").text_content()
     # no sphere: warning, the validation does not apply; no number changes
     before = page.locator("#abs-result-table tbody").text_content()

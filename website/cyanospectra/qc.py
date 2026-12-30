@@ -14,7 +14,7 @@ RESIDUAL_REGION = (600.0, 700.0)
 
 def residual_misfit(wl, observed, residual, window=9) -> float:
     """Systematic misfit at 600-700 nm: RMS of the smoothed residual, random noise subtracted, relative to the signal
-    range there. Reference-spectra fit with a power-law background, 32 Synechocystis spectra: at most 0.041 (also with
+    range there. Reference-spectra fit with a power-law background, 32 Synechocystis spectra: at most 0.041 (0.048 with
     6x noise added), without APC in the model at least 0.077, 20 algae fitted as cyanobacteria at least 0.064.
     Not usable with the algal libraries: correct choices give 0.08-0.31, their reference spectra are approximate."""
     wl = np.asarray(wl, float)

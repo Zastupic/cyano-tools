@@ -47,11 +47,12 @@ FIT_RANGE = (400.0, 750.0)
 # (1.74 vs 0.88), so APC keeps the Bennett & Bogorad anchor (see docs/absorption_spectra.md).
 AMPLITUDE_RATIOS = {"Car": "Car/Chl"}
 REPORT_PATH = LIBRARIES["synechocystis"].with_suffix(".validation.json")
-VERSION = "2.0.0"
+# 2.0.0 / 2.1.0: scattering exponent in steps of 0.25; 2.2.0 / 2.3.0 (2026-12-30): searched to 0.01, same data and settings
+VERSION = "2.2.0"
 CHL_PEAK_RANGE = (670.0, 690.0)
 # pigments the calibration fits (PE and Chl b are approximate extras, see extend())
 CAL_PIGMENTS = ("Chl", "Car", "PC", "APC")
-EXTRA_VERSION = "2.1.0"
+EXTRA_VERSION = "2.3.0"
 PE_SOURCE = ("C-phycoerythrin (approximate): Gaussian band at 565 nm, FWHM 40 nm (540 nm shoulder not modelled), "
              "height = Bennett & Bogorad 1973 PE coefficient at 562 nm, 9.62 (mg/mL)^-1 cm^-1 "
              "(doi:10.1083/jcb.58.2.419); in vivo with the calibrated phycobiliprotein shift/broadening. "

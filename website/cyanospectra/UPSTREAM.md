@@ -136,6 +136,10 @@ This copy is maintained independently of the original repository (developer deci
   `build_reference --intervals` writes the summary to the validation report. `analyze()` itself is unchanged.
   `fisher_ci` moved from `build_reference` to `uncertainty` (also used by the calibration on own extracts of the web page).
 
+- 2026-12-30 `deconvolution.B_STEPS`: the exponent of the power-law background is searched to 0.01 (was steps of 0.25),
+  equal to a full grid. All libraries rebuilt with it, same data and settings: *Synechocystis* and green 2.3.0 (2.2.0 before
+  `--extend`), algal libraries 1.1.0.
+
 ## Data files (provenance)
 | File | Source | Licence |
 |---|---|---|

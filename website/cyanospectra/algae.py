@@ -44,7 +44,7 @@ from .reference import ReferenceLibrary, LIBRARIES, get_library, MASS_SPECIFIC
 
 DATA_DIR = Path(__file__).parent / "data"
 FINE, TABLE = invivo.FINE, invivo.TABLE
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CW_PATH = DATA_DIR / "validation_cw2019b.json"
 CW_REPORT_PATH = DATA_DIR / "validation_cw2019b.report.json"
 

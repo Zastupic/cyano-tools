@@ -49,8 +49,8 @@ def estimate_uncertainty(deconvolver, wl, y, result, method="bootstrap", n=50, s
 FIT_B = np.arange(0.5, 4.0001, 0.1)
 FIT_BLOCK_NM = 25.0      # residuals are correlated between neighbouring wavelengths: resampled in blocks of this length
 # Without a factor, nominal 95% ranges held the true value in only 70-90% of simulated spectra (few independent residuals).
-# With 1.7: 95-99% (white noise, resampled real residuals, background with a constant, AR(1) 0.85) and 91-94% for
-# strongly correlated noise (AR(1) 0.93); 300 simulated Synechocystis spectra per scenario.
+# With 1.7: 97-100% (white noise, resampled real residuals, background with a constant, AR(1) 0.85) and 93-97% for
+# strongly correlated noise (AR(1) 0.93); 300 simulated Synechocystis spectra per scenario (library 2.3.0).
 FIT_WIDEN = 1.7
 
 

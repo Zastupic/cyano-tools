@@ -1084,7 +1084,7 @@ def test_page_explains_how_to_interpret_the_results(client):
     x = [p["ratios_extract"]["Car/Chl"] for p in pts]
     simple = np.corrcoef([at(D["samples"][p["sample"]], 490) / at(D["samples"][p["sample"]], 678) for p in pts], x)[0, 1]
     fit = np.corrcoef([p["ratios_whole"]["Car/Chl"] for p in pts], x)[0, 1]
-    assert abs(simple - 0.96) < 0.01 and abs(fit - 0.96) < 0.01 and "r = 0.96 for both" in text
+    assert f"(r = {simple:.2f} for A490/A678, r = {fit:.2f} for the fit)" in text, (simple, fit)
     # constant background instead of the power law: Chl a +14%, PC +11%, APC about -50%
     lib = A.cs.get_library("synechocystis"); pig = ["Chl", "Car", "PC", "APC"]
     def conc(baseline):
@@ -1295,7 +1295,7 @@ def test_validation_status_follows_from_the_leave_one_culture_out_test(client):
     rows = [[re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td>(.*?)</td>", r, re.S)] for r in tab.split("<tr>")[2:]]
     assert {r[0]: r[4] for r in rows} == {k: "validated" if x["validated"] else "not validated" for k, x in v.items()}
     car = next(r for r in rows if r[0] == "Car/Chl")
-    assert car[1:4] == ["21", "0.97 (0.92 to 0.99)", "5%, 13%"]
+    assert car[1:4] == ["21", "0.97 (0.93 to 0.99)", "3%, 14%"]     # library 2.3.0 (was 0.92, 5%, 13%)
 
 
 def test_whole_cells_warn_above_one_extracts_do_not(client):
@@ -1551,3 +1551,33 @@ def test_calibration_of_the_example_agrees_with_the_validation(client, results):
 def test_calibration_with_malformed_input(client, conc):
     r = client.post("/api/absorption_validate", json={"whole": {"a": {"Car/Chl": 0.3}}, "conc": conc, "groups": ["x"], "chl_car": {"a": 1}, "pbs": 5})
     assert r.status_code in (200, 400)
+
+
+# ---------------------------------------------------------------- scattering exponent (audit item 20)
+def test_scattering_exponent_equals_a_full_search_in_steps_of_001():
+    """The staged search finds the exponent, concentrations and residual of the full grid, on every example spectrum."""
+    from scipy.optimize import nnls
+    from website.cyanospectra import build_reference as B
+    d = B.load_dataset()
+    wl, pigs = d["wl"], list(B.CAL_PIGMENTS)
+    lib = A.cs.get_library("synechocystis")
+    dec = A.cs.NNLSDeconvolver(library=lib, pigments=pigs, baseline="power_law", select_model=False)
+    M = lib.matrix(wl, pigs, dec.ids)
+    grid = np.arange(0.5, 4.0001, 0.01)
+    for n in list(d["samples"])[::4]:
+        y = d["samples"][n]
+        full = [nnls(np.column_stack([M, (wl / 500.0) ** -b]), y) for b in grid]
+        i = int(np.argmin([rn for _, rn in full]))
+        f = dec.fit(wl, y)
+        assert f["baseline_params"]["b"] == pytest.approx(grid[i], abs=1e-6), n
+        assert [f["pigments"][p]["conc"] for p in pigs] == pytest.approx(list(full[i][0][:-1]), rel=1e-6, abs=1e-9)
+        assert f["fit"]["rss"] == pytest.approx(full[i][1] ** 2, rel=1e-6)
+
+
+def test_scattering_exponent_stays_within_its_limits():
+    wl = np.arange(400.0, 751.0)
+    lib = A.cs.get_library("synechocystis")
+    dec = A.cs.NNLSDeconvolver(library=lib, pigments=["Chl"], baseline="power_law", select_model=False)
+    for b, want in ((0.1, 0.5), (6.0, 4.0), (1.37, 1.37)):
+        y = 0.05 * lib.matrix(wl, ["Chl"], dec.ids)[:, 0] + 0.1 * (wl / 500.0) ** -b
+        assert dec.fit(wl, y)["baseline_params"]["b"] == pytest.approx(want, abs=1e-6)

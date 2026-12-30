@@ -25,6 +25,10 @@ def fit_stats(y, fitted, k):
             "aic": ll + 2 * k, "bic": ll + k * math.log(n), "n_params": int(k), "n_points": int(n)}
 
 
+# search for the scattering exponent of the reference-spectra fit, coarse to fine (CyanoTools, 2026-12-30). Equal to a full
+# search in steps of 0.01 (one minimum per spectrum); steps of 0.25 alone shifted APC/PC by up to 9 %, Car/Chl by up to 4 %.
+B_STEPS = (0.25, 0.05, 0.01)
+
 # manual parameters (CyanoTools, 2026-12-26): the page's sliders set them; results are assembled by the same
 # _assemble as a fit, so fit statistics, concentrations and ratios come from one code path
 MANUAL_LIMITS = {"shift": 60.0, "width": (0.1, 5.0)}
@@ -278,22 +282,29 @@ class NNLSDeconvolver(Deconvolver):
         return s
 
     def _solve_matrix(self, wl, y, A):
-        best = None
-        if self.baseline == "power_law":
-            options = [(b, (wl / REF_WL) ** (-b)) for b in np.arange(B_RANGE[0], B_RANGE[1] + 1e-9, 0.25)]
-        elif self.baseline == "offset":
-            options = [(None, np.ones_like(wl))]
-        else:
-            options = [(None, None)]
-        for b, col in options:
+        """Non-negative fit; with a power law, the exponent with the smallest residual (to B_STEPS[-1])."""
+        def solve(b, col):
             M = A if col is None else np.column_stack([A, col])
-            w, _ = nnls(M, y)
-            fit = M @ w
-            rss = float(np.sum((y - fit) ** 2))
-            if best is None or rss < best["rss"]:
-                best = {"w": w[:A.shape[1]], "base_w": float(w[-1]) if col is not None else 0.0, "b": b,
-                        "fitted": fit, "rss": rss, "A": A, "col": col}
-        return best
+            R = np.linalg.qr(np.column_stack([M, y]), mode="r")      # same least-squares problem in a few rows
+            w, rn = nnls(R[:, :-1], R[:, -1])
+            return {"w": w[:A.shape[1]], "base_w": float(w[-1]) if col is not None else 0.0, "b": b, "rss": rn ** 2, "col": col, "M": M, "x": w}
+        if self.baseline == "power_law":
+            best, tried = None, np.arange(B_RANGE[0], B_RANGE[1] + 1e-9, B_STEPS[0])
+            for i, step in enumerate(B_STEPS):
+                if i:
+                    n = int(round(B_STEPS[i - 1] / step)) - 1
+                    tried = best["b"] + step * np.arange(-n, n + 1)
+                for b in tried[(tried >= B_RANGE[0] - 1e-9) & (tried <= B_RANGE[1] + 1e-9)]:
+                    b = round(float(b), 6)
+                    s = solve(b, (wl / REF_WL) ** (-b))
+                    if best is None or s["rss"] < best["rss"]:
+                        best = s
+        elif self.baseline == "offset":
+            best = solve(None, np.ones_like(wl))
+        else:
+            best = solve(None, None)
+        fit = best.pop("M") @ best.pop("x")
+        return {**best, "fitted": fit, "rss": float(np.sum((y - fit) ** 2)), "A": A}
 
     def _assemble(self, wl, y, pigs, s, selection=None):
         comps = {p: s["w"][i] * s["A"][:, i] for i, p in enumerate(pigs)}

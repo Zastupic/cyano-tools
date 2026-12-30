@@ -418,7 +418,7 @@
             spectra as independent; because most cultures contributed two spectra, the true intervals are wider. The Gaussian bands were tested only on the
             data from which they were derived, so their agreement with new data is expected to be lower.</p>
           <p>Car/Chl from whole cells agrees with the extracts. The absorbance ratio A490/A678 correlates with Car/Chl of the extracts equally well in this
-            dataset (r = 0.96 for both). PC/Chl, PBS/Chl and APC/PC are not validated, because their correlation with the extracts is weak. Absolute
+            dataset (r = 0.96 for A490/A678, r = 0.97 for the fit). PC/Chl, PBS/Chl and APC/PC are not validated, because their correlation with the extracts is weak. Absolute
             concentrations could not be evaluated, because the dilution of the cell suspensions and the volumes of the phosphate-buffer extraction were not
             recorded; whole-cell concentrations are therefore marked as uncalibrated estimates.</p>{% endif %}
           {% if err.chl %}<p><strong>Comparison with HPLC.</strong> In {{ err.chl.n }} cultures of other species
@@ -453,7 +453,7 @@
             <li id="abs-lim-fit"><strong>Fit uncertainty.</strong> Measurement noise alone changes Car/Chl and PC/Chl by 2–4%. The 95% range reported for
               each sample additionally includes the choice of the scattering background (power law with a variable exponent, with and without a constant).
               For the <em>Synechocystis</em> spectra its median half-width is about {{ '%.0f'|format(fit_range.half['Car/Chl']) }}% for Car/Chl and {{ '%.0f'|format(fit_range.half['APC/PC']) }}% for
-              APC/PC. In simulated spectra with different types of noise, the range contained the true value in 91–99% of cases. It does not include
+              APC/PC. In simulated spectra with different types of noise, the range contained the true value in 93–100% of cases. It does not include
               errors of the absorption coefficients or of the shapes of the reference spectra, which do not appear in the residuals; a narrow range
               therefore does not indicate an accurate value.</li>
             <li id="abs-lim-misfit"><strong>Incomplete pigment model.</strong> A warning is issued if the systematic misfit at 600–700 nm exceeds
