@@ -168,9 +168,11 @@ def plot_group_bars(labels, means, sds, points=None, y_label="", color="#3b7dd8"
     x = np.arange(len(labels))
     fig = Figure(figsize=(max(3.5, 0.6 * len(labels) + 1.5), 4)); ax = fig.subplots()
     m = np.asarray([np.nan if v is None else v for v in means], float)
-    e = np.asarray([0 if v is None else v for v in sds], float)
+    e = np.asarray([np.nan if v is None else v for v in sds], float)     # no SD (n < 2): no whisker
     ax.bar(x, m, width=0.62, color=color, alpha=0.6, edgecolor=color, lw=0.8)  # color: one, or one per bar
-    ax.errorbar(x, m, yerr=e, fmt="none", ecolor="0.1", elinewidth=0.9, capsize=3)
+    has_sd = np.isfinite(e) & np.isfinite(m)
+    if has_sd.any():
+        ax.errorbar(x[has_sd], m[has_sd], yerr=e[has_sd], fmt="none", ecolor="0.1", elinewidth=0.9, capsize=3)
     for i, pts in enumerate(points or []):
         pts = [p for p in pts if p is not None and np.isfinite(p)]
         if pts:
@@ -179,7 +181,7 @@ def plot_group_bars(labels, means, sds, points=None, y_label="", color="#3b7dd8"
     ax.set_xticks(x); ax.set_xticklabels(labels, rotation=45 if len(labels) > 6 else 0,
                                          ha="right" if len(labels) > 6 else "center", fontsize=8)
     ax.set_ylabel(y_label)
-    ax.set_ylim(bottom=min(0.0, float(np.nanmin(m - e)) if np.isfinite(m).any() else 0.0))
+    ax.set_ylim(bottom=min(0.0, float(np.nanmin(m - np.nan_to_num(e))) if np.isfinite(m).any() else 0.0))
     if title:
         ax.set_title(title, fontsize=10)
     _style(ax)

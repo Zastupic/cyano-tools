@@ -117,11 +117,13 @@
   .abs-adj-gauss { display: flex; }
   .abs-adj-bandrow { display: flex; flex-wrap: wrap; align-items: center; }
   select.abs-adj-sel { width: auto; min-width: 0; font-size: .8rem; padding: .1rem .3rem; height: auto; }
-  .abs-cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: .8rem; }
+  .abs-ref-list { padding-left: 1.6rem; }
+  .abs-ref-list li { margin-bottom: .35rem; }
+  .abs-cal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: .8rem; }
   .abs-cal-card { border: 1px solid #e3e6ea; border-radius: 4px; padding: .4rem .5rem; background: #fff; }
   .abs-cal-card .t { font-weight: 600; font-size: .85rem; }
-  .abs-cal-card .s { font-size: .76rem; color: #495057; min-height: 2.2em; }
-  .abs-cal-card .c { position: relative; height: 250px; }
+  .abs-cal-card .s { font-size: .76rem; color: #495057; min-height: 3.6em; }
+  .abs-cal-card .c { position: relative; height: 380px; }
   .abs-man-strip { border: 1px solid #dee2e6; border-radius: 4px; padding: .3rem .5rem; margin-top: .25rem; background: #fcfcfd; }
   .abs-man-tbl { display: grid; gap: .15rem 1.2rem; }
   .abs-man-tbl.cols { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -149,6 +151,21 @@
   .abs-thumb.active { border-color: #004085; box-shadow: 0 0 0 2px #004085; }
   .abs-thumb canvas { width: 100%; height: 110px; display: block; }
   .abs-val-box { border: 1px solid #c8d3de; border-radius: 6px; padding: .5rem .7rem; height: 100%; background: #f8fafc; }
+  /* numbered parts of the background card */
+  .abs-part { border: 1px solid #dee2e6; border-radius: var(--radius-sm, 4px); margin-bottom: .5rem; }
+  .abs-part > .btn { white-space: normal; font-size: var(--text-sm, .85rem); padding: .3rem .6rem; }
+  /* scientific background: compact type */
+  .abs-sci { font-size: .78rem; line-height: 1.45; padding: .75rem 1rem; }
+  .abs-sci p { margin-bottom: .5rem; font-size: inherit; line-height: inherit; }
+  .abs-sci ul, .abs-sci ol { margin-bottom: .5rem; padding-left: 1.4rem; }
+  .abs-sci .abs-table { margin-bottom: .6rem; }
+  .abs-sci .abs-table td, .abs-sci .abs-table th { font-size: var(--text-xs, .75rem); padding: .2rem .4rem; }
+  .abs-sci .abs-ref-list li { margin-bottom: .2rem; }
+  .abs-part > .btn .fa { transition: transform .2s; }
+  .abs-part > .btn:not(.collapsed) .fa { transform: rotate(90deg); }
+  /* text table: wrap instead of scrolling sideways */
+  .abs-text-table th, .abs-text-table td { white-space: normal; vertical-align: top; text-align: left; }
+  .abs-text-table td:first-child { min-width: 9rem; }
 </style>
 
 <!-- ══════════════════════════════ BANNER + INTRO ══════════════════════════════ -->
@@ -171,19 +188,29 @@
   <div class="alert alert-info mb-3" role="alert" style="border-left:4px solid #17a2b8;">
     <strong>At a glance:</strong> upload absorption spectra of <strong>whole cells</strong>,
     <strong>methanol extracts</strong> or <strong>phycobiliprotein (PBS) extracts</strong>, exported from any
-    spectrophotometer to Excel, CSV or text, or as Shimadzu UVProbe <code>.spc</code> files. Whole-cell spectra are split into the contributions of the individual
+    spectrophotometer to Excel, CSV or text, or as <code>.spc</code> files. Whole-cell spectra are split into the contributions of the individual
     pigments; extracts are quantified with the standard equations. Results per sample and per replicate group,
     quality checks, figures and Excel export. Your data are processed in memory and never stored.
   </div>
   <p class="mb-3">
-    The absorption spectrum of a cyanobacterial culture is the sum of the spectra of its pigments: chlorophyll a
-    (bands at about 440 and 678 nm), carotenoids (450–520 nm) and the phycobilisome pigments phycocyanin (about
-    620 nm) and allophycocyanin (about 650 nm), on top of a smooth background caused by light scattering on the
-    cells. Separating these contributions shows how cells adjust their light-harvesting machinery, for example the
-    phycobilisome-to-chlorophyll ratio under different light or nutrient regimes, without extracting the pigments.
-    Extracts give absolute amounts and are used here to check the whole-cell estimates.
+    The absorption spectrum of a cell suspension comprises the absorption of its pigments, i.e. chlorophyll a (maxima near 440 and 678 nm),
+    carotenoids (450–520 nm), phycocyanin (about 620 nm) and allophycocyanin (about 650 nm), and a background caused by light scattering.
+    Pigment composition reflects acclimation to light and nutrient availability; the carotenoid-to-chlorophyll ratio, for example, increases under
+    excess light. Whole-cell spectra yield pigment ratios and estimated concentrations without extraction, whereas extracts yield absolute
+    concentrations.
   </p>
 
+  {# signed percent with a real minus: -26 -> "−26%", 105 -> "+105%" #}
+  {% macro pct(v) %}{{ ('%+.0f'|format(v))|replace('-', '−') }}%{% endmacro %}
+  {# numbered part of the card "Method, accuracy and interpretation"; closed until the user opens it #}
+  {% macro part(id, title, note) %}<div class="abs-part">
+            <button class="btn btn-link btn-block text-left font-weight-bold collapsed" type="button" data-toggle="collapse"
+              data-target="#{{ id }}" aria-expanded="false" aria-controls="{{ id }}"><i class="fa fa-chevron-right mr-2"></i>{{ title }}
+              <span class="font-weight-normal text-muted">{{ note }}</span></button>
+            <div class="collapse" id="{{ id }}"><div class="px-3 pt-2 pb-3">{{ caller() }}</div></div>
+          </div>{% endmacro %}
+  {% set err = cal_info.error %}{% set cc = cal_info.car_chl %}
+  {% set eq_cc = extract_equations.chl_car %}{% set eq_pbs = extract_equations.pbs %}
   <div class="accordion" id="absInfo">
     <div class="card">
       <div class="card-header py-2" id="hUse">
@@ -194,121 +221,18 @@
       <div id="cUse" class="collapse" data-parent="#absInfo">
         <div class="card-body abs-note">
           <ol class="mb-2">
-            <li>Choose how your file was exported, select the files (or paste the data) and click <em>Analyze</em>.
-              The measurement type (whole cells or extract) is recognised automatically from the band positions;
-              you can also set it yourself.</li>
-            <li>The <strong>settings bar</strong> above the result tabs lets you switch the measurement type, the
-              fitting method and the reference spectra; the analysis is repeated automatically.
-              <em>Fit settings</em> holds the fit range and the turbidity (scattering) correction.</li>
-            <li><strong>Data &amp; QC</strong>: check the spectra and the quality findings, edit replicate groups,
-              exclude samples, and, for extracts, enter dilution and volumes per sample.</li>
-            <li><strong>Spectra</strong>: scattering correction, normalisation, derivatives and difference spectra,
-              with publication figures (PNG, SVG).</li>
-            <li><strong>Deconvolution</strong> (whole cells): choose the pigments of your organism (cyanobacteria,
-              with phycoerythrin, without phycobilisomes, green algae / plants), check the reference spectra of the
-              pigments, and click <em>Fit all samples</em>; then inspect the fit of each sample with its pigment
-              contributions and residuals.</li>
-            <li><strong>Pigments &amp; Ratios</strong>: group means ± SD of concentrations and ratios.</li>
-            <li><strong>Validate</strong>: load extracts of the same cultures to compare whole-cell and extract
-              ratios. <strong>Export</strong>: Excel workbook, Statistics page, or a session file to continue later.</li>
+            <li><strong>Load</strong> your files or paste the data and click <em>Analyze</em>. Whole cells and extracts are recognised
+              automatically; you can change this in the settings bar above the results.</li>
+            <li><strong>Data &amp; QC</strong>: check the spectra and exclude bad samples. For extracts, enter the dilution and volumes.</li>
+            <li><strong>Groups</strong>: assign replicates to get means ± SD. <em>Auto-detect groups</em> proposes groups from the
+              sample names; nothing is grouped until you do this.</li>
+            <li><strong>Spectra</strong>: compare spectra, normalise them, or calculate derivatives and differences.</li>
+            <li><strong>Deconvolution</strong> (whole cells only): choose your organism and click <em>Fit all samples</em>.</li>
+            <li><strong>Pigments &amp; Ratios</strong>: see the results for each sample or group.</li>
+            <li><strong>Validate</strong>: compare whole cells with extracts of the same cultures. <strong>Export</strong>: Excel,
+              figures, or a session file to continue later.</li>
           </ol>
           <p class="mb-0">Not sure where to start? Click <em>Try with example data</em>.</p>
-        </div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-header py-2" id="hHow">
-        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cHow">
-          <i class="fa fa-cogs mr-1"></i>How the analysis works
-        </button>
-      </div>
-      {% macro doi_link(doi, text) %}<a href="https://doi.org/{{ doi }}" target="_blank" rel="noopener">{{ text }}:{{ doi }}</a>{% endmacro %}
-      <div id="cHow" class="collapse" data-parent="#absInfo">
-        <div class="card-body abs-note">
-          <p><strong>Whole cells.</strong> The absorption spectrum of a cell suspension is the sum of the spectra of
-            its pigments, plus a smooth background from light scattered by the cells. The tool finds the amount of each
-            pigment that reproduces the measured spectrum.</p>
-          <ol>
-            <li><strong>Pigments.</strong> In the Deconvolution tab, choose the pigments your organism has: cyanobacteria
-              (Chl a, carotenoids, phycocyanin, allophycocyanin), cyanobacteria with phycoerythrin, a group of algae, or
-              green algae and plants (with Chl b).</li>
-            <li><strong>Fit.</strong> The default method uses one <em>reference spectrum</em> per pigment: the absorbance
-              of 1 µg mL⁻¹ of the pigment inside cells, in a 1 cm cuvette. The fit scales each reference spectrum until
-              their sum, plus the scattering background a·(λ/500)<sup>−b</sup>, matches the measured spectrum. The scale
-              factors are the pigment concentrations. The alternative method draws each pigment as a few bell-shaped
-              (Gaussian) bands that may shift and broaden a little, for strains that differ from the reference. Both
-              methods are always computed and can be compared in the Deconvolution tab.</li>
-          </ol>
-          <p id="abs-how-conc"><strong>From spectrum to µg mL⁻¹.</strong> Each fitted concentration c<sub>i</sub> comes
-            from A(λ) = Σ c<sub>i</sub>·ε<sub>i</sub>(λ) + a·(λ/500)<sup>−b</sup>, where ε<sub>i</sub>(λ) is the
-            reference spectrum of pigment <em>i</em>. The values are µg per mL of the measured suspension; multiply them
-            by your dilution factor to get the culture value. The reference spectra are scaled with the same
-            coefficients as the extract equations below (Chl a: 1/12.9447 = 0.0773 (µg mL⁻¹)⁻¹ cm⁻¹ at 665 nm;
-            carotenoids: 0.221 at 470 nm; PC and APC: Bennett &amp; Bogorad 1973) and moved to the band positions the
-            pigments have in cells, with the band area kept. One µg of pigment is thus assumed to absorb as much light
-            in the cell as in solvent. Carotenoids are the exception: compared with extracts, they absorb
-            {% if cal_info.car_factor %}{{ '%.2f'|format(cal_info.car_factor) }}×{% else %}about half{% endif %} as much in
-            cells, and their reference spectrum was scaled accordingly. How the results compare with extracts is shown
-            in the <a href="#cRef" class="abs-cal-link">calibration plots</a>.</p>
-          <p id="abs-how-size"><strong>Cell size (optional).</strong> Pigments packed in a cell shade each other, so a
-            cell absorbs less light per µg than the same pigments in solution, and more so at the peaks than between
-            them (package effect). The reference spectra come from <em>Synechocystis</em> cells about 2 µm across, so
-            they already contain the package effect of such cells. For larger or smaller cells, enter their approximate
-            diameter (or the width of the filaments) in the Deconvolution tab. The fit then scales the reference
-            spectra by the absorption of cells of that size relative to 2 µm cells: spheres or long cylinders with
-            the absorption 1 − e<sup>−a·l</sup> averaged over all paths <em>l</em> through the cell
-            (Duysens 1956, {{ doi_link('10.1016/0006-3002(56)90380-8', 'doi') }}; Morel &amp; Bricaud 1981,
-            {{ doi_link('10.1016/0198-0149(81)90039-X', 'doi') }}). The absorption coefficient <em>a</em> inside the
-            cells follows from the fitted pigments and the Chl a content per cell volume: by default 15 mg mL⁻¹, as
-            in <em>Synechocystis</em> (50–96 fg Chl a in cells of 4.0–5.5 µm³; Zavřel et al. 2019,
-            {{ doi_link('10.7554/eLife.42508', 'doi') }}). Large eukaryotic algae often hold several times less, so
-            enter a measured value if you have one. With the default, a 4 µm filament absorbs about 35% less at the Chl a red
-            peak than <em>Synechocystis</em> cells, and its fitted Chl a is about 1.6× the uncorrected value (example
-            data).
-            Pottier et al. 2005 ({{ doi_link('10.1002/bit.20475', 'doi') }}) predicted the absorption of
-            <em>Chlamydomonas</em> from pigment content, cell shape and size, and checked it in an integrating sphere;
-            Kandilian et al. 2013 ({{ doi_link('10.1016/j.biortech.2013.03.058', 'doi') }}) measured smaller absorption
-            cross-sections in <em>Nannochloropsis</em> cells with less pigment. The correction applies to the reference-spectra fit
-            only; it has not been validated on measured strains.</p>
-          <p id="abs-how-fuente" class="mb-1"><strong>Relation to published work.</strong> The reference-spectra method
-            follows the reconstruction of the <em>Synechocystis</em> sp. PCC 6803 spectrum from its pigments by Fuente et
-            al. (2021, Photosynth Res 147: 75–90, <a href="https://doi.org/10.1007/s11120-020-00799-8" target="_blank"
-            rel="noopener">doi:10.1007/s11120-020-00799-8</a>). As in that work, the whole-cell spectrum is the sum of
-            in vivo pigment spectra; each in vivo spectrum is the in vitro spectrum shifted and broadened with its area,
-            i.e. its mean absorption per µg, kept; and pigment amounts are read from the fit, not from extract
-            equations. It differs in two points:</p>
-          <ul class="mb-1">
-            <li>Fuente et al. calculated the package effect from the pigment density. Here, the Soret band of Chl a is
-              instead lowered relative to its red band by a fitted factor{% if cal_info.soret_scale %}
-              ({{ '%.2f'|format(cal_info.soret_scale) }}){% endif %}, with the band area kept. For cells of
-              another size, the optional cell-size correction above computes the extra package effect.</li>
-            <li>In Fuente et al. every pigment absorbs as much per µg in the cell as in vitro. Here, carotenoids absorb
-              {% if cal_info.car_factor %}{{ '%.2f'|format(cal_info.car_factor) }}×{% else %}less{% endif %} as much, a factor
-              measured against extracts.</li>
-          </ul>
-          <p>Specific to this tool: the scattering background is fitted together with the pigments; the shift and
-            broadening were fitted to whole-cell spectra of 21 cultures and tested on cultures not used for fitting; the
-            in vitro spectra come from open sources, and no values were taken from Fuente et al.</p>
-          <p id="abs-how-related">Related methods: pigment spectra written as sums of Gaussian bands and fitted to
-            extracts (Küpper et al. 2007, {{ doi_link('10.1021/ac070236m', 'doi') }}), with the background fitted
-            together with the pigments by non-negative least squares, as here (Thrane et al. 2015,
-            {{ doi_link('10.1371/journal.pone.0137645', 'doi') }}); phycobiliprotein spectra in the same form, used to
-            unmix whole-cell fluorescence of <em>Trichodesmium</em> (Küpper et al. 2009,
-            {{ doi_link('10.1016/j.bbabio.2009.01.001', 'doi') }}); extracts fitted with spectra of purified pigments,
-            which also reveals errors in sample preparation (Chazaux et al. 2022,
-            {{ doi_link('10.1111/tpj.15643', 'doi') }}); and absorption spectra of lake water split into phytoplankton
-            groups (Zhu et al. 2025, {{ doi_link('10.1016/j.watres.2025.123665', 'doi') }}).</p>
-          {% set eq_cc = extract_equations.chl_car %}{% set eq_pbs = extract_equations.pbs %}
-          <p id="abs-how-extracts"><strong>Extracts.</strong> Pigment amounts are calculated with the standard equations.
-            Methanol extract: {{ eq_cc.formulas|join('; ') }}
-            ({{ eq_cc.unit }}; <a href="https://doi.org/{{ eq_cc.doi }}" target="_blank" rel="noopener"
-            title="{{ eq_cc.citation }}">{{ eq_cc.short }}</a>).
-            PBS extract: {{ eq_pbs.formulas|join('; ') }}
-            ({{ eq_pbs.unit }}, shown in µg mL⁻¹; <a href="https://doi.org/{{ eq_pbs.doi }}" target="_blank"
-            rel="noopener" title="{{ eq_pbs.citation }}">{{ eq_pbs.short }}</a>); {{ eq_pbs.turbidity }}.</p>
-          <p class="mb-0"><strong>Culture concentration</strong> = extract concentration × dilution × solvent volume /
-            culture volume / path length. The defaults are 1 mL, 1 mL and 1 cm; edit them per sample in the
-            <em>Data &amp; QC</em> tab. A note such as <code>10x diluted</code> above a column header sets the dilution.</p>
         </div>
       </div>
     </div>
@@ -321,50 +245,155 @@
       <div id="cFormat" class="collapse" data-parent="#absInfo">
         <div class="card-body abs-note">
           <ul class="mb-0">
-            <li>First column = wavelength (nm), one column per sample, sample names in the header row. Any order and
-              step; spectra are resampled to 1 nm.</li>
-            <li>Rows above the header are read as per-column notes; <code>10x diluted</code> sets the dilution factor.</li>
-            <li>A column named <code>Blank</code> is not analysed; it can be subtracted.</li>
-            <li>Empty columns and columns covering only a small part of the range are skipped (listed in QC).</li>
-            <li>Shimadzu UVProbe spectrum files (<code>.spc</code>, one file per sample, absorbance mode) are read
-              directly; the sample is named after the file (a file holding several spectra gives one sample per spectrum,
-              named after UVProbe's data-set names when they are informative), and the instrument, measurement time and slit width are
-              shown as a tooltip on the file name in <em>Data &amp; QC</em>. Checked on UV-2600 and UV-2400PC files
-              (UVProbe 2.42) against UVProbe's own data export. Other <code>.spc</code> formats (Galactic/GRAMS) are
-              not supported. UVProbe text exports (<code>"Wavelength nm.","Abs."</code>) are read too.</li>
-            <li>An aborted or shorter scan cuts every spectrum to its range; QC names the file so you can leave it out.</li>
-            <li>Decimal comma and tab, semicolon, comma or space separators are recognised; you can also paste
-              data copied from a spreadsheet.</li>
-            <li>Sample names such as <code>LL 1_2</code> (condition, replicate, phase) are grouped as
-              <code>LL _2</code>, i.e. replicates of the same condition and phase. Groups can be edited.</li>
+            <li><strong>Table</strong> (Excel, CSV, text or pasted): wavelength in nm in the first column, then one column per sample,
+              with sample names in the header row. Decimal commas and all common separators are recognised.</li>
+            <li><strong>Notes above the header</strong> are read: <code>10x diluted</code> sets the dilution of that sample.</li>
+            <li><strong>Blank</strong>: a column named <code>Blank</code> is not analysed; it can be subtracted.</li>
+            <li><strong>Shimadzu UVProbe</strong> <code>.spc</code> files: one file per sample, in absorbance mode; the sample gets the file
+              name. Tested with UV-2600 and UV-2400PC. Other <code>.spc</code> formats (Galactic/GRAMS) are not supported.</li>
+            <li><strong>Incomplete scans</strong>: a file with a shorter range shortens all spectra. The quality check names it, so
+              you can leave it out.</li>
+            <li><strong>Sample names</strong> such as <code>LL 1_2</code> (condition, replicate, phase) help
+              <em>Auto-detect groups</em> find the replicates.</li>
           </ul>
         </div>
       </div>
     </div>
     <div class="card">
-      <div class="card-header py-2" id="hRef">
-        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cRef">
-          <i class="fa fa-book mr-1"></i>Reference spectra, validation and limitations
+      <div class="card-header py-2" id="hHow">
+        <button class="btn btn-link p-0 font-weight-bold" type="button" data-toggle="collapse" data-target="#cHow">
+          <i class="fa fa-book mr-1"></i>Method, accuracy and interpretation
         </button>
       </div>
-      <div id="cRef" class="collapse" data-parent="#absInfo">
-        <div class="card-body abs-note">
-          <p class="mb-1"><strong>Reference spectra.</strong></p>
+      <div id="cHow" class="collapse" data-parent="#absInfo">
+        <div class="card-body abs-note abs-sci">
+          <p id="abs-int-intro"><strong>Scope.</strong> Pigment <strong>extracts</strong> are quantified with published absorption coefficients and yield
+            absolute concentrations. Spectra of <strong>whole cells</strong> are deconvolved with in vivo reference spectra and yield a validated Car/Chl
+            ratio and estimates of the pigment concentrations; the deviations reported for whole cells do not apply to extracts. Parts 1–3
+            describe the principle, accuracy and interpretation; parts 4–6 contain the validation, the methods and the references.</p>
+          <p class="text-muted" id="abs-int-abbr">Abbreviations: Chl a, chlorophyll a; Car, total carotenoids; PC, phycocyanin; APC, allophycocyanin;
+            PBS/Chl, phycobilisome pigments (PC + APC) relative to Chl a. All ratios are mass ratios.</p>
+
+          {% call part('how-basics', '1. Principle of pigment quantification', '') %}
+          <p><strong>Whole cells.</strong> The absorbance of a cell suspension is modelled as the sum of the absorption of its pigments and a
+            wavelength-dependent scattering background. Each pigment is represented by an in vivo reference spectrum, i.e. its mass-specific
+            absorption within the cell. The concentrations are obtained by non-negative least squares: they minimise the squared difference between
+            the modelled and the measured spectrum. The coloured curves in the plots show the fitted contribution of each pigment.</p>
+          <p>The accuracy of the concentrations is limited by the overlap of the absorption bands and by the in vivo mass-specific absorption
+            coefficients. The latter depend on the binding of pigments to proteins, on cell size and on the intracellular pigment concentration, and
+            therefore vary between strains and growth conditions. A high coefficient of determination (R²) shows that the model reproduces the
+            spectrum; it does not show that the individual concentrations are correct.</p>
+          <p><strong>Extracts.</strong> Dissolved pigments follow the Beer–Lambert law with known mass-specific absorption coefficients. Their concentrations
+            are calculated from the absorbance at fixed wavelengths with published equations, without spectral fitting.</p>
+          <p class="mb-0"><strong>Reference volume.</strong> Whole-cell concentrations refer to the measured suspension and must be multiplied by its dilution
+            factor. Extract concentrations refer to the culture; they are calculated from the dilution, solvent volume, culture volume and path length
+            specified in <em>Data &amp; QC</em>.</p>
+          {% endcall %}
+
+          {% call part('int-whole', '2. Whole-cell spectra: accuracy and interpretation', '') %}
+          <p class="mb-1">Accuracy is expressed as the relative deviation of the whole-cell estimate from the reference measurement,
+            (estimate − reference) / reference. Medians refer to absolute values of the deviation.</p>
+          <div class="table-responsive"><table class="table table-sm table-bordered abs-table abs-text-table" id="abs-int-table">
+            <thead class="thead-light"><tr><th>Quantity</th><th>Relative deviation</th><th>Applicability</th></tr></thead>
+            <tbody>
+              {% if err.syn_car_chl %}<tr><td>Car/Chl</td>
+                <td>{{ '%.0f'|format(err.syn_car_chl.median_abs) }}% (median), at most {{ '%.0f'|format(err.syn_car_chl.max_abs) }}%; reference: extracts</td>
+                <td><strong>Validated</strong> for <em>Synechocystis</em> sp. PCC 6803; not tested in other cyanobacteria. Differences below about 15%
+                  between individual samples are not resolved.</td></tr>{% endif %}
+              {% if err.chl %}<tr><td>Chl a</td>
+                <td>{{ '%.0f'|format(err.chl.median_abs) }}% (median), from {{ pct(err.chl.min) }} to {{ pct(err.chl.max) }}; reference: HPLC</td>
+                <td><strong>Semi-quantitative.</strong> Suitable for comparisons within a strain, not between strains.</td></tr>{% endif %}
+              <tr><td>Car</td><td>propagated from Chl a and Car/Chl</td><td><strong>Semi-quantitative</strong>, as for Chl a.</td></tr>
+              <tr><td>PC, PC/Chl, PBS/Chl</td><td>expected bias about +90%, possibly up to about +400%</td>
+                <td><strong>Not validated.</strong> Only pronounced changes within a strain can be interpreted, and only qualitatively.</td></tr>
+              <tr><td>APC, APC/PC</td><td>about −50% if a constant scattering background replaces the default power law</td>
+                <td><strong>Not resolved.</strong> The APC band overlaps with those of PC and Chl a; the values should not be interpreted.</td></tr>
+            </tbody></table></div>
+          <p class="mb-1"><strong>Biological interpretation</strong></p>
           <ul>
-            <li><em>Cyanobacteria</em> (default): spectra of the pure pigments in solvent from open sources (Chl a:
-              PhotochemCAD; carotenoids: Küpper et al. 2007 via Thrane et al. 2015; PC and APC: band models matching
-              Bennett &amp; Bogorad 1973). Their band positions and widths in cells were fitted to whole-cell spectra of
-              <em>Synechocystis</em> sp. PCC 6803 measured in an integrating sphere, following the approach of Fuente et
-              al. 2021 (see <em>How the analysis works</em>).</li>
-            <li><em>Other pigments and organisms</em> (phycoerythrin, Chl b, Chl c, Chl d, Chl f, fucoxanthin,
-              peridinin): literature spectra moved to their positions in cells, but not fitted to cells of these
-              organisms. The Deconvolution tab marks them <em>approximate</em>.</li>
-            <li><em>Parametric</em>: generic bands of equal area. The results are band areas, not µg mL⁻¹; use this set
-              only when no other set matches your organism.</li>
+            <li><strong>Supported: acclimation to excess light.</strong> Car/Chl typically increases when light absorption exceeds the photosynthetic
+              capacity.{% if cc|length == 4 %} In <em>Synechocystis</em> cultures ({{ cite('zavrel2021') }}), Car/Chl was
+              {{ '%.2f'|format([cc.HL1.whole, cc.HL2.whole]|min) }}–{{ '%.2f'|format([cc.HL1.whole, cc.HL2.whole]|max) }} under high light and low CO₂, and
+              {{ '%.2f'|format([cc.LH1.whole, cc.LH2.whole]|min) }}–{{ '%.2f'|format([cc.LH1.whole, cc.LH2.whole]|max) }} under low light and high CO₂.{% endif %}
+              The ratio does not distinguish an increase in carotenoids from a decrease in Chl a.</li>
+            <li><strong>Conditional: phycobilisome degradation.</strong> A pronounced decrease in PC/Chl within a strain is consistent with the degradation of
+              phycobilisomes, as observed under nitrogen or sulfur starvation ({{ cite('richaud2001') }}).</li>
+            <li><strong>Conditional: partitioning of absorbed light.</strong> The fitted pigment spectra can be weighted by the emission spectrum of the light source
+              to estimate the fraction of light absorbed by each pigment. This application has not been validated.</li>
+            <li><strong>Not accessible:</strong> PSI/PSII ratio, state transitions, excitation energy transfer, carotenoid composition, and pigment content per
+              cell without a cell count. Growth and productivity were described better by fluorescence than by absorption parameters
+              ({{ cite('zavrel2021') }}).</li>
           </ul>
-          {% if validation %}<p class="mb-1"><strong>Validation.</strong> Whole-cell results of <em>Synechocystis</em>
-            were compared with extracts of the same cultures. Each growth phase was fitted with reference spectra
-            calibrated on the other phase, so the test cultures were not used for calibration. Pearson r:</p>
+          <p class="mb-1"><strong>Recommendations</strong></p>
+          <ol class="mb-0">
+            <li><strong>Strain-specific calibration.</strong> Quantify the pigments of a subset of samples in extracts with recorded volumes, and multiply the
+              whole-cell concentrations by the ratio of the extract to the whole-cell value. The ratio is valid only for the given strain, optical
+              geometry and range of growth conditions.</li>
+            <li><strong>Optical geometry.</strong> Use an integrating sphere where available, and keep the maximum absorbance below about 1 to limit
+              self-shading and multiple scattering.</li>
+            <li><strong>Cell size.</strong> Specify the cell diameter (<em>Deconvolution</em> tab) if it differs substantially from 2 µm.</li>
+            <li><strong>Consistency.</strong> Keep the optical density, cuvette position and scattering model constant within an experiment.</li>
+            <li><strong>Filters.</strong> Measurements on filters require a correction for path-length amplification, with an uncertainty of ±14% to ±25%
+              ({{ cite('rottgers2012') }}); freezing changed the absorption in the PC region by 10–38% ({{ cite('wojtasiewicz2016') }}). Filters are
+              appropriate for dilute natural samples measured without freezing.</li>
+          </ol>
+          {% endcall %}
+
+          {% call part('int-extract', '3. Pigment extracts: accuracy and interpretation', '') %}
+          <p>The concentrations are absolute and comparable between cyanobacterial strains and experiments, provided that the extraction is complete,
+            the volumes are known and the extract is free of turbidity.</p>
+          <div class="table-responsive"><table class="table table-sm table-bordered abs-table abs-text-table" id="abs-int-ext-table">
+            <thead class="thead-light"><tr><th>Quantity (solvent)</th><th>Known deviations</th><th>Applicability</th></tr></thead>
+            <tbody>
+              <tr><td>Chl a (methanol)</td>
+                <td>Inherent error of the equation generally below 0.1 µg mL⁻¹ of extract ({{ cite('ritchie2006') }}), i.e. below 10% at 1 µg mL⁻¹ and
+                  below 2% at 5 µg mL⁻¹; about +10% due to degradation products formed in methanol ({{ cite('schagerl2007') }})</td>
+                <td><strong>Quantitative.</strong></td></tr>
+              <tr><td>Car, Car/Chl (methanol)</td>
+                <td>+13% (median; +5% to +33%) at a residual turbidity of A720 = 0.05</td>
+                <td><strong>Quantitative</strong> for total carotenoids in clear extracts. Car/Chl is independent of the volumes.</td></tr>
+              <tr><td>PC (phosphate buffer)</td>
+                <td>−4% for a purified standard ({{ cite('zavrel2018') }}); +4% to +74% in the presence of Chl a ({{ cite('lauceri2018') }})</td>
+                <td><strong>Quantitative</strong> in extracts free of Chl a.</td></tr>
+              <tr><td>APC, APC/PC (phosphate buffer)</td>
+                <td>APC: −1% for a purified standard ({{ cite('zavrel2018') }}); +24% to +617% in the presence of Chl a ({{ cite('lauceri2018') }});
+                  about 13% for a wavelength error of 1 nm</td>
+                <td><strong>Quantitative</strong> only if Chl a is absent and the wavelength scale is accurate.</td></tr>
+              <tr><td>PC/Chl, PBS/Chl</td><td>propagated from both extractions and their volumes</td>
+                <td><strong>Quantitative</strong> if the volumes of both extractions are specified.</td></tr>
+            </tbody></table></div>
+          <p class="mb-1"><strong>Biological interpretation</strong></p>
+          <ul>
+            <li><strong>Supported: pigment content</strong> per culture volume and, with the corresponding measurements, per cell or dry weight. Changes can be
+              assigned to individual pigments. In <em>Synechocystis</em>, for example, the phycobiliprotein content decreased from 12% to 3% of dry
+              weight between 25 and 1100 µmol photons m⁻² s⁻¹ ({{ cite('zavrel2018') }}).</li>
+            <li><strong>Supported: phycobilisome content relative to Chl a</strong>, from PC/Chl or PBS/Chl.</li>
+            <li><strong>Conditional: phycobilisome structure.</strong> APC forms the core and PC the rods of the phycobilisome; a decrease in APC/PC is therefore
+              consistent with longer or more numerous rods per core.</li>
+            <li><strong>Not accessible:</strong> carotenoid composition (requires HPLC), PSI/PSII ratio, excitation energy transfer.</li>
+          </ul>
+          <p class="mb-1"><strong>Requirements</strong></p>
+          <ul class="mb-0">
+            <li><strong>Complete extraction.</strong> Incomplete extraction cannot be detected in the spectrum. After methanol extraction the pellet must show no
+              green colour; reduce the sample volume for dense cultures ({{ cite('zavrel2015') }}).</li>
+            <li><strong>Volumes and dilution.</strong> Unless specified, 1 mL of culture in 1 mL of solvent without dilution is assumed.</li>
+            <li><strong>Low turbidity.</strong> Residual turbidity causes overestimation, mainly of carotenoids. A warning is issued if A720 is above 0.05;
+              the extract should then be centrifuged again.</li>
+            <li><strong>Absence of Chl a in buffer extracts.</strong> Contamination is indicated by absorption near 675 nm and causes overestimation of PC and,
+              more strongly, of APC.</li>
+            <li><strong>Linear range.</strong> The maximum absorbance should be between about 0.1 and 1.5; a warning is issued above 1.5.</li>
+            <li><strong>Solvent and stability.</strong> Residual medium dilutes the methanol and invalidates the coefficients. Extraction
+              should be performed at 4 °C under dim light ({{ cite('zavrel2015') }}).</li>
+            <li><strong>Pigment composition.</strong> The methanol equations apply to organisms containing only Chl a ({{ cite('zavrel2015') }}). In green algae and
+              plants, the absorption of Chl b at 470 nm is attributed to carotenoids, which are therefore overestimated.</li>
+          </ul>
+          {% endcall %}
+
+          {% call part('cRef', '4. Validation and sources of error', '') %}
+          {% if validation %}<p class="mb-1"><strong>Comparison with extracts (<em>Synechocystis</em> sp. PCC 6803).</strong> The dataset comprises
+            {{ cal_info.n_spectra }} spectra of {{ cal_info.n_cultures }} cultures sampled in two growth phases. Each growth phase was analysed with
+            reference spectra calibrated on the other one (twofold cross-validation). Both phases originate from the same cultures; the test is
+            therefore not fully independent. Pearson correlation coefficients between whole-cell and extract ratios:</p>
           <table class="table table-sm table-bordered abs-table" style="width:auto">
             <thead class="thead-light"><tr><th>Ratio</th>
               <th title="Calibrated on one growth phase, tested on the other; fit range 400–750 nm">Reference spectra (default)</th>
@@ -373,42 +402,95 @@
               <td>{{ '%.2f'|format(v.r_min) }}–{{ '%.2f'|format(v.r_max) }}</td>
               {% if validation_gauss %}<td>{% if validation_gauss.get(k) %}{{ '%.2f'|format(validation_gauss[k].r_min) }}{% else %}n.d.{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
           </table>
-          <p>Car/Chl from whole cells agrees with extracts. The phycobilisome ratios (PC/Chl, APC/PC, PBS/Chl) agree
-            less and should be read as indicative. Absolute µg mL⁻¹ could not be checked on these data, because the
-            dilution of the whole-cell samples and the PBS extraction volumes were not recorded.{% if cal_info.algae_chl_ratio %}
-            In independent data from 22 cultures of other algae, Chl a from the tool was {{ '%.2f'|format(cal_info.algae_chl_ratio) }}×
-            the HPLC value (median).{% endif %} <span id="abs-validation-note"></span></p>{% endif %}
-          <!-- calibration plots: the points behind the table (shipped data, /api/absorption_calibration) -->
+          <p>Car/Chl from whole cells agrees with the extracts. The absorbance ratio A490/A678 correlates with Car/Chl of the extracts equally well in this
+            dataset (r = 0.96 for both). PC/Chl, PBS/Chl and APC/PC are not validated, because their correlation with the extracts is weak. Absolute
+            concentrations could not be evaluated, because the dilution of the cell suspensions and the volumes of the phosphate-buffer extraction were not
+            recorded.</p>{% endif %}
+          {% if err.chl %}<p><strong>Comparison with HPLC.</strong> In {{ err.chl.n }} cultures of other species
+            ({{ cite('clementson2019') }}), Chl a deviated from HPLC by {{ '%.0f'|format(err.chl.median_abs) }}% (median of absolute values).{% if err.chl_cyano and err.chl_cyano.n == 1 %}
+            The only cyanobacterium in this dataset, a <em>Synechococcus</em>, deviated by {{ pct(err.chl_cyano.median) }}.{% endif %}
+            <span id="abs-validation-note"></span></p>{% endif %}
+          <!-- calibration plots: Chl a of all cultures, marker pigments (shipped data, /api/absorption_calibration) -->
           <div class="abs-cal mb-3" id="abs-cal">
             <button class="btn btn-sm btn-outline-primary" type="button" id="abs-cal-btn">
               <i class="fa fa-line-chart mr-1"></i>Show calibration plots</button>
             <div id="abs-cal-box" class="mt-2" style="display:none">
               <div class="d-flex flex-wrap align-items-center mb-1" style="gap:.5rem">
-                <div class="btn-group btn-group-sm" role="group" id="abs-cal-views" aria-label="Calibration plots">
-                  <button type="button" class="btn btn-outline-secondary active" data-view="abs"><em>Synechocystis</em></button>
-                  <button type="button" class="btn btn-outline-secondary" data-view="algae">Other algae (HPLC)</button>
-                </div>
                 <button type="button" class="btn btn-sm btn-link p-0" id="abs-cal-csv"><i class="fa fa-download mr-1"></i>Points (CSV)</button>
               </div>
-              <p class="small text-muted mb-2" id="abs-cal-caption"></p>
               <div class="abs-cal-grid" id="abs-cal-grid"></div>
+              <div class="mt-2" id="abs-cal-caption"></div>
             </div>
           </div>
-          <p class="mb-1"><strong>Limitations.</strong></p>
-          <ul class="mb-0">
-            <li>Keep the peak absorbance below about 1. Dense samples shade themselves, which the tool does not correct.</li>
-            <li>Pigments absorb less per µg in large or pigment-rich cells (package effect) and the spectra shift with
-              strain and acclimation. The optional cell-size correction covers the first part, if the cell size and
-              Chl a content per volume are known. Treat absolute µg mL⁻¹ as estimates; ratios, and differences between
-              samples of one experiment, are more reliable.</li>
-            <li id="abs-lim-scatter">Cells also scatter light more strongly near their own absorption bands, which the
-              smooth scattering curve does not describe (Merzlyak &amp; Naqvi 2000,
-              {{ doi_link('10.1016/s1011-1344(00)00114-7', 'doi') }}; Naqvi et al. 2004,
-              {{ doi_link('10.1039/b304781d', 'doi') }}). Part of the misfit near 625 and 680 nm may therefore come from
-              scattering rather than from wrong amounts of PC or Chl a. Measuring in an integrating sphere reduces it.</li>
-            <li>With free Gaussian bands, APC is often not separated from PC (APC/PC close to 0).</li>
-            <li>The method is built on the <em>cyanospectra</em> library (T. Danišová, DoAB CzechGlobe).</li>
+          <p class="mb-1"><strong>Sources of error, whole cells</strong></p>
+          <ul>
+            <li id="abs-lim-pc"><strong>Absorption coefficient of PC: about +90%, possibly up to +400%.</strong> The tool uses the coefficient of purified PC in
+              buffer (0.0014 m² mg⁻¹ at 620 nm, natural logarithm; {{ cite('bennett1973') }}). Published in vivo values are higher: 0.0027
+              ({{ cite('fuente2021') }}) and 0.007 m² mg⁻¹ ({{ cite('simis2012') }}). If they are correct, PC is overestimated by about 90% and 400%,
+              respectively. Because these values are inconsistent, the coefficient was not modified.</li>
+            <li><strong>Absorption coefficient of Chl a: −10% to +100%.</strong> Expected deviation for the range of in vivo coefficients reported for
+              cyanobacterial strains by {{ cite('wojtasiewicz2016') }} (own calculation).</li>
+            <li><strong>Package effect: −10% to −20%</strong> in cells of 2 µm diameter. In filaments 4 µm wide, Chl a and PC are further underestimated by about 40%
+              and 30%, respectively, if the cell size is not specified.</li>
+            <li id="abs-lim-scatter"><strong>Scattering model: +11 to +14%</strong> for PC and Chl a if a constant background replaces the power law. In addition,
+              scattering changes selectively near absorption bands ({{ cite('merzlyak2000') }}; {{ cite('naqvi2004') }}). The power law does not
+              describe this effect, which may contribute to the residuals near 625 and 680 nm.</li>
+            <li><strong>Measurement noise: 2–4%</strong> for Car/Chl and PC/Chl. The precision of repeated measurements is therefore higher than their accuracy.</li>
           </ul>
+          <p class="mb-0"><strong>Sources of error, extracts.</strong> The effects of turbidity and wavelength error given in part 3 were calculated from the
+            <em>Synechocystis</em> example extracts (growth phases 1 and 2), assuming turbidity proportional to λ<sup>−1</sup>; a steeper wavelength dependence
+            increases the deviation. A wavelength error of 1 nm changes Chl a, Car and PC by about 2% or less (median).</p>
+          {% endcall %}
+
+          {% call part('how-details', '5. Methods and equations', '') %}
+          <p id="abs-how-conc"><strong>Whole-cell model.</strong> A(λ) = Σ c<sub>i</sub>·ε<sub>i</sub>(λ) + a·(λ/500)<sup>−b</sup>, fitted by
+            non-negative least squares, where c<sub>i</sub> is the concentration of pigment <em>i</em> in the suspension (µg mL⁻¹, path length 1 cm),
+            ε<sub>i</sub>(λ) its reference spectrum, λ the wavelength in nm, and a·(λ/500)<sup>−b</sup> the scattering background. The reference spectra are
+            scaled to the coefficients of the extract equations (Chl a: 1/12.9447 = 0.0773 (µg mL⁻¹)⁻¹ cm⁻¹ at 665 nm; Car: 0.221 (µg mL⁻¹)⁻¹ cm⁻¹
+            at 470 nm; PC and APC: {{ cite('bennett1973') }}). The resulting Chl a concentrations are compared with HPLC and UV-Vis data in the
+            <a href="#cRef" class="abs-cal-link">calibration plots</a>.</p>
+          <p id="abs-how-scale"><strong>Reference spectra.</strong> In vitro spectra of the pigments (Chl a: {{ cite('dixon2005') }}; carotenoids:
+            {{ cite('kupper2007') }} via {{ cite('thrane2015') }}; PC and APC: band models consistent with {{ cite('bennett1973') }}) were shifted and
+            broadened to reproduce whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 measured in an integrating sphere. The integral of each
+            spectrum was conserved. For Chl a, the Soret band was additionally reduced relative to the Q<sub>y</sub> band; owing to the conserved integral,
+            the red band became about 30% larger. The carotenoid spectrum was scaled by a factor of
+            {% if cal_info.car_factor %}{{ '%.2f'|format(cal_info.car_factor) }}{% else %}about 0.5{% endif %}, determined by comparison with extracts. Spectra
+            of phycoerythrin, Chl b, c, d and f, fucoxanthin and peridinin were taken from the literature and shifted to their in vivo positions without
+            calibration on cells; they are marked <em>approximate</em>. The <em>generic bands</em> yield relative band areas, not concentrations.</p>
+          <p><strong>Gaussian bands (alternative method).</strong> Each pigment is represented by a set of Gaussian bands with constrained position and width. The
+            method is intended for strains whose spectra deviate from the reference. With independent (free) bands, APC is often not separated from PC.</p>
+          <p id="abs-how-size"><strong>Cell-size correction (optional).</strong> Mutual shading of pigments within a cell reduces their effective absorption
+            (package effect), increasingly so with cell size and intracellular pigment concentration. The correction calculates the absorption of a sphere
+            or an infinitely long cylinder, averaged over all optical paths ({{ cite('duysens1956') }}; {{ cite('morel1981') }}), relative to that of a sphere
+            of 2 µm diameter. The intracellular Chl a concentration is set to 15 mg mL⁻¹ by default, as in <em>Synechocystis</em>
+            ({{ cite('zavrel2019') }}); it can be several times lower in large eukaryotic algae. A comparable approach predicted the absorption of
+            <em>Chlamydomonas</em> from pigment content, cell shape and size ({{ cite('pottier2005') }}), and absorption cross-sections of
+            <em>Nannochloropsis</em> decreased with decreasing pigment content ({{ cite('kandilian2013') }}). The correction applies only to the fit
+            with reference spectra and has not been validated experimentally.</p>
+          <p id="abs-how-fuente"><strong>Relation to published work.</strong> The approach follows the reconstruction of the <em>Synechocystis</em> absorption
+            spectrum by {{ cite('fuente2021') }} and differs in two respects. First, {{ cite('fuente2021') }} applied a calculated package effect, which reduces
+            the total absorption, whereas here the Soret band of Chl a is reduced by a fitted factor{% if cal_info.soret_scale %}
+            ({{ '%.2f'|format(cal_info.soret_scale) }}){% endif %} at a conserved integral. Second, {{ cite('fuente2021') }} assumed equal mass-specific
+            absorption in vivo and in vitro for all pigments, whereas here the absorption of carotenoids is scaled by
+            {% if cal_info.car_factor %}{{ '%.2f'|format(cal_info.car_factor) }}×{% else %}a measured factor{% endif %}. No numerical values were adopted from that
+            study. The implementation is based on the {{ cyanospectra_link() }} library (T. Danišová, DoAB CzechGlobe).</p>
+          <p id="abs-how-related"><strong>Related methods.</strong> Quantification of pigments in extracts with Gauss-peak spectra ({{ cite('kupper2000') }};
+            {{ cite('kupper2007') }}), including a fitted background ({{ cite('thrane2015') }}), or with spectra of purified pigments
+            ({{ cite('chazaux2022') }}); deconvolution of the fluorescence of <em>Trichodesmium</em> ({{ cite('kupper2009') }}), of the absorption of lake
+            phytoplankton ({{ cite('zhu2025') }}) and of leaf optical properties ({{ cite('zhang2017') }}).</p>
+          <p id="abs-how-extracts"><strong>Extract equations.</strong>
+            Methanol: {{ eq_cc.formulas|join('; ') }}
+            ({{ eq_cc.unit }}; {{ cite('zavrel2015') }}).
+            Phosphate buffer: {{ eq_pbs.formulas|join('; ') }}
+            ({{ eq_pbs.unit }}, displayed in µg mL⁻¹; {{ cite('bennett1973') }}); {{ eq_pbs.turbidity }}.</p>
+          <p class="mb-0"><strong>Concentration in the culture</strong> = concentration in the extract × dilution factor × solvent volume / (culture volume × path length).</p>
+          {% endcall %}
+
+          {% call part('abs-refs', '6. References', '(' ~ references|length ~ ')') %}
+            <ul class="abs-ref-list mb-0">{% for r in references %}
+              <li>{{ r.authors }} {{ r.title }}. {{ r.source }}. <a href="{{ r.url }}" target="_blank" rel="noopener">doi:{{ r.doi }}</a>{% if r.note %} {{ r.note }}{% endif %}</li>{% endfor %}
+            </ul>
+          <!-- /abs-refs -->{% endcall %}
         </div>
       </div>
     </div>
@@ -487,8 +569,8 @@
       <span class="d-inline-flex flex-wrap align-items-center abs-examples" style="gap:.3rem .5rem">
         <span class="small text-muted">&#9654; Try with example data:</span>
         {%- set ex_titles = {"whole": "Spectra of cell suspensions: deconvolution into pigments",
-                             "chl_car": "Chlorophyll a and carotenoids in methanol extracts (Zavřel et al. 2015, Bio-protocol)",
-                             "pbs": "Phycocyanin and allophycocyanin in phosphate-buffer extracts (Zavřel et al. 2018, JoVE)"} %}
+                             "chl_car": "Chlorophyll a and carotenoids in methanol extracts (Zavřel et al. 2015)",
+                             "pbs": "Phycocyanin and allophycocyanin in phosphate-buffer extracts (Zavřel et al. 2018)"} %}
         {%- set ex_names = {"whole": "Whole cells", "chl_car": "Methanol extracts (Chl a, Car)", "pbs": "PBS extracts (PC, APC)"} %}
         {%- for m in ("whole", "chl_car", "pbs") %}
         {%- set sfx = "" if m == "whole" else "-" ~ m %}
@@ -511,14 +593,10 @@
       (<a download href="{{ url_for('static', filename=example.file) }}">&#11015; {{ example.file.split('/')[-1] }}</a>)
       holds the same ten cultures measured three ways, one sheet each: <em>{{ example.sheets.values()|join(', ') }}</em>
       (HH 3_1 is left out: its PBS extract was only partly measured). Each button loads the file and reads the
-      sheet of its method; uploading the file yourself works the same way. Cultures from Zavřel et al. 2021, Monitoring
-      fitness and productivity in cyanobacteria batch cultures, <em>Algal Research</em> 56: 102328
-      (<a href="https://doi.org/10.1016/j.algal.2021.102328" target="_blank" rel="noopener">doi:10.1016/j.algal.2021.102328</a>).
+      sheet of its method; uploading the file yourself works the same way. Cultures from {{ cite('zavrel2021') }}.
       Methods: whole cells, 400–750 nm; methanol extracts, chlorophyll a and
-      carotenoids from A665, A470 and A720 (Zavřel et al. 2015, <em>Bio-protocol</em> 5(9): e1467,
-      <a href="https://doi.org/10.21769/BioProtoc.1467" target="_blank" rel="noopener">doi:10.21769/BioProtoc.1467</a>);
-      and phosphate-buffer (PBS) extracts, phycocyanin and allophycocyanin from A615, A652 and A720 (Zavřel et al.
-      2018, <em>JoVE</em> 139: e58076, <a href="https://doi.org/10.3791/58076" target="_blank" rel="noopener">doi:10.3791/58076</a>).
+      carotenoids from A665, A470 and A720 ({{ cite('zavrel2015') }});
+      and phosphate-buffer (PBS) extracts, phycocyanin and allophycocyanin from A615, A652 and A720 ({{ cite('zavrel2018') }}).
       The extraction volumes of these examples were not recorded: amounts are computed for 1 mL of culture in 1 mL of
       solvent, as in the protocols, so the PC and APC amounts per culture are not to scale (ratios such as APC/PC are
       unaffected). Courtesy of T. Danišová, DoAB CzechGlobe.
@@ -749,36 +827,16 @@
                 style="font-size:.85rem; text-decoration:none"><i class="fa fa-question-circle mr-1"></i>What is deconvolution, and which method and reference should I use?</button>
         <div class="collapse" id="abs-fit-info">
           <div class="card card-body bg-light py-2 px-3 mt-1 abs-note" style="line-height:1.6">
-            <p class="mb-2">A whole-cell spectrum is a sum of the spectra of the pigments plus a smooth scattering
-              background. <strong>Deconvolution</strong> splits it into these contributions, so that pigment amounts
-              and ratios can be read without extraction.</p>
-            <p class="mb-2"><strong>Fit with reference spectra</strong> (default) scales the in vivo spectrum of
-              each pigment (shown below, with its source) so that their sum plus the scattering curve matches the
-              measurement, as in the reconstruction of the <em>Synechocystis</em> sp. PCC 6803 spectrum from its
-              pigments by Fuente et al. (2021, <a href="https://doi.org/10.1007/s11120-020-00799-8" target="_blank"
-              rel="noopener">Photosynth Res 147:75–90</a>). The weights are pigment concentrations (µg mL⁻¹).
-              Technically this is non-negative least squares (NNLS): no pigment can be negative.</p>
-            <p class="mb-2"><strong>Gaussian bands</strong> describe each pigment by bell-shaped bands. With
-              <em>pigment shapes</em> (default) the bands are copied from the reference spectrum of the pigment and
-              move together (one amount, shift and width factor per pigment). With <em>free bands</em> (chips below)
-              every band moves on its own within the constraints; they show band positions, but bands that overlap
-              strongly (APC under PC) can trade area.</p>
-            <p class="mb-2"><strong>Reference spectra.</strong> <em>Synechocystis</em>: in vitro shapes from open
-              sources, anchored to the extract coefficients (Zavřel et al. 2015; Bennett &amp; Bogorad 1973), with
-              their in vivo shift and broadening calibrated on whole-cell spectra of PCC 6803; phycoerythrin is added
-              as an approximate, uncalibrated spectrum. <em>Green algae / plants</em>: the same Chl a plus Chl b and
-              a lutein-rich carotenoid pool from the Gauss-peak spectra of Thrane et al. (2015), approximate.
-              <em>Generic bands</em>: one to three Gaussian bands per pigment at nominal in vivo positions (from the
-              original cyanospectra library: Chl a 435 + 678 nm, carotenoids 450 + 478 + 500 nm, PC 620 nm, APC
-              650 nm, PE 565 nm, Chl b 470 + 650 nm), each of unit area; they give <em>relative band areas</em>, not
-              µg, so their ratios are not on the scale of extract ratios.</p>
-            <p class="mb-0">Related methods: Gauss-peak spectra for pigment extracts (Küpper et al. 2000,
-              <a href="https://doi.org/10.1006/abio.2000.4794" target="_blank" rel="noopener">Anal Biochem</a>; 2007,
-              <a href="https://doi.org/10.1021/ac070236m" target="_blank" rel="noopener">Anal Chem</a>), their
-              open-source re-evaluation for algal pigment mixtures (Thrane et al. 2015,
-              <a href="https://doi.org/10.1371/journal.pone.0137645" target="_blank" rel="noopener">PLoS One</a>), and
-              for plant leaves the PROSPECT models with in vivo specific absorption of Chl a, Chl b and carotenoids
-              (e.g. Zhang et al. 2017, <a href="https://doi.org/10.1038/s41598-017-06694-y" target="_blank" rel="noopener">Sci Rep</a>).</p>
+            <p class="mb-2"><strong>Deconvolution</strong> splits the spectrum of whole cells into the parts absorbed by each pigment and a smooth
+              scattering curve.</p>
+            <p class="mb-2"><strong>Fit with reference spectra</strong> (default): use this for most samples. The amounts of the pigments are
+              estimated from their spectra in cells, shown below.</p>
+            <p class="mb-2"><strong>Gaussian bands</strong>: use this if your strain differs from the reference and the fit is poor. With <em>pigment
+              shapes</em>, all bands of a pigment move together. With <em>free bands</em>, each band moves on its own; this shows band positions, but
+              overlapping bands (APC under PC) can trade area.</p>
+            <p class="mb-0"><strong>Reference spectra</strong> follow from your organism. Only the <em>Synechocystis</em> set was calibrated on cells; the others are
+              approximate, and <em>Generic bands</em> give relative band areas, not µg. How far to trust the results:
+              <em>Method, accuracy and interpretation</em>, part 2, at the top of the page.</p>
           </div>
         </div>
       </div>
@@ -886,7 +944,7 @@
               <em>Synechocystis</em> cells the reference spectra come from. Enter the approximate diameter of the cells, or
               the width of the filaments, to correct for it. Leave Chl a at 15 mg per mL of cells (<em>Synechocystis</em>)
               unless you know the value; large eukaryotic algae often hold several times less. Applies to the
-              reference-spectra fit only; see <em>How the analysis works</em>.</small>
+              reference-spectra fit only.</small>
           </div>
         </div>
         <div class="d-flex flex-wrap align-items-center mt-1 abs-gauss-only abs-free-only" style="gap:4px; font-size:.82rem">
@@ -1042,7 +1100,7 @@
       </div>
       </div>
       <div id="abs-pig-body">
-      <div class="abs-chart"><canvas id="abs-group-chart" aria-label="Group means with standard deviation" role="img"></canvas></div>
+      <div class="abs-chart"><canvas id="abs-group-chart" aria-label="Pigment amount or ratio per sample, or mean and standard deviation per group" role="img"></canvas></div>
       <div class="text-right mt-3"><button class="btn btn-sm btn-outline-secondary abs-copy" data-table="abs-result-table" title="Copy as tab-separated text (paste into Excel)"><i class="fa fa-clipboard mr-1"></i>Copy table</button></div>
       <div class="table-responsive mt-1" style="max-height:420px; overflow-y:auto">
         <table class="table table-sm table-hover abs-table" id="abs-result-table"></table>
@@ -1167,6 +1225,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-error-bars@4.4.3/build/index.umd.min.js"></script>
 <script>
+  window.ABS_REFS = {{ references_js|tojson }};
   window.ABS_DEFAULT_BANDS = {{ default_bands|tojson }};
   window.ABS_PIGMENTATION = {{ pigmentation|tojson }};
   window.ABS_PIGMENTS = {{ pigments|tojson }};

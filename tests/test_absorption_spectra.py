@@ -7,6 +7,7 @@ Domain notes: .claude/docs/absorption_spectra.md.
 import io
 import json
 import os
+import re
 
 import numpy as np
 import pytest
@@ -1000,6 +1001,178 @@ def test_page_relates_the_method_to_fuente_2021(client):
     assert f"({soret:.2f})" in block and "package effect" in block       # the fitted Soret factor, from the library
     car = A.calibration_payload()["synechocystis"]["amplitude_factor_car"]
     assert f"{car:.2f}×" in block
+
+
+def test_page_states_what_the_validation_supports(client):
+    """Text corrections of the 2026-12-29 audit (items 1-7) and the PC / extraction-volume notes. The numbers are
+    checked against the shipped calibration data, so the text cannot drift from them."""
+    html = " ".join(client.get("/absorption").get_data(as_text=True).split())
+    cal = A.calibration_payload()
+    pts = cal["synechocystis"]["points"]
+    cultures = {p["sample"].rsplit("_", 1)[0] for p in pts}
+    # 1: the folds are growth phases of the same cultures, not independent cultures
+    assert f"{len(pts)} spectra of {len(cultures)} cultures" in html
+    assert "not used for fitting" not in html and "not used for calibration" not in html
+    # 2 + 3: scale of the reference spectra, package effect, Chl a band areas
+    assert "absorb as much light in the cell as in solvent" not in html
+    assert "already contain the package effect" not in html and 'id="abs-how-scale"' in html
+    v, w = A.cs.invivo.chl_a_invitro(np.arange(350.0, 801.0)), np.arange(350.0, 801.0)
+    rec = A.cs.get_library("synechocystis").select("Chl")
+    c = np.interp(w, rec["wavelength"], rec["absorbance"])
+    red = w >= 550
+    np.testing.assert_allclose(c.sum() / v.sum(), 1.0, atol=0.01)                 # whole-spectrum area kept ...
+    np.testing.assert_allclose(c[red].sum() / v[red].sum(), 1.30, atol=0.02)      # ... red band about 30% larger
+    assert "about 30% larger" in html
+    # 4: phycobilisome ratios are not validated; PC scale and volumes
+    assert "should be read as indicative" not in html and "are not validated" in html
+    lim = html[html.index('id="abs-lim-pc"'):]
+    lim = lim[:lim.index("</li>")]
+    assert "about +90%" in lim and "overestimated by about 90%" in lim and "10.4319/lom.2012.10.214" in lim and "10.1007/s11120-020-00799-8" in lim
+    # 5: spread of the HPLC comparison, and the only cyanobacterium in it
+    r = [p["chl"][0] / p["chl"][1] for p in cal["algae"]["points"] if p["chl"]]
+    cyano = [p["chl"][0] / p["chl"][1] for p in cal["algae"]["points"] if p["class"] == "Cyanophyceae"]
+    pct = lambda x: f"{100 * (x - 1):+.0f}%".replace("-", "\u2212")          # errors in percent (developer 2026-12-30)
+    assert f"{pct(min(r))} to {pct(max(r))}" in html and len(cyano) == 1 and f"deviated by {pct(cyano[0])}" in html
+    # 6 + 7: where the settings are; groups are never automatic
+    assert "lets you switch the measurement type, the fitting method" not in html
+    assert "are grouped as" not in html and "Auto-detect groups</em> proposes" in html
+
+
+def test_citations_are_author_year_links_with_a_full_reference_list(client):
+    """Developer 2026-12-30: in the text only "Authors year", linked to the study; the full references are in the
+    collapsible References section after the limitations."""
+    html = client.get("/absorption").get_data(as_text=True)
+    a, b = html.index('id="abs-refs"'), html.index("<!-- /abs-refs -->")
+    body = re.sub(r"<script.*?</script>", "", html, flags=re.S)
+    text = body.replace(html[a:b], "")
+    assert "doi:" not in text
+    assert html.index('id="abs-lim-pc"') < a and 'data-target="#abs-refs"' in html
+    short = {r["url"]: r["short"].replace("&", "&amp;") for r in A.references_js().values()}
+    links = re.findall(r'<a [^>]*href="(https://doi\.org/[^"]+)"[^>]*>(.*?)</a>', text, flags=re.S)
+    assert len(links) > 30
+    for url, label in links:
+        assert " ".join(label.split()) == short[url], (url, label)         # every citation is in the registry
+    for r in A.reference_list():
+        assert r["doi"] in html[a:b] and str(r["authors"]) in html[a:b]
+    # a citation in the text without a link would show up here
+    plain = re.sub(r"<a .*?</a>", "", re.sub(r'(title|aria-label)="[^"]*"', "", text), flags=re.S)
+    assert not re.findall(r"et al\.\s*\(?\d{4}", plain)
+    assert html.count(f'href="{A.CYANOSPECTRA_URL}"') >= 1
+
+
+def test_page_explains_how_to_interpret_the_results(client):
+    """Developer 2026-12-30: how to interpret the results, errors in percent. Every number that the shipped data can give
+    is recomputed here, so the text cannot drift from the library. (Since the merge of the background cards the numbers
+    are in the parts "Whole cells" and "Evidence".)"""
+    from website.cyanospectra import build_reference as B
+    from website.cyanospectra.deconvolution import NNLSDeconvolver
+    html = client.get("/absorption").get_data(as_text=True)
+    a, b, c_ = (html.index(f'id="{i}"') for i in ("int-whole", "cRef", "how-details"))
+    text = " ".join(re.sub(r"<[^>]+>", "", html[a:c_]).split())              # parts 2 to 4
+    assert a < b < c_ < html.index('id="upload-card"')
+    assert not re.search(r"\d\s*\u00d7|times too|factor of", text)                       # percent, not "times"
+    cal = A.calibration_payload()
+    pts = cal["synechocystis"]["points"]
+    # Car/Chl: median and largest error; same median as the validation statistics
+    e = np.array([p["ratios_whole"]["Car/Chl"] / p["ratios_extract"]["Car/Chl"] - 1 for p in pts])
+    np.testing.assert_allclose(np.median(np.abs(e)), cal["synechocystis"]["ratio_stats"]["Car/Chl"]["pooled"]["median_abs_rel_error"])
+    assert f"{100 * np.median(np.abs(e)):.0f}% (median), at most {100 * np.abs(e).max():.0f}%" in text
+    c = np.array([p["chl"][0] / p["chl"][1] - 1 for p in cal["algae"]["points"]])
+    assert f"{100 * np.median(np.abs(c)):.0f}% (median), from \u2212{-100 * c.min():.0f}% to +{100 * c.max():.0f}%" in text
+    # A490/A678 follows Car/Chl of the extracts as well as the fit does
+    D = B.load_dataset(); wl = D["wl"]; at = lambda y, w: y[int(np.argmin(np.abs(wl - w)))]
+    x = [p["ratios_extract"]["Car/Chl"] for p in pts]
+    simple = np.corrcoef([at(D["samples"][p["sample"]], 490) / at(D["samples"][p["sample"]], 678) for p in pts], x)[0, 1]
+    fit = np.corrcoef([p["ratios_whole"]["Car/Chl"] for p in pts], x)[0, 1]
+    assert abs(simple - 0.96) < 0.01 and abs(fit - 0.96) < 0.01 and "r = 0.96 for both" in text
+    # constant background instead of the power law: Chl a +14%, PC +11%, APC about -50%
+    lib = A.cs.get_library("synechocystis"); pig = ["Chl", "Car", "PC", "APC"]
+    def conc(baseline):
+        d = NNLSDeconvolver(library=lib, pigments=pig, baseline=baseline, select_model=False)
+        out = [d.fit(wl, D["samples"][p["sample"]])["pigments"] for p in pts]
+        return {k: np.array([o[k]["conc"] for o in out]) for k in pig}
+    base, off = conc("power_law"), conc("offset")
+    ch = {k: 100 * (np.median(off[k] / base[k]) - 1) for k in pig}
+    assert abs(ch["Chl"] - 14) < 1 and abs(ch["PC"] - 11) < 1 and abs(ch["APC"] + 50) < 3, ch
+    assert "+11 to +14%" in text and "about \u221250%" in text
+
+
+def test_interpretation_is_split_into_whole_cells_and_extracts(client):
+    """Developer 2026-12-30: two collapsible parts; the note that extracts are much clearer stands above both. The numbers
+    calculated from the example extracts are recomputed here (stated in part 3, how they were obtained in part 4)."""
+    from website.cyanospectra import build_reference as B, extracts as X
+    html = client.get("/absorption").get_data(as_text=True)
+    strip = lambda s: " ".join(re.sub(r"<[^>]+>", "", s).split())
+    a, w, x = (html.index(f'id="{i}"') for i in ("cHow", "int-whole", "int-extract"))
+    end = html.index('id="cRef"')
+    assert a < html.index('id="abs-int-intro"') < w < html.index('id="abs-int-table"') < x < html.index('id="abs-int-ext-table"') < end
+    for i in ("int-whole", "int-extract"):
+        assert f'data-target="#{i}"' in html and f'<div class="collapse" id="{i}">' in html              # collapsible, closed
+    assert "do not apply to extracts" in strip(html[a:w])
+    ext = strip(html[x:end])
+    assert not re.search(r"\d\s*\u00d7|times too|factor of", ext)
+    med = {}
+    for kind, f in (("chl_car", X.chl_car), ("pbs", X.phycobiliproteins)):
+        tab = B.parse_table((B.EXAMPLES / B.FILES[kind]).read_bytes())
+        wl = np.asarray(tab["wavelength"], float)
+        ys = [np.asarray(y, float) for n, y in tab["samples"].items() if B.phase(n) in ("1", "2")]
+        ys = [y for y in ys if np.isfinite(f(wl, y)["Chl a" if kind == "chl_car" else "APC"])]
+        for k in (("Chl a", "Car") if kind == "chl_car" else ("PC", "APC")):
+            err = lambda w2, add: np.array([100 * (f(w2, y + add)[k] / f(wl, y)[k] - 1) for y in ys])
+            med[k] = max(abs(np.median(err(wl + d, 0))) for d in (-1, 1))
+            if k == "Car":
+                e = err(wl, 0.05 * 720.0 / wl)                                         # leftover turbidity, A720 = 0.05
+                assert f"+{np.median(e):.0f}% (median; +{e.min():.0f}% to +{e.max():.0f}%)" in ext
+    assert max(med["Chl a"], med["Car"], med["PC"]) < 2.2 and f"about {med['APC']:.0f}% for a wavelength error of 1 nm" in ext, med
+    # the limits named in the text are those of the code
+    assert X.DEFAULT_SATURATION == 1.5 and "above 1.5" in ext and "above 0.05" in ext
+
+
+def test_background_is_one_card_with_ordered_parts(client):
+    """Developer 2026-12-30: method, interpretation, validation and references merged into one card; closed parts that
+    follow each other, essentials first. Each explanation has one place."""
+    html = client.get("/absorption").get_data(as_text=True)
+    cards = re.findall(r'<div id="(c\w+)" class="collapse" data-parent="#absInfo">', html)
+    assert cards == ["cUse", "cFormat", "cHow"]
+    info = html[html.index('id="cHow"'):html.index('id="upload-card"')]
+    parts = re.findall(r'<div class="collapse" id="([\w-]+)">', info)
+    assert parts == ["how-basics", "int-whole", "int-extract", "cRef", "how-details", "abs-refs"]
+    titles = re.findall(r'fa-chevron-right mr-2"></i>(\d)\. ', info)
+    assert titles == list("123456")
+    assert 'Reference spectra, validation and limitations' not in html and "How the analysis works" not in html
+    # contradictions found in the audit: PC/Chl is not validated, so it is neither the lead example nor "more reliable"
+    assert "ratios, and differences between" not in html
+    lead = html[html.index("At a glance"):html.index('id="absInfo"')]
+    assert "phycobilisome-to-chlorophyll" not in lead
+    # every paper in the References is cited somewhere: page text, script or library sources
+    root = os.path.dirname(A.__file__)
+    src = "".join(open(os.path.join(root, *p), encoding="utf-8").read() for p in (
+        ("templates", "absorption_spectra.html"), ("static", "js_absorption_spectra.js"), ("absorption_spectra.py",)))
+    fold = str.maketrans("\u0159\u00fc", "ru")
+    in_library = {c.translate(fold) for lib in ("synechocystis", "green", "chromista", "red", "crypto", "farred")
+                  for s in A.reference_payload(lib)["sources_short"].values() for c in s.split(" \u00b7 ")}
+    missing = [k for k, r in A.references_js().items() if k not in src and r["short"].translate(fold) not in in_library]
+    assert not missing, missing
+
+
+def test_library_sources_cite_known_references():
+    """The citations shortened for the Source column are in the reference registry (except the database itself and one of its entries)."""
+    fold = str.maketrans("\u0159\u00fc", "ru")
+    known = {r["short"].translate(fold) for r in A.references_js().values()} | {"PhotochemCAD", "PhotochemCAD 2", "Kobayashi 2013"}
+    for lib in ("synechocystis", "green", "chromista", "red", "crypto", "farred"):
+        for src in A.reference_payload(lib)["sources_short"].values():
+            for c in filter(None, src.split(" \u00b7 ")):
+                assert c.translate(fold) in known, (lib, c)
+
+
+def test_group_figure_has_no_error_bar_without_replicates(client):
+    """A single sample has no SD: the figure draws no whisker for it (it drew a zero-length one)."""
+    from website.cyanospectra import viz
+    count = lambda sds: sum(len(c.get_segments()) for c in viz.plot_group_bars(["a", "b"], [1.0, 2.0], sds).axes[0].collections)
+    assert count([None, None]) == 0 and count([0.1, None]) == 1 and count([0.1, 0.2]) == 2
+    r = _fig(client, {"kind": "groups", "format": "svg", "labels": ["a", "b"], "means": [1.0, 2.0], "sds": [None, None],
+                      "points": [], "y_label": "Chl a"})
+    assert r.status_code == 200
 
 
 # ---------------------------------------------------------------- cell size (package effect), 2026-12-27

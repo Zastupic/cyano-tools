@@ -18,9 +18,11 @@ import re
 
 import numpy as np
 from flask import Blueprint, jsonify, redirect, render_template, request, send_file, url_for
+from markupsafe import Markup
 
 from . import limiter
 from . import cyanospectra as cs
+
 from .cyanospectra import extracts
 
 absorption_bp = Blueprint("absorption_spectra", __name__)
@@ -75,9 +77,158 @@ def example_files() -> dict:
     return {"file": EXAMPLE_FILE, "sheets": dict(cs.examples.SHEETS)}
 
 
+# --------------------------------------------------------------------------- cited literature
+# One registry for the in-text citations and the References list of the page (template, script and library notes), so
+# they cannot differ. In the text a citation is "Authors year", linked to the DOI (``cite``); the full reference is in
+# part 6 of "Method, accuracy and interpretation". Bibliographic data: Crossref.
+CYANOSPECTRA_URL = "https://github.com/teridan28/AI-agents/tree/main"
+# key: (short citation, authors, title (HTML), source (HTML), DOI, note)
+_REFS = {
+    "bennett1973": ("Bennett & Bogorad 1973", "Bennett A, Bogorad L (1973)",
+                    "Complementary chromatic adaptation in a filamentous blue-green alga", "<em>J Cell Biol</em> 58(2): 419–435",
+                    "10.1083/jcb.58.2.419", ""),
+    "bidigare1990": ("Bidigare et al. 1990", "Bidigare RR, Ondrusek ME, Morrow JH, Kiefer DA (1990)",
+                     "In-vivo absorption properties of algal pigments", "<em>Proc SPIE</em> 1302: 290", "10.1117/12.21451", ""),
+    "chazaux2022": ("Chazaux et al. 2022", "Chazaux M, Schiphorst C, Lazzari G, Caffarri S (2022)",
+                    "Precise estimation of chlorophyll <em>a</em>, <em>b</em> and carotenoid content by deconvolution of the "
+                    "absorption spectrum and new simultaneous equations for Chl determination",
+                    "<em>Plant J</em> 109(6): 1630–1648", "10.1111/tpj.15643", ""),
+    "clementson2019": ("Clementson & Wojtasiewicz 2019", "Clementson LA, Wojtasiewicz B (2019)",
+                       "Dataset on the in vivo absorption characteristics and pigment composition of various phytoplankton species",
+                       "<em>Data in Brief</em> 25: 104020", "10.1016/j.dib.2019.104020", "Data used here under CC BY 4.0."),
+    "dixon2005": ("Dixon et al. 2005", "Dixon JM, Taniguchi M, Lindsey JS (2005)",
+                  "PhotochemCAD 2: a refined program with accompanying spectral databases for photochemical calculations",
+                  "<em>Photochem Photobiol</em> 81(1): 212–213", "10.1111/j.1751-1097.2005.tb01544.x", ""),
+    "duysens1956": ("Duysens 1956", "Duysens LNM (1956)",
+                    "The flattering of the absorption spectrum of suspensions, as compared to that of solutions",
+                    "<em>Biochim Biophys Acta</em> 19: 1–12", "10.1016/0006-3002(56)90380-8", ""),
+    "fuente2021": ("Fuente et al. 2021", "Fuente D, Lazar D, Oliver-Villanueva JV, Urchueguía JF (2021)",
+                   "Reconstruction of the absorption spectrum of <em>Synechocystis</em> sp. PCC 6803 optical mutants from the "
+                   "in vivo signature of individual pigments", "<em>Photosynth Res</em> 147(1): 75–90",
+                   "10.1007/s11120-020-00799-8", ""),
+    "glazer1977": ("Glazer & Hixson 1977", "Glazer AN, Hixson CS (1977)",
+                   "Subunit structure and chromophore composition of rhodophytan phycoerythrins. <em>Porphyridium cruentum</em> "
+                   "B-phycoerythrin and b-phycoerythrin", "<em>J Biol Chem</em> 252(1): 32–42",
+                   "10.1016/s0021-9258(17)32794-1", ""),
+    "kandilian2013": ("Kandilian et al. 2013", "Kandilian R, Lee E, Pilon L (2013)",
+                      "Radiation and optical properties of <em>Nannochloropsis oculata</em> grown under different irradiances and spectra",
+                      "<em>Bioresour Technol</em> 137: 63–73", "10.1016/j.biortech.2013.03.058", ""),
+    "kupper2000": ("Küpper et al. 2000", "Küpper H, Spiller M, Küpper FC (2000)",
+                   "Photometric method for the quantification of chlorophylls and their derivatives in complex mixtures: "
+                   "fitting with Gauss-peak spectra", "<em>Anal Biochem</em> 286(2): 247–256", "10.1006/abio.2000.4794", ""),
+    "kupper2007": ("Küpper et al. 2007", "Küpper H, Seibert S, Parameswaran A (2007)",
+                   "Fast, sensitive, and inexpensive alternative to analytical pigment HPLC: quantification of chlorophylls and "
+                   "carotenoids in crude extracts by fitting with Gauss peak spectra", "<em>Anal Chem</em> 79(20): 7611–7627",
+                   "10.1021/ac070236m", ""),
+    "kupper2009": ("Küpper et al. 2009", "Küpper H, Andresen E, Wiegert S, Šimek M, Leitenmaier B, Šetlík I (2009)",
+                   "Reversible coupling of individual phycobiliprotein isoforms during state transitions in the cyanobacterium "
+                   "<em>Trichodesmium</em> analysed by single-cell fluorescence kinetic measurements",
+                   "<em>Biochim Biophys Acta Bioenerg</em> 1787(3): 155–167", "10.1016/j.bbabio.2009.01.001", ""),
+    "lauceri2018": ("Lauceri et al. 2018", "Lauceri R, Bresciani M, Lami A, Morabito G (2018)",
+                    "Chlorophyll <em>a</em> interference in phycocyanin and allophycocyanin spectrophotometric quantification",
+                    "<em>J Limnol</em> 77(1): 169–177", "10.4081/jlimnol.2017.1691", ""),
+    "li2012": ("Li et al. 2012", "Li Y, Scales N, Blankenship RE, Willows RD, Chen M (2012)",
+               "Extinction coefficient for red-shifted chlorophylls: chlorophyll <em>d</em> and chlorophyll <em>f</em>",
+               "<em>Biochim Biophys Acta Bioenerg</em> 1817(8): 1292–1298", "10.1016/j.bbabio.2012.02.026", ""),
+    "lichtenthaler1987": ("Lichtenthaler 1987", "Lichtenthaler HK (1987)",
+                          "Chlorophylls and carotenoids: pigments of photosynthetic biomembranes",
+                          "<em>Methods Enzymol</em> 148: 350–382", "10.1016/0076-6879(87)48036-1", ""),
+    "merzlyak2000": ("Merzlyak & Naqvi 2000", "Merzlyak MN, Naqvi KR (2000)",
+                     "On recording the true absorption spectrum and the scattering spectrum of a turbid sample: application to "
+                     "cell suspensions of the cyanobacterium <em>Anabaena variabilis</em>",
+                     "<em>J Photochem Photobiol B</em> 58(2–3): 123–129", "10.1016/s1011-1344(00)00114-7", ""),
+    "morel1981": ("Morel & Bricaud 1981", "Morel A, Bricaud A (1981)",
+                  "Theoretical results concerning light absorption in a discrete medium, and application to specific absorption of "
+                  "phytoplankton", "<em>Deep Sea Res A</em> 28(11): 1375–1393", "10.1016/0198-0149(81)90039-X", ""),
+    "naqvi2004": ("Naqvi et al. 2004", "Naqvi KR, Merzlyak MN, Melø TB (2004)",
+                  "Absorption and scattering of light by suspensions of cells and subcellular particles: an analysis in terms of "
+                  "Kramers-Kronig relations", "<em>Photochem Photobiol Sci</em> 3(1): 132–137", "10.1039/b304781d", ""),
+    "pottier2005": ("Pottier et al. 2005", "Pottier L, Pruvost J, Deremetz J, Cornet JF, Legrand J, Dussap CG (2005)",
+                    "A fully predictive model for one-dimensional light attenuation by <em>Chlamydomonas reinhardtii</em> in a torus "
+                    "photobioreactor", "<em>Biotechnol Bioeng</em> 91(5): 569–582", "10.1002/bit.20475", ""),
+    "richaud2001": ("Richaud et al. 2001", "Richaud C, Zabulon G, Joder A, Thomas JC (2001)",
+                    "Nitrogen or sulfur starvation differentially affects phycobilisome degradation and expression of the "
+                    "<em>nblA</em> gene in <em>Synechocystis</em> strain PCC 6803", "<em>J Bacteriol</em> 183(10): 2989–2994",
+                    "10.1128/JB.183.10.2989-2994.2001", ""),
+    "ritchie2006": ("Ritchie 2006", "Ritchie RJ (2006)",
+                    "Consistent sets of spectrophotometric chlorophyll equations for acetone, methanol and ethanol solvents",
+                    "<em>Photosynth Res</em> 89(1): 27–41", "10.1007/s11120-006-9065-9", ""),
+    "rottgers2012": ("Röttgers & Gehnke 2012", "Röttgers R, Gehnke S (2012)",
+                     "Measurement of light absorption by aquatic particles: improvement of the quantitative filter technique by use of "
+                     "an integrating sphere approach", "<em>Appl Opt</em> 51(9): 1336–1351", "10.1364/AO.51.001336", ""),
+    "schagerl2007": ("Schagerl & Künzl 2007", "Schagerl M, Künzl G (2007)",
+                     "Chlorophyll <em>a</em> extraction from freshwater algae — a reevaluation", "<em>Biologia</em> 62(3): 270–275",
+                     "10.2478/s11756-007-0048-x", ""),
+    "simis2012": ("Simis & Kauko 2012", "Simis SGH, Kauko HM (2012)",
+                  "In vivo mass-specific absorption spectra of phycobilipigments through selective bleaching",
+                  "<em>Limnol Oceanogr Methods</em> 10(4): 214–226", "10.4319/lom.2012.10.214", ""),
+    "strain1963": ("Strain et al. 1963", "Strain HH, Thomas MR, Katz JJ (1963)",
+                   "Spectral absorption properties of ordinary and fully deuteriated chlorophylls <em>a</em> and <em>b</em>",
+                   "<em>Biochim Biophys Acta</em> 75: 306–311", "10.1016/0006-3002(63)90617-6", ""),
+    "taniguchi2021": ("Taniguchi & Lindsey 2021", "Taniguchi M, Lindsey JS (2021)",
+                      "Absorption and fluorescence spectral database of chlorophylls and analogues",
+                      "<em>Photochem Photobiol</em> 97(1): 136–165", "10.1111/php.13319", ""),
+    "thrane2015": ("Thrane et al. 2015", "Thrane JE, Kyle M, Striebel M, Haande S, Grung M, Rohrlack T, Andersen T (2015)",
+                   "Spectrophotometric analysis of pigments: a critical assessment of a high-throughput method for analysis of algal "
+                   "pigment mixtures by spectral deconvolution", "<em>PLoS One</em> 10(9): e0137645", "10.1371/journal.pone.0137645",
+                   "Pigment spectra used here under CC BY 4.0."),
+    "wellburn1994": ("Wellburn 1994", "Wellburn AR (1994)",
+                     "The spectral determination of chlorophylls <em>a</em> and <em>b</em>, as well as total carotenoids, using various "
+                     "solvents with spectrophotometers of different resolution", "<em>J Plant Physiol</em> 144(3): 307–313",
+                     "10.1016/S0176-1617(11)81192-2", ""),
+    "wojtasiewicz2016": ("Wojtasiewicz & Stoń-Egiert 2016", "Wojtasiewicz B, Stoń-Egiert J (2016)",
+                         "Bio-optical characterization of selected cyanobacteria strains present in marine and freshwater ecosystems",
+                         "<em>J Appl Phycol</em> 28(4): 2299–2314", "10.1007/s10811-015-0774-3", ""),
+    "zavrel2015": ("Zavřel et al. 2015", "Zavřel T, Sinetova MA, Červený J (2015)",
+                   "Measurement of chlorophyll <em>a</em> and carotenoids concentration in cyanobacteria",
+                   "<em>Bio-protocol</em> 5(9): e1467", "10.21769/BioProtoc.1467", ""),
+    "zavrel2018": ("Zavřel et al. 2018", "Zavřel T, Chmelík D, Sinetova MA, Červený J (2018)",
+                   "Spectrophotometric determination of phycobiliprotein content in cyanobacterium <em>Synechocystis</em>",
+                   "<em>J Vis Exp</em> 139: e58076", "10.3791/58076", ""),
+    "zavrel2019": ("Zavřel et al. 2019", "Zavřel T, Faizi M, Loureiro C, Poschmann G, Stühler K, Sinetova M, Zorina A, Steuer R, "
+                   "Červený J (2019)", "Quantitative insights into the cyanobacterial cell economy", "<em>eLife</em> 8: e42508",
+                   "10.7554/eLife.42508", ""),
+    "zavrel2021": ("Zavřel et al. 2021", "Zavřel T, Schoffman H, Lukeš M, Fedorko J, Keren N, Červený J (2021)",
+                   "Monitoring fitness and productivity in cyanobacteria batch cultures", "<em>Algal Res</em> 56: 102328",
+                   "10.1016/j.algal.2021.102328", ""),
+    "zhang2017": ("Zhang et al. 2017", "Zhang Y, Huang J, Wang F, Blackburn GA, Zhang HK, Wang X, Wei C, Zhang K, Wei C (2017)",
+                  "An extended PROSPECT: advance in the leaf optical properties model separating total chlorophylls into chlorophyll "
+                  "<em>a</em> and <em>b</em>", "<em>Sci Rep</em> 7: 6429", "10.1038/s41598-017-06694-y", ""),
+    "zhu2025": ("Zhu et al. 2025", "Zhu Y, Miao Q, Lyu H, Zheng Y, Liu W, Li Y, Li J, Chen F, Miao S (2025)",
+                "An approach for mapping phytoplankton communities in freshwater lakes based on phytoplankton absorption features",
+                "<em>Water Res</em> 282: 123665", "10.1016/j.watres.2025.123665", ""),
+}
+
+
+def ref_url(key: str) -> str:
+    return "https://doi.org/" + _REFS[key][4]
+
+
+def cite(key: str) -> Markup:
+    """In-text citation: 'Authors year' linked to the DOI."""
+    return Markup('<a class="abs-cite" href="{}" target="_blank" rel="noopener">{}</a>').format(ref_url(key), _REFS[key][0])
+
+
+def cyanospectra_link() -> Markup:
+    return Markup('<a href="{}" target="_blank" rel="noopener"><em>cyanospectra</em></a>').format(CYANOSPECTRA_URL)
+
+
+def reference_list() -> list:
+    """Full references in alphabetical order: [{key, authors, title, source, doi, url, note}] (title, source: HTML)."""
+    out = [{"key": k, "authors": a, "title": Markup(t), "source": Markup(s), "doi": d, "url": ref_url(k), "note": n}
+           for k, (_, a, t, s, d, n) in _REFS.items()]
+    plain = str.maketrans("ŘřüöíČč", "RruoiCc")
+    return sorted(out, key=lambda r: r["authors"].translate(plain).lower())
+
+
+def references_js() -> dict:
+    """{key: {short, url, doi}} for the page script."""
+    return {k: {"short": v[0], "url": ref_url(k), "doi": v[4]} for k, v in _REFS.items()}
+
+
 _CAL = ("The in vitro spectra (sources) were shifted and broadened to their in vivo form; the shift and broadening were "
-        "calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of Fuente et al. 2021, "
-        "Photosynth Res 147:75\u201390).")
+        "calibrated on whole-cell spectra of <em>Synechocystis</em> sp. PCC 6803 (approach of "
+        + str(cite("fuente2021")) + ").")
 _LIT = ("Literature spectra (sources) moved to their in vivo positions; Chl a{extra} and the shift and broadening of the "
         "carotenoid pool are those calibrated on <em>Synechocystis</em>, assumed here. Not calibrated on {what}: amounts are "
         "indicative.")
@@ -90,8 +241,8 @@ LIBRARY_NOTES = {
     "crypto": _LIT.format(extra="", what="cryptophyte cells"),
     "farred": _LIT.format(extra=", carotenoids, phycocyanin, allophycocyanin", what="Chl d / Chl f cells") +
               " Chl f absorbs up to about 750 nm: measure to 800 nm and extend the fit range.",
-    "parametric": ("Generic bands: one to three Gaussian bands per pigment at nominal in vivo positions (original cyanospectra "
-                   "library), each of unit area. Results are relative band areas, so ratios are not on the scale of extract "
+    "parametric": ("Generic bands: one to three Gaussian bands per pigment at nominal in vivo positions (original "
+                   + str(cyanospectra_link()) + " library), each of unit area. Results are relative band areas, so ratios are not on the scale of extract "
                    "(mass) ratios."),
 }
 BASELINES = ("power_law", "offset", "none")
@@ -1069,7 +1220,7 @@ def _build_figure(body: dict, sty: dict):
             raise InputError("points must have one list per group")
         points = [list(_vec(p, len(p), "points")) if isinstance(p, list) and len(p) <= MAX_SAMPLES else []
                   for p in pts]
-        fig = cs.viz.plot_group_bars([_text(x, 40) for x in labels], list(means), list(np.nan_to_num(sds)),
+        fig = cs.viz.plot_group_bars([_text(x, 40) for x in labels], list(means), list(sds),
                                      points, _text(body.get("y_label")), _bar_colors(body, n),
                                      title)
     return fig, FIG_FORMATS[fmt], f"absorption_{kind}.{fmt}"
@@ -1093,14 +1244,19 @@ def _json_field(name):
 @absorption_bp.route("/absorption")
 def absorption_page():
     cal = calibration_payload()
-    alg = ((cal.get("algae") or {}).get("stats") or {}).get("chl") or {}
+    
     try:        # fitted Chl a Soret flattening of the shipped library (stands in for the package effect)
         soret = float(cs.get_library("synechocystis").select("Chl")["transform"]["chl_soret_scale"])
     except (KeyError, TypeError, ValueError):
         soret = None
+    # numbers quoted in the validation text: from the shipped calibration points, never typed into the template
+    pts = (cal.get("synechocystis") or {}).get("points") or []
     cal_info = {"car_factor": (cal.get("synechocystis") or {}).get("amplitude_factor_car"), "soret_scale": soret,
-                "algae_chl_ratio": alg.get("median_pred_over_obs"), "algae_n": alg.get("n")}
+                "n_spectra": len(pts), "n_cultures": len({p["sample"].rsplit("_", 1)[0] for p in pts}),
+                "error": cal.get("percent") or {}, "car_chl": interpretation_info(cal)}
     return render_template("absorption_spectra.html", validation=validation_summary("synechocystis"), cal_info=cal_info,
+                           cite=cite, cyanospectra_link=cyanospectra_link,
+                           references=reference_list(), references_js=references_js(),
                            validation_gauss=validation_summary("synechocystis", "gaussian"),
                            default_bands=default_bands(), pigmentation=pigmentation_payload(),
                            pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
@@ -1167,6 +1323,36 @@ def absorption_reference():
 
 
 _CALIBRATION_CACHE: dict = {}
+CAL_PHASE_SHOWN = "1"        # Synechocystis cultures in the calibration plot (js_absorption_spectra.js uses the same)
+
+
+def _percent_errors(cal: dict) -> dict:
+    """Errors in percent, 100 (estimate / measured - 1), for the page text and the plots (one source for both):
+    {quantity: {n, median, median_abs, min, max, max_abs}}."""
+    def stats(pairs):
+        e = np.array([100.0 * (a / b - 1.0) for a, b in pairs if a is not None and b])
+        return None if not e.size else {"n": int(e.size), "median": float(np.median(e)), "median_abs": float(np.median(np.abs(e))),
+                                        "min": float(e.min()), "max": float(e.max()), "max_abs": float(np.abs(e).max())}
+    alg = (cal.get("algae") or {}).get("points") or []
+    syn = (cal.get("synechocystis") or {}).get("points") or []
+    return {"chl": stats([p["chl"] for p in alg if p.get("chl")]),
+            "chl_cyano": stats([p["chl"] for p in alg if p.get("chl") and p.get("class") == "Cyanophyceae"]),
+            "marker_ratio": stats([p["marker_ratio"] for p in alg if p.get("marker_ratio")]),
+            "syn_chl": stats([(p["whole"]["Chl"], p["extract"].get("Chl")) for p in syn if p["phase"] == CAL_PHASE_SHOWN]),
+            "syn_car_chl": stats([(p["ratios_whole"]["Car/Chl"], p["ratios_extract"].get("Car/Chl")) for p in syn])}
+
+
+def interpretation_info(cal: dict) -> dict:
+    """Example numbers of the "How to interpret the results" card: mean Car/Chl per condition and growth phase,
+    whole cells and extracts, from the shipped points (HL = high light, low CO2; LH = low light, high CO2)."""
+    out = {}
+    for cond in ("HL", "LH"):
+        for phase in ("1", "2"):
+            q = [p for p in (cal.get("synechocystis") or {}).get("points") or [] if p["condition"] == cond and p["phase"] == phase]
+            if q:
+                out[cond + phase] = {k: float(np.mean([p[src]["Car/Chl"] for p in q]))
+                                     for k, src in (("whole", "ratios_whole"), ("extract", "ratios_extract"))}
+    return out
 
 
 def calibration_payload() -> dict:
@@ -1178,6 +1364,7 @@ def calibration_payload() -> dict:
         if build_reference.POINTS_PATH.is_file():
             syn = json.loads(build_reference.POINTS_PATH.read_text(encoding="utf-8"))
         _CALIBRATION_CACHE.update({"synechocystis": syn, "algae": algae.cw2019b_points("nnls")})
+        _CALIBRATION_CACHE["percent"] = _percent_errors(_CALIBRATION_CACHE)
     return _CALIBRATION_CACHE
 
 

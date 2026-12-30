@@ -4,6 +4,7 @@ Deconvolution step (batch fit, refit all, adjust one sample), Spectra tab (deriv
 spectra, normalised headroom), Validate tab, publication figure download, extract modes.
 """
 
+import csv
 import io
 import math
 import os
@@ -887,6 +888,26 @@ def test_adjust_panel_refit_and_manual_sliders(abs_page):
     no_errors(page)
 
 
+def test_interpretation_section_is_readable(abs_page):
+    """How to interpret the results (developer 2026-12-30): parts of the last card of the accordion, and the tables wrap
+    instead of being cut off at the right."""
+    page = abs_page
+    page.locator("[data-target='#cHow']").click()
+    page.wait_for_function("document.querySelector('#cHow').classList.contains('show')")
+    for part, table in (("int-whole", "abs-int-table"), ("int-extract", "abs-int-ext-table")):      # two collapsible parts
+        assert not page.locator("#" + table).is_visible()
+        page.locator(f"[data-target='#{part}']").click()
+        page.wait_for_function(f"document.querySelector('#{part}').classList.contains('show')")
+        ov = page.evaluate(f"(() => {{ const w = document.querySelector('#{table}').parentElement; return [w.clientWidth, w.scrollWidth - w.clientWidth]; }})()")
+        assert ov[0] > 300 and ov[1] <= 1, (part, ov)
+    assert page.locator("#cHow").evaluate("e => e.classList.contains('show')")      # the card itself stays open
+    assert page.locator("#absInfo > .card").last.locator("#cHow").count() == 1
+    # compact type for paragraphs, lists and tables alike (developer 2026-12-30)
+    px = page.evaluate("['p', 'li', 'td'].map(t => parseFloat(getComputedStyle(document.querySelector('#int-whole ' + t)).fontSize))")
+    assert max(px) <= 13 and min(px) >= 11.5, px
+    no_errors(page)
+
+
 def test_manual_handles_on_the_plot(abs_page):
     """Manual adjustment sits right under the fit plot (2026-12-26, developer: plot and sliders must be visible together)
     and the plot carries 77 K-style handles linked to the sliders: peak = amount + position, sides = width."""
@@ -948,34 +969,79 @@ def test_manual_handles_on_the_plot(abs_page):
 
 
 def test_calibration_plots(abs_page):
-    """Calibration plots: the link in "How the analysis works" opens them. Developer 2026-12-27: two views,
-    Synechocystis (µg mL⁻¹, growth phase 1, cited paper) and other algae; same units on both axes with the 1:1 line."""
+    """Calibration plots: the link in the method details (part 5) opens them in part 4. Developer 2026-12-30: one Chl a plot
+    (µg L⁻¹) with all cultures, HPLC data and Synechocystis extracts together; no separate Synechocystis plots."""
     page = abs_page
     page.locator("[data-target='#cHow']").click()
     page.wait_for_selector("#cHow.show", timeout=5000)
+    page.locator("[data-target='#how-details']").click()
+    page.wait_for_selector("#how-details.show", timeout=5000)
     assert "1/12.9447" in page.locator("#abs-how-conc").text_content()
     page.locator("#abs-how-conc .abs-cal-link").click()
     page.wait_for_selector("#cRef.show", timeout=5000)
-    page.wait_for_function("ABS._state.calibration && Object.keys(ABS._state.calCharts || {}).length === 4", timeout=20000)
-    assert page.locator("#abs-cal-views .btn").count() == 2
-    assert "Chl a (µg mL⁻¹)" in page.locator("#abs-cal-grid").text_content()
+    page.wait_for_function("ABS._state.calibration && Object.keys(ABS._state.calCharts || {}).length === 2", timeout=20000)
+    assert page.locator("#abs-cal-grid canvas").count() == 2 and page.locator("#abs-cal-views").count() == 0
+    grid = page.locator("#abs-cal-grid").text_content()
+    assert "Chl a: whole-cell spectrum against pigment extraction" in grid and "Marker pigment per Chl a" in grid
+    # axis titles say what was measured and how (developer 2026-12-30); no bare "tool" / "extracts"
+    axes = page.evaluate("Object.values(ABS._state.calCharts).flatMap(c => [c.options.scales.x.title.text, c.options.scales.y.title.text])")
+    assert "HPLC or UV-Vis" in axes[0] and "whole-cell spectrum" in axes[1] and "µg L⁻¹" in axes[0]
+    assert not any(w in (grid + " ".join(axes)).lower() for w in ("median tool", "tool,", "tool /", "extracts"))
+    # the explanation is below the plots
+    assert page.evaluate("!!(document.getElementById('abs-cal-grid').compareDocumentPosition(document.getElementById('abs-cal-caption')) & 4)")
+    assert "Phycocyanin" not in grid and "Carotenoids" not in grid
     cap = page.locator("#abs-cal-caption")
     assert "cannot calibrate absolute" in cap.text_content()
     assert cap.locator("a[href='https://doi.org/10.1016/j.algal.2021.102328']").count() == 1
-    # growth phase 1 only: 11 cultures; log axes, one range for x and y, 1:1 diagonal
-    assert page.evaluate("ABS._state.calCharts[0].data.datasets.filter(d => !d._guide).reduce((a, d) => a + d.data.length, 0)") == 11
-    assert page.evaluate("Object.values(ABS._state.calCharts).every(c => c.options.scales.x.type === 'logarithmic' && c.options.scales.x.max === c.options.scales.y.max)")
-    assert page.evaluate("ABS._state.calCharts[0].data.datasets.some(d => d.label === '1:1')")
-    page.locator("#abs-cal-views [data-view='algae']").click()
-    assert page.locator("#abs-cal-grid canvas").count() == 2
+    # 22 cultures with HPLC + 11 Synechocystis cultures (growth phase 1); log axes, one range for x and y, 1:1 diagonal
+    sets = page.evaluate("ABS._state.calCharts[0].data.datasets.filter(d => !d._guide).map(d => [d.label, d.data])")
+    syn = [d for label, d in sets if label.startswith("Synechocystis")]
+    assert sum(len(d) for _, d in sets) == 33 and len(syn) == 1 and len(syn[0]) == 11
+    # same units as the HPLC data: µg/mL of the shipped points × 1000
+    pts = {p["sample"]: p for p in page.evaluate("ABS._state.calibration.synechocystis.points")}
+    for q in syn[0]:
+        p = next(v for k, v in pts.items() if k in q["name"])
+        assert p["phase"] == "1"
+        assert q["x"] == pytest.approx(1000 * p["extract"]["Chl"]) and q["y"] == pytest.approx(1000 * p["whole"]["Chl"])
     assert page.evaluate("ABS._state.calCharts[0].options.scales.x.type") == "logarithmic"
+    assert page.evaluate("Object.values(ABS._state.calCharts).every(c => c.options.scales.x.max === c.options.scales.y.max)")
+    assert page.evaluate("ABS._state.calCharts[0].data.datasets.some(d => d.label === '1:1')")
+    # the HPLC statistic stays that of the 22 independent cultures; Synechocystis is reported separately
+    stats = page.locator("#abs-cal-grid .abs-cal-card .s").first.text_content()
+    assert "n = 22" in stats and "n = 11" in stats
+    assert "relative deviation 17% (median of absolute values), from −26% to +141%" in stats and "×" not in stats        # errors in percent
     with page.expect_download() as dl:
         page.locator("#abs-cal-csv").click()
-    path = dl.value.path()
-    lines = open(path, encoding="utf-8").read().splitlines()
-    assert dl.value.suggested_filename == "absorption_calibration_algae_cw2019.csv" and len(lines) == 23
+    lines = open(dl.value.path(), encoding="utf-8").read().splitlines()
+    assert dl.value.suggested_filename == "absorption_calibration_points.csv" and len(lines) == 1 + 22 + 11
+    assert len({len(r) for r in csv.reader(lines)}) == 1
     page.locator("#abs-cal-btn").click()                                    # hide
     assert page.locator("#abs-cal-box").is_hidden()
+    no_errors(page)
+
+
+def test_no_error_bars_without_groups(abs_page):
+    """Developer 2026-12-30: without groups every sample is one value, so the Pigments & Ratios bars have no error
+    bars and no replicate dots; an assigned group of two or more gets both, a single sample next to it does not."""
+    page = abs_page
+    load_example(page)
+    fit_all(page)
+    open_tab(page, "tab-pigments")
+    bars = "ABS._state.charts.grp.data.datasets[0].data"
+    assert page.evaluate(f"{bars}.length") == len(page.evaluate("Object.keys(ABS._state.results.whole.samples)")) > 5
+    assert page.evaluate(f"{bars}.every(d => d.yMin === undefined && d.yMax === undefined)")
+    assert page.evaluate("ABS._state.charts.grp.data.datasets.length") == 1
+    assert not page.locator("#abs-show-points").is_enabled()
+    assert "SD" not in page.evaluate("ABS._state.charts.grp.data.datasets[0].label")
+    # one group of two, the others stay single
+    page.evaluate("""() => { const n = Object.keys(ABS._state.results.whole.samples).sort();
+        ABS._state.groups.whole = { [n[0]]: 'A', [n[1]]: 'A' }; document.getElementById('abs-param').dispatchEvent(new Event('change')); }""")
+    sd = page.evaluate(f"{bars}.map(d => d.yMin !== undefined)")
+    assert sd[0] is True and not any(sd[1:]) and len(sd) > 5
+    assert page.evaluate("ABS._state.charts.grp.data.datasets[1].data.length") == 2
+    assert page.locator("#abs-show-points").is_enabled()
+    assert page.locator("#abs-group-table tbody tr").count() == 1            # single samples are not groups
+    assert page.locator("#abs-group-table tbody").text_content().count("±") >= 8
     no_errors(page)
 
 
