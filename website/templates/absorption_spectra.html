@@ -2,9 +2,9 @@
 
 {% block title %}Free Absorption Spectra & Pigment Analyzer – Chl a, Carotenoids, Phycocyanin | CyanoTools{% endblock %}
 
-{% block description %}Analyze absorption spectra of cyanobacteria and algae online. Deconvolve whole-cell spectra into chlorophyll a, carotenoid, phycocyanin and allophycocyanin contributions, or calculate pigment content from methanol and phycobiliprotein extracts. Excel export, group statistics, no login.{% endblock %}
+{% block description %}Analyze absorption spectra of cyanobacteria and algae online. Deconvolve whole-cell spectra into chlorophyll a, carotenoid, phycocyanin and allophycocyanin contributions, or calculate pigment content from solvent (methanol, ethanol, acetone, DMF, DMSO) and phycobiliprotein extracts. Excel export, group statistics, no login.{% endblock %}
 
-{% block keywords %}absorption spectrum, whole-cell absorption, pigment deconvolution, chlorophyll a, carotenoids, phycocyanin, allophycocyanin, phycobilisome, PC/Chl ratio, Car/Chl ratio, methanol extraction, Bennett Bogorad, NNLS, Gaussian decomposition, Synechocystis, cyanobacteria{% endblock %}
+{% block keywords %}absorption spectrum, whole-cell absorption, pigment deconvolution, chlorophyll a, carotenoids, phycocyanin, allophycocyanin, phycobilisome, PC/Chl ratio, Car/Chl ratio, methanol extraction, ethanol extraction, acetone extraction, Bennett Bogorad, NNLS, Gaussian decomposition, Synechocystis, cyanobacteria{% endblock %}
 
 {% block extra_schema %}
 <script type="application/ld+json">
@@ -14,9 +14,9 @@
   "name": "CyanoTools Absorption Spectra & Pigments",
   "operatingSystem": "Web",
   "applicationCategory": "ScientificSoftware",
-  "description": "Online deconvolution of whole-cell absorption spectra and pigment quantification from methanol and phycobiliprotein extracts.",
+  "description": "Online deconvolution of whole-cell absorption spectra and pigment quantification from extracts in organic solvents and phycobiliprotein extracts.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": "Whole-cell spectral deconvolution (NNLS, Gaussian), Chl a and carotenoids from methanol extracts, PC and APC from aqueous extracts, pigment ratios, replicate groups, QC findings, Excel export",
+  "featureList": "Whole-cell spectral deconvolution (NNLS, Gaussian), Chl a and carotenoids from methanol, ethanol, acetone, DMF and DMSO extracts, PC and APC from aqueous extracts, pigment ratios, replicate groups, QC findings, Excel export",
   "citation": [
     {"@type": "ScholarlyArticle", "name": "Measurement of Chlorophyll a and Carotenoids Concentration in Cyanobacteria", "datePublished": "2015", "url": "https://doi.org/10.21769/BioProtoc.1467"},
     {"@type": "ScholarlyArticle", "name": "Spectrophotometric Determination of Phycobiliprotein Content in Cyanobacterium Synechocystis", "datePublished": "2018", "url": "https://doi.org/10.3791/58076"},
@@ -190,7 +190,7 @@
   </h2>
   <div class="alert alert-info mb-3" role="alert" style="border-left:4px solid #17a2b8;">
     <strong>At a glance:</strong> upload absorption spectra of <strong>whole cells</strong>,
-    <strong>methanol extracts</strong> or <strong>phycobiliprotein (PBS) extracts</strong>, exported from any
+    <strong>extracts in organic solvents</strong> (methanol, ethanol, acetone, DMF, DMSO) or <strong>phycobiliprotein (PBS) extracts</strong>, exported from any
     spectrophotometer to Excel, CSV or text, or as <code>.spc</code> files. Whole-cell spectra are split into the contributions of the individual
     pigments; extracts are quantified with the standard equations. Results per sample and per replicate group,
     quality checks, figures and Excel export. Your data are processed in memory and never stored.
@@ -214,6 +214,10 @@
           </div>{% endmacro %}
   {% set err = cal_info.error %}{% set cc = cal_info.car_chl %}
   {% set eq_cc = extract_equations.chl_car %}{% set eq_pbs = extract_equations.pbs %}
+  {# one solvent setting, shown at three places (upload, settings bar, Validate tab); the script keeps them equal #}
+  {% macro solvent_select(id, cls) %}<select id="{{ id }}" class="form-control {{ cls }} abs-solvent">
+        {%- for k, e in solvents.items() %}<option value="{{ k }}">{{ e.solvent_label }}{% if not e.has_car %} (Chl a only){% endif %}</option>{% endfor -%}
+      </select>{% endmacro %}
   <div class="accordion" id="absInfo">
     <div class="card">
       <div class="card-header py-2" id="hUse">
@@ -358,6 +362,12 @@
               <tr><td>Car, Car/Chl (methanol)</td>
                 <td>+13% (median; +5% to +33%) at a residual turbidity of A720 = 0.05</td>
                 <td><strong>Quantitative</strong> for total carotenoids in clear extracts. Car/Chl is independent of the volumes.</td></tr>
+              <tr id="abs-int-solvents"><td>Chl a, Car (ethanol, acetone, DMF, DMSO)</td>
+                <td>Chl a coefficients of different sources agree within 1% for ethanol and 80% acetone ({{ cite('ritchie2006') }}; {{ cite('wellburn1994') }};
+                  {{ cite('lichtenthaler2001') }}). In <em>Synechococcus</em> sp. PCC 7942, Chl a was 3.39, 3.43 and 3.46 µg mL⁻¹ in ethanol, 90% acetone and
+                  methanol, respectively ({{ cite('ritchie2008') }}).</td>
+                <td><strong>Quantitative</strong> if the selected solvent is the one used. The carotenoid equations of all solvents, including methanol, were derived
+                  from leaf carotenoids; no verification by HPLC for cyanobacteria was found in the literature.</td></tr>
               <tr><td>PC (phosphate buffer)</td>
                 <td>−4% for a purified standard ({{ cite('zavrel2018') }}); +4% to +74% in the presence of Chl a ({{ cite('lauceri2018') }})</td>
                 <td><strong>Quantitative</strong> in extracts free of Chl a.</td></tr>
@@ -392,10 +402,14 @@
               {{ cite('lauceri2018') }}, which were derived from <em>Microcystis</em> and have not been tested on <em>Synechocystis</em>; repeating the
               extraction is preferable.</li>
             <li><strong>Linear range.</strong> The maximum absorbance should be between about 0.1 and 1.5; a warning is issued above 1.5.</li>
-            <li><strong>Solvent and stability.</strong> Residual medium dilutes the methanol and invalidates the coefficients. Extraction
+            <li><strong>Correct solvent.</strong> The absorption coefficients depend on the solvent and on its water content. The factor for Chl a differs by up to
+              {{ '%.0f'|format(100 * (chl_factors|max / chl_factors|min - 1)) }}% between the solvents offered, and the solvent cannot be recognised from the spectrum;
+              it must be selected by the user. Extraction efficiency also differs: 80% acetone may leave Chl a and β-carotene in the
+              pellet ({{ cite('wellburn1994') }}).</li>
+            <li><strong>Purity and stability.</strong> Residual medium dilutes the solvent and invalidates the coefficients. Extraction
               should be performed at 4 °C under dim light ({{ cite('zavrel2015') }}).</li>
-            <li><strong>Pigment composition.</strong> The methanol equations apply to organisms containing only Chl a ({{ cite('zavrel2015') }}). In green algae and
-              plants, the absorption of Chl b at 470 nm is attributed to carotenoids, which are therefore overestimated.</li>
+            <li><strong>Pigment composition.</strong> The equations for organic solvents apply to organisms containing only Chl a ({{ cite('zavrel2015') }}). In green algae and
+              plants, the absorption of Chl b at 470–480 nm is attributed to carotenoids, which are therefore overestimated.</li>
           </ul>
           {% endcall %}
 
@@ -503,10 +517,23 @@
             ({{ cite('chazaux2022') }}); deconvolution of the fluorescence of <em>Trichodesmium</em> ({{ cite('kupper2009') }}), of the absorption of lake
             phytoplankton ({{ cite('zhu2025') }}) and of leaf optical properties ({{ cite('zhang2017') }}).</p>
           <p id="abs-how-extracts"><strong>Extract equations.</strong>
-            Methanol: {{ eq_cc.formulas|join('; ') }}
+            Methanol (default): {{ eq_cc.formulas|join('; ') }}
             ({{ eq_cc.unit }}; {{ cite('zavrel2015') }}).
             Phosphate buffer: {{ eq_pbs.formulas|join('; ') }}
-            ({{ eq_pbs.unit }}, displayed in µg mL⁻¹; {{ cite('bennett1973') }}); {{ eq_pbs.turbidity }}.</p>
+            ({{ eq_pbs.unit }}, displayed in µg mL⁻¹; {{ cite('bennett1973') }}); {{ eq_pbs.turbidity }}.
+            The table lists the equations of all organic solvents (µg mL⁻¹ of extract, path length 1 cm; Chl a as the only chlorophyll).</p>
+          <div class="table-responsive"><table class="table table-sm table-bordered abs-table abs-text-table" id="abs-how-solvents">
+            <thead class="thead-light"><tr><th>Solvent</th><th>Chl a</th><th>Total carotenoids</th><th>Source</th><th>Remarks</th></tr></thead>
+            <tbody>
+              {%- for k, e in solvents.items() %}
+              <tr><td>{{ e.solvent_label }}{% if loop.first %} (default){% endif %}</td><td>{{ e.formulas[0].split(' = ')[1] }}</td>
+                <td>{% if e.has_car %}{{ e.formulas[1].split(' = ')[1] }}{% else %}not calculated{% endif %}</td>
+                <td>{% for s in e.sources %}{% if not loop.first %}; {% endif %}{{ cite(s.ref) }}{% if s.for %} ({{ s.for }}){% endif %}{% endfor %}</td>
+                <td>{% if loop.first %}Chl a after {{ cite('ritchie2006') }}, carotenoids after {{ cite('wellburn1994') }}.{% else %}{{ e.note or '–' }}{% endif %}</td></tr>
+              {%- endfor %}
+            </tbody></table></div>
+          <p>The carotenoid coefficients of {{ cite('wellburn1994') }} used here apply to spectrophotometers with a spectral resolution of 1–4 nm, those of
+            {{ cite('lichtenthaler2001') }} to high-resolution instruments.</p>
           <p class="mb-0"><strong>Concentration in the culture</strong> = concentration in the extract × dilution factor × solvent volume / (culture volume × path length).</p>
           {% endcall %}
 
@@ -579,10 +606,16 @@
       <select id="abs-mode-select" class="form-control">
         <option value="auto">Detect automatically from the spectra (recommended)</option>
         <option value="whole">Whole cells (cell suspension)</option>
-        <option value="chl_car">Methanol extract — chlorophyll a and carotenoids</option>
+        <option value="chl_car">Extract in an organic solvent — chlorophyll a and carotenoids</option>
         <option value="pbs">Aqueous (PBS) extract — phycocyanin and allophycocyanin</option>
       </select>
-      <small class="text-muted d-block mt-1" id="abs-mode-hint"></small>
+      <div class="d-flex flex-wrap align-items-center mt-2" style="gap:.3rem .6rem">
+        <span id="abs-solvent-up-wrap" style="display:none">
+          <label class="mb-0 mr-1 font-weight-bold" for="abs-solvent-up">Solvent</label>
+          {{ solvent_select('abs-solvent-up', 'form-control-sm d-inline-block w-auto') }}
+        </span>
+        <small class="text-muted" id="abs-mode-hint"></small>
+      </div>
     </div>
 
     <div class="d-flex flex-wrap align-items-center">
@@ -642,6 +675,10 @@
     <div class="abs-bar-item">
       <label class="abs-bar-label mb-0" for="abs-mode-bar">MEASUREMENT</label>
       <select id="abs-mode-bar" class="form-control form-control-sm abs-bar-select"></select>
+    </div>
+    <div class="abs-bar-item" id="abs-solvent-wrap" style="display:none">
+      <label class="abs-bar-label mb-0" for="abs-solvent" title="Solvent of the extracts. Selects the equations; the concentrations are recalculated immediately">SOLVENT</label>
+      {{ solvent_select('abs-solvent', 'form-control-sm abs-bar-select') }}
     </div>
     <div class="abs-bar-item">
       <label class="abs-bar-label mb-0" for="abs-colours" title="Colours of the spectra in all plots and figures (as in the OJIP and light-curve tools)">COLOURS</label>
@@ -1176,8 +1213,9 @@
         </div>
         <div class="col-md-4 mb-2">
           <div class="abs-val-box" data-val-mode="chl_car">
-            <strong>2 Methanol extracts</strong> <span class="small text-muted">(Chl a, Car)</span>
+            <strong>2 Extracts in an organic solvent</strong> <span class="small text-muted">(Chl a, Car)</span>
             <div class="small" id="abs-val-st-chl_car"></div>
+            <label class="small mb-0 mr-1" for="abs-solvent-val">Solvent</label>{{ solvent_select('abs-solvent-val', 'form-control-sm d-inline-block w-auto') }}
             <label class="btn btn-sm btn-outline-primary mb-0 mt-1"><i class="fa fa-upload mr-1"></i>Load files
               <input type="file" class="abs-val-file" data-mode="chl_car" multiple accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv" style="display:none"></label>
           </div>
@@ -1279,6 +1317,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-error-bars@4.4.3/build/index.umd.min.js"></script>
 <script>
+  window.ABS_SOLVENTS = {{ solvents|tojson }};
   window.ABS_REFS = {{ references_js|tojson }};
   window.ABS_DEFAULT_BANDS = {{ default_bands|tojson }};
   window.ABS_PIGMENTATION = {{ pigmentation|tojson }};

@@ -274,7 +274,7 @@ def is_excel_bytes(b: bytes) -> bool:
 
 # one workbook can hold all three measurements of the same cultures, one sheet each (as the example file):
 # the sheet whose name contains one of these words is read for that measurement type
-SHEET_KEYWORDS = {"whole": ("whole",), "chl_car": ("methanol", "chl"), "pbs": ("pbs", "phycobili", "aqueous")}
+SHEET_KEYWORDS = {"whole": ("whole",), "chl_car": ("methanol", "ethanol", "acetone", "dmf", "dmso", "chl"), "pbs": ("pbs", "phycobili", "aqueous")}
 
 
 def pick_sheet(b: bytes, kind: str | None):

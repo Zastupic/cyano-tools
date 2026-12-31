@@ -30,10 +30,9 @@ const ABS = (() => {
     ['green', '', 'green algae / plants (approximate)'], ['parametric', '', 'Generic bands']]).map(o => [o[0], o[2]]));
   const MODE_HINT = {
     auto: 'Recognised from the band positions (red chlorophyll maximum at 670–705 nm: whole cells; at 655–670 nm: '
-      + 'methanol extract; maximum at 600–640 nm: PBS extract). You can change it after the analysis.',
+      + 'extract in an organic solvent; maximum at 600–640 nm: PBS extract). The type and the solvent (methanol unless selected) can be changed after the analysis.',
     whole: 'Spectra of cell suspensions, ideally measured with an integrating sphere, about 400–750 nm. '
       + 'The spectra are split into pigment contributions.',
-    chl_car: 'Methanol extracts: chlorophyll a from A665 and carotenoids from A470, turbidity corrected at A720.',
     pbs: 'Aqueous phycobiliprotein extracts: phycocyanin from A615 and allophycocyanin from A652, turbidity corrected at A720.',
   };
   const FORMAT_HINT = {
@@ -46,7 +45,7 @@ const ABS = (() => {
   };
   const TABLE_ACCEPT = '.xlsx,.xls,.xlsm,.csv,.txt,.tsv,.dat,.asc,.spc';
   const SHIMADZU_ACCEPT = '.spc,.txt';
-  const MODE_LABEL = { whole: 'Whole cells', chl_car: 'Methanol extract (Chl, Car)', pbs: 'PBS extract (PC, APC)' };
+  const MODE_LABEL = { whole: 'Whole cells', chl_car: 'Solvent extract (Chl, Car)', pbs: 'PBS extract (PC, APC)' };
   const METHOD_LABEL = { nnls: 'Reference spectra', gaussian: 'Gaussian bands' };
   // the Gaussian label names its band model (pigment shapes / free bands)
   function methodLabel(m, res) {
@@ -89,13 +88,32 @@ const ABS = (() => {
       library: $('abs-library').value, method: $('abs-method').value, baseline: $('abs-baseline').value,
       pigmentation: $('abs-pigmentation').value, band_mode: $('abs-band-mode').value,
       range: [parseFloat($('abs-range-lo').value), parseFloat($('abs-range-hi').value)],
-      grouping: 'none', blank: $('abs-blank').value || null,
+      grouping: 'none', blank: $('abs-blank').value || null, solvent: solvent(),
       turbidity: $('abs-turbidity').value, include_pe: $('abs-include-pe').checked,
       freedom: parseInt($('abs-freedom').value, 10), bands: st.bands,
       cell_shape: $('abs-cell-shape').value, cell_diameter: parseFloat($('abs-cell-diameter').value),
       chl_density: parseFloat($('abs-chl-density').value),
       geometry: geometry(), chl_correction: $('abs-include-pe').checked ? 'none' : $('abs-chl-corr').value,
     };
+  }
+
+  // solvent of the Chl a / carotenoid extracts: one setting, three menus (upload, settings bar, Validate tab)
+  const SOLVENTS = window.ABS_SOLVENTS || {};
+  const solvent = () => $('abs-solvent').value;
+  const solventOf = res => SOLVENTS[((res || {}).settings || {}).solvent] || {};
+  function setSolvent(v) {
+    if (!SOLVENTS[v]) v = 'methanol';
+    document.querySelectorAll('.abs-solvent').forEach(s => { s.value = v; });
+    onUploadModeChange();
+  }
+  // the loaded extracts are recalculated at once, and so is a comparison with the whole cells
+  async function solventChanged(v) {
+    setSolvent(v);
+    if (!st.spectra.chl_car) return;
+    await rerun('chl_car');
+    const used = ((st.results.chl_car || {}).settings || {}).solvent;
+    if (used && used !== solvent()) { setSolvent(used); return; }       // request failed: the menus show what the results use
+    if (st.lastVal && st.results.whole && st.results.whole.fitted) await runValidation();
   }
 
   // optical geometry of the whole-cell measurement: stated by the user, changes no number
@@ -166,7 +184,9 @@ const ABS = (() => {
   function uploadMode() { return $('abs-mode-select').value; }
   function onUploadModeChange() {
     const m = uploadMode();
-    $('abs-mode-hint').textContent = MODE_HINT[m];   // each example button has its own download link
+    const e = SOLVENTS[solvent()] || { formulas: [], note: '' };
+    $('abs-solvent-up-wrap').style.display = m === 'chl_car' ? '' : 'none';
+    $('abs-mode-hint').textContent = m === 'chl_car' ? `${e.formulas.join('; ')} (µg mL⁻¹). ${e.note}` : MODE_HINT[m];   // each example button has its own download link
   }
   function setFormat(fmt) {
     $('abs-format').value = fmt;
@@ -277,6 +297,7 @@ const ABS = (() => {
     fillModeBar(mode);
     document.querySelectorAll('.abs-extract-only').forEach(el => { el.style.display = mode === 'whole' ? 'none' : ''; });
     $('abs-pe-wrap').style.display = mode === 'pbs' ? '' : 'none';
+    $('abs-solvent-wrap').style.display = mode === 'chl_car' ? '' : 'none';
     if (st.results[mode]) render(mode);
     else $('abs-results').style.display = Object.keys(st.results).length ? '' : 'none';
     if (Object.keys(st.results).length && !st.results[mode]) {
@@ -304,6 +325,7 @@ const ABS = (() => {
     $('abs-busy-msg').textContent = on ? (msg || 'Analysing…') : '';
     ['abs-apply', 'abs-rerun', 'abs-mode-bar', 'abs-fit-all', 'abs-adj-refit', 'abs-val-run', 'abs-g-assign'].forEach(id => { if ($(id)) $(id).disabled = on; });
     document.querySelectorAll('#abs-method-btns .btn').forEach(b => { b.disabled = on; });
+    document.querySelectorAll('.abs-solvent').forEach(s => { s.disabled = on; });
     updateAnalyzeBtn();
   }
   // whole-cell fits take ~0.2 s per spectrum (Gaussian band selection dominates)
@@ -395,6 +417,7 @@ const ABS = (() => {
     if (btn) btn.disabled = true;
     const m = (btn && btn.dataset.example) || (uploadMode() === 'auto' ? 'whole' : uploadMode());
     if (uploadMode() !== m) { $('abs-mode-select').value = m; onUploadModeChange(); }
+    if (m === 'chl_car') setSolvent('methanol');         // solvent of the example extracts
     showError(''); busy(true, LOAD_MSG);
     try {
       setFormat('table');
@@ -441,7 +464,7 @@ const ABS = (() => {
       { key: 'val:Car/Chl', label: 'Car/Chl', unit: 'µg µg⁻¹' },
       { key: 'val:Chl a', label: 'Chl a (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.Chl },
       { key: 'val:Car', label: 'Carotenoids (extract)', unit: 'µg mL⁻¹ extract', color: COLORS.Car },
-    ];
+    ].filter(p => solventOf(res).has_car !== false || !p.key.includes('Car'));       // 90% acetone: Chl a only
     const p = [
       { key: 'culture:PC', label: 'Phycocyanin', unit: 'µg mL⁻¹ culture', color: COLORS.PC },
       { key: 'culture:APC', label: 'Allophycocyanin', unit: 'µg mL⁻¹ culture', color: COLORS.APC },
@@ -505,6 +528,7 @@ const ABS = (() => {
     if (mode === 'whole') lib = ` · reference spectra: ${LIB_LABEL[res.library.name] || res.library.name} (${massBasis(res) ? 'µg mL⁻¹, mass ratios' : 'band areas, area ratios'}) · fit ${res.settings.range[0]}–${res.settings.range[1]} nm${packageText(res)}`;
     const c = res.measurement_check || {};
     const how = c.auto ? (c.guess ? ' (type detected automatically)' : ' (type could not be detected; analysed as whole cells, change it below if wrong)') : '';
+    if (mode === 'chl_car' && res.equation_info) lib = ` · solvent: ${res.equation_info.solvent_label} (${res.equation_info.formulas.join('; ')})`;
     $('abs-summary').innerHTML = `<strong>${esc(MODE_LABEL[mode])}</strong>${esc(how)}: ${n} sample(s) analysed${esc(lib)}. ` +
       `QC: ${nErr} error(s), ${nWarn} warning(s).`;
     renderMismatch(res);
@@ -651,7 +675,7 @@ const ABS = (() => {
     const ext = mode !== 'whole';
     const SS = !ext ? { dilution: ['Dilution', 'How many times the cell suspension was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column. Scales the concentrations; the ratios do not depend on it.'],
       path_cm: ['Path (cm)', 'Optical path length of the cuvette. Scales the concentrations; the ratios do not depend on it.'] } : { dilution: ['Dilution', 'How many times the extract was diluted before measuring (1 = undiluted). Read from notes such as “10x diluted” above the column.'],
-      solvent_ml: ['Solvent (mL)', 'Volume of methanol or buffer the pellet was extracted into.'],
+      solvent_ml: ['Solvent (mL)', 'Volume of solvent or buffer the pellet was extracted into.'],
       culture_ml: ['Culture (mL)', 'Volume of culture that was harvested for the extraction.'],
       path_cm: ['Path (cm)', 'Optical path length of the cuvette.'] };
     let h = '<thead><tr><th title="Include in the analysis"><input type="checkbox" id="abs-inc-all" aria-label="Include all" checked></th>' +
@@ -1812,17 +1836,21 @@ const ABS = (() => {
   }
 
   // extract modes: the equations as used (from the server, written from the coefficients) + where they come from
-    // the paper of the extract equation: short citation when it is in the registry
+  // the papers of the extract equation: short citation when it is in the registry
   function eqCite(res) {
+    const src = (res.equation_info || {}).sources;
+    if (src) return src.map(s => cite(s.ref) + (s.for ? ` (${esc(s.for)})` : '')).join(', ');
     const key = Object.keys(REFS).find(k => REFS[k].doi === (res.equation_info || {}).doi);
     return key ? cite(key) : esc(res.equation || '');
   }
+  const solventText = res => { const l = res.equation_info.solvent_label; return /^[A-Z][a-z]/.test(l) ? l[0].toLowerCase() + l.slice(1) : l; };
   function equationNote(res) {
     const e = res.equation_info;
     if (!e) return `Equation: ${esc(res.equation || '')}`;
     return `<span class="abs-eq">Equation: ${e.formulas.map(esc).join('; ')}</span> ` +
       `(${esc(e.unit_note)}; ${esc(e.turbidity)}). Culture concentration = extract concentration × ` +
-      'dilution × solvent volume / culture volume / path length (volumes in the Data &amp; QC tab).';
+      'dilution × solvent volume / culture volume / path length (volumes in the Data &amp; QC tab).' +
+      (e.solvent_label ? ` Solvent: ${esc(e.solvent_label)}. ${esc(e.note)}` : '');
   }
 
   const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
@@ -2250,8 +2278,9 @@ const ABS = (() => {
       ].filter(Boolean);
     }
     return [
+      mode === 'chl_car' && res.equation_info ? `Pigments were extracted in ${solventText(res)} and quantified spectrophotometrically with the equations for this solvent, which apply to organisms containing Chl a as the only chlorophyll.` : '',
       `Pigments were calculated with: ${res.equation}`,
-      res.equation_info ? `Equations: ${res.equation_info.formulas.join('; ')} (${res.equation_info.unit_note}).` : '',
+      res.equation_info ? `Equations: ${res.equation_info.formulas.join('; ')} (${res.equation_info.unit_note}).${res.equation_info.note ? ' ' + res.equation_info.note : ''}` : '',
       `Turbidity correction: ${s.turbidity === 'none' ? 'none' : 'absorbance at ' + s.turbidity + ' nm subtracted'}.`,
       s.chl_correction === 'lauceri2018' && mode === 'pbs' ? 'The absorbances at 620 and 652 nm were corrected for Chl a with the absorbance at 675 nm (Lauceri et al. 2018; derived from extracts of Microcystis, not tested on other strains).' : '',
       `Culture concentration = extract concentration × dilution × solvent volume / culture volume / path length, with ${volumeInfo(res).text}.`,
@@ -2502,7 +2531,7 @@ const ABS = (() => {
     const miss = [];
     const list = ns => `${ns.length} sample(s)`;
     if (c.why.whole.length) miss.push(`dilution and path length of the whole-cell suspensions: ${list(c.why.whole)}, ${go('whole', 'enter')}`);
-    if (c.why.chl_car.length) miss.push(`dilution, volumes and path length of the methanol extracts: ${list(c.why.chl_car)}, ${go('chl_car', 'enter')}`);
+    if (c.why.chl_car.length) miss.push(`dilution, volumes and path length of the solvent extracts: ${list(c.why.chl_car)}, ${go('chl_car', 'enter')}`);
     if (c.why.pbs.length) miss.push(`dilution, volumes and path length of the PBS extracts: ${list(c.why.pbs)}, ${go('pbs', 'enter')}`);
     let h = miss.length ? `<div class="alert alert-warning small py-2 mb-2" id="abs-own-cal-missing"><strong>Not entered</strong> (the samples are not used for the calibration):<ul class="mb-0 pl-3">${miss.map(x => `<li>${x}</li>`).join('')}</ul>` +
       'Enter also values of 1 (undiluted, 1 cm), so that assumed values cannot enter the calibration. Then run <em>Compare</em> again.</div>' : '';
@@ -2558,6 +2587,8 @@ const ABS = (() => {
         'their ratios are ratios of band areas, not of µg, so they cannot match extract (mass) ratios in scale (only the correlation r is meaningful). ' +
         'Choose reference spectra (not Generic bands) in the Deconvolution tab for mass ratios.</div>'
       : `<div class="small text-muted mb-2">Whole cells: ${esc(methodLabel(methodOf(w), w))}, reference spectra ${esc(LIB_LABEL[w.library.name] || w.library.name)}.</div>`;
+    if (st.results.chl_car && solventOf(st.results.chl_car).has_car === false) $('abs-val-warn').innerHTML +=
+      `<div class="small text-muted mb-2">Car/Chl is not compared: ${esc(solventOf(st.results.chl_car).note)}</div>`;
     Object.keys(st.charts).filter(k => k.startsWith('val')).forEach(destroy);
     RATIOS.forEach((k, i) => {
       const pr = j.pairs[k]; if (!pr || !pr.rows.length) return;
@@ -2587,7 +2618,7 @@ const ABS = (() => {
   }
 
   async function validationExample(btn) {
-    btn.disabled = true; showError(''); busy(true, FIT_MSG);
+    btn.disabled = true; showError(''); setSolvent('methanol'); busy(true, FIT_MSG);
     try {
       for (const m of ['whole', 'chl_car', 'pbs']) {
         const res = await postForm(m, await fetchExample(), '');
@@ -2737,9 +2768,11 @@ const ABS = (() => {
       ['Gaussian bands', s.band_mode === 'free' ? pigmBands(s.bands || window.ABS_DEFAULT_BANDS).map(b => `${b.pigment} ${Math.round(b.centre)} nm${b.lock_centre ? ' (centre locked)' : ''}${b.lock_width ? ' (width locked)' : ''}`).join('; ') : 'reference-spectrum templates'],
       ['Samples fitted with own settings', adjustedLists(res).own.join(', ') || 'none'],
       ['Samples with manual values', adjustedLists(res).manual.join(', ') || 'none']);
-    else info.push(['Volumes, dilution, path length', volumeInfo(res).text], ['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
+    else info.push(...(mode === 'chl_car' && res.equation_info ? [['Solvent', res.equation_info.solvent_label]] : []),
+      ['Volumes, dilution, path length', volumeInfo(res).text], ['Turbidity correction (nm)', s.turbidity], ['Equation', res.equation],
       ...(mode === 'pbs' ? [['Chl a correction', s.chl_correction === 'lauceri2018' ? 'Lauceri et al. 2018' : 'none']] : []),
-      ...(res.equation_info ? [['Equations used', res.equation_info.formulas.join('; ')]] : []));
+      ...(res.equation_info ? [['Equations used', res.equation_info.formulas.join('; ')]] : []),
+      ...((res.equation_info || {}).note ? [['Remark', res.equation_info.note]] : []));
     return { tool: 'absorption', dataset: `${mode}_${stem}`, info, sheets };
   }
 
@@ -2787,6 +2820,7 @@ const ABS = (() => {
       if (s.baseline) $('abs-baseline').value = s.baseline;
       if (s.range) { $('abs-range-lo').value = s.range[0]; $('abs-range-hi').value = s.range[1]; }
       if (s.turbidity) $('abs-turbidity').value = s.turbidity;
+      setSolvent(s.solvent || 'methanol');              // files saved before 2026-12-31 hold methanol extracts
       if (s.freedom !== undefined) $('abs-freedom').value = String(s.freedom);
       if (s.cell_shape) $('abs-cell-shape').value = s.cell_shape;
       if (s.cell_diameter) $('abs-cell-diameter').value = s.cell_diameter;
@@ -2810,6 +2844,7 @@ const ABS = (() => {
   function init() {
     if (!document.getElementById('abs-mode-select')) return;
     $('abs-mode-select').addEventListener('change', onUploadModeChange);
+    document.querySelectorAll('.abs-solvent').forEach(s => s.addEventListener('change', e => solventChanged(e.target.value)));
     $('abs-format').addEventListener('change', e => setFormat(e.target.value));
     document.querySelectorAll('.abs-tile').forEach(t => t.addEventListener('click', e => {
       if (t.dataset.format !== 'shimadzu') e.preventDefault();  // the Shimadzu tile also opens the manufacturer's page
@@ -2918,7 +2953,7 @@ const ABS = (() => {
     $('abs-to-stats').addEventListener('click', sendToStatistics);
     $('abs-dl-json').addEventListener('click', saveSession);
     $('abs-load-json').addEventListener('change', e => e.target.files[0] && loadSession(e.target.files[0]));
-    setFormat('table'); onUploadModeChange(); setPigmentation($('abs-pigmentation').value || 'pbs'); setMethod($('abs-method').value || 'nnls'); renderBatchBands();
+    setFormat('table'); setSolvent(solvent()); setPigmentation($('abs-pigmentation').value || 'pbs'); setMethod($('abs-method').value || 'nnls'); renderBatchBands();
     st.mode = 'whole'; updateValidationStatus();
   }
   document.addEventListener('DOMContentLoaded', init);

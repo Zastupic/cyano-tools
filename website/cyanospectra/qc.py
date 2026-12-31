@@ -34,7 +34,7 @@ def run_qc(spectra, saturation=1.5, noise_warn=0.005, min_span=200.0, groups=Non
 
     chl_peak_range: optional (lo, hi) nm; warns when the Chl a red maximum (searched 640-720 nm) lies
     outside it - a sign of a wavelength-calibration error or a shifted spreadsheet column
-    (in vivo cyanobacteria ~675-682 nm; methanol extracts ~665 nm).
+    (in vivo cyanobacteria ~675-682 nm; extracts in organic solvents ~661-665 nm).
     high_absorbance: optional limit below ``saturation`` for cell suspensions, whose absorbance stops following
     the pigment content earlier than that of clear solutions (Solovchenko et al. 2011: above 10 mg/L Chl a in the strong bands)."""
     sp = as_spectra(spectra)
@@ -111,7 +111,7 @@ def has_errors(findings) -> bool:
     return any(f["severity"] == "error" for f in findings)
 
 
-MEASUREMENT_LABELS = {"whole": "whole cells", "chl_car": "a methanol (Chl/Car) extract",
+MEASUREMENT_LABELS = {"whole": "whole cells", "chl_car": "an extract in an organic solvent (Chl/Car)",
                       "pbs": "a PBS (phycobiliprotein) extract"}
 
 
@@ -120,7 +120,7 @@ def guess_measurement_one(wl, y):
 
     - PBS extract: highest band at 600-640 nm (PC) and no Chl a band (A678 < A652, the APC band).
     - Whole cells: red Chl a maximum at 670-705 nm (in vivo Qy; 705 tolerates red-shifted data).
-    - Methanol extract: red Chl a maximum at 655-670 nm (Qy in methanol ~665 nm)."""
+    - Extract in an organic solvent: red Chl a maximum at 655-670 nm (Qy at 661-665 nm; the solvents cannot be told apart)."""
     wl = np.asarray(wl, float); y = np.asarray(y, float)
     ok = np.isfinite(y)
     if ok.sum() < 20 or wl[ok].min() > 600 or wl[ok].max() < 700:

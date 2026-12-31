@@ -583,3 +583,47 @@ def test_extra_spectra_have_their_expected_band_positions():
     red = (wl >= 620) & (wl <= 700)
     assert 640 <= wl[red][np.argmax(chlb[red])] <= 660 and 455 <= wl[np.argmax(chlb)] <= 485
     assert 440 <= wl[np.argmax(car)] <= 500 and car[wl == 600][0] < 0.02 * car.max()
+
+
+# ---------------------------------------------------------------- solvents of Chl a / carotenoid extracts (2026-12-31)
+# (Chl a wavelength, ug/mL per A, carotenoid wavelength, carotenoid alpha, Chl a alpha there): typed from the papers
+SOLVENT_COEFFICIENTS = {
+    "methanol": (665.0, 12.9447, 470.0, 221.0, 2.86),            # Ritchie 2006 Table 2; Wellburn 1994 Table 4 (1-4 nm)
+    "ethanol": (665.0, 11.9035, 470.0, 209.0, 2.13),             # Ritchie 2006 Table 2; Lichtenthaler & Buschmann 2001
+    "acetone80": (663.0, 1000 / 86.90, 470.0, 198.0, 3.27),      # Wellburn 1994 p. 312 and Table 4 (1-4 nm)
+    "acetone90": (664.0, 11.4062, None, None, None),             # Ritchie 2006 Table 2
+    "acetone100": (661.6, 1000 / 92.45, 470.0, 214.0, 1.90),     # Lichtenthaler & Buschmann 2001 Table F4.3.1
+    "dmf": (664.0, 1000 / 90.41, 480.0, 245.0, 0.89),            # Wellburn 1994 Tables 3 and 4 (1-4 nm)
+    "dmso": (665.0, 1000 / 88.08, 480.0, 220.0, 2.14),           # Wellburn 1994 Tables 3 and 4 (1-4 nm)
+}
+
+
+def test_every_solvent_has_reference_coefficients():
+    assert set(extracts.SOLVENTS) == set(SOLVENT_COEFFICIENTS) and extracts.SOLVENTS[0] == "methanol"
+    assert extracts.SOLVENT_EQUATION["methanol"] == extracts.DEFAULT_EQUATION["chl_car"]
+
+
+@pytest.mark.parametrize("solvent", sorted(SOLVENT_COEFFICIENTS))
+def test_solvent_equation_recovers_known_concentrations(solvent):
+    """A synthetic extract built from the published coefficients gives back the concentrations it was made of."""
+    w_chl, k, w_car, a_car, a_chl = SOLVENT_COEFFICIENTS[solvent]
+    chl, car, turb = 5.0, 2.0, 0.03
+    wl = np.round(np.arange(400.0, 750.01, 0.1), 1)               # 0.1 nm grid: 661.6 nm is a measured point
+    y = np.full_like(wl, turb)
+    y[wl == w_chl] += chl / k
+    if w_car:
+        y[wl == w_car] += (car * a_car + chl * a_chl) / 1000
+    r = extracts.chl_car(wl, y, extracts.SOLVENT_EQUATION[solvent])
+    assert not r["flags"] and r["Chl a"] == pytest.approx(chl, rel=1e-9)
+    if w_car:
+        assert r["Car"] == pytest.approx(car, rel=1e-9) and r["Car/Chl"] == pytest.approx(car / chl, rel=1e-9)
+    else:
+        assert math.isnan(r["Car"]) and math.isnan(r["Car/Chl"])
+
+
+def test_chl_only_solvent_does_not_need_the_carotenoid_range():
+    wl = np.arange(600.0, 751.0)
+    y = np.where(wl == 664, 0.5, 0.0)
+    r = extracts.chl_car(wl, y, extracts.SOLVENT_EQUATION["acetone90"])
+    assert r["Chl a"] == pytest.approx(0.5 * 11.4062) and not r["flags"]
+    assert extracts.chl_car(wl, y, extracts.SOLVENT_EQUATION["ethanol"])["flags"][0]["code"] == "WAVELENGTH_MISSING"

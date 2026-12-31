@@ -1581,3 +1581,53 @@ def test_scattering_exponent_stays_within_its_limits():
     for b, want in ((0.1, 0.5), (6.0, 4.0), (1.37, 1.37)):
         y = 0.05 * lib.matrix(wl, ["Chl"], dec.ids)[:, 0] + 0.1 * (wl / 500.0) ** -b
         assert dec.fit(wl, y)["baseline_params"]["b"] == pytest.approx(want, abs=1e-6)
+
+
+# ---------------------------------------------------------------- solvent of the Chl a / carotenoid extracts (2026-12-31)
+def _extract_with(client, settings):
+    r = _post(client, "chl_car", [FILES["chl_car"]], settings)
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    return r.get_json()
+
+
+@pytest.mark.parametrize("solvent,has_car", [("ethanol", True), ("acetone80", True), ("acetone90", False), ("acetone100", True),
+                                             ("dmf", True), ("dmso", True)])
+def test_solvent_selects_the_equations(client, results, solvent, has_car):
+    from website.cyanospectra import extracts as E
+    j = _extract_with(client, {"solvent": solvent})
+    e = j["equation_info"]
+    assert j["settings"]["solvent"] == e["solvent"] == solvent and j["equation"] == e["citation"]
+    eq = E.CHL_CAR_EQUATIONS[E.SOLVENT_EQUATION[solvent]]
+    assert len(e["formulas"]) == (2 if has_car else 1) and e["has_car"] is has_car
+    for n, s in j["samples"].items():
+        a = s["absorbance"]
+        chl = eq["chl_factor"] * (a[f"A{eq['wavelengths']['chl']:g}"] - a["A720"])
+        assert s["Chl a"] == pytest.approx(chl, rel=1e-4)
+        if has_car:
+            car = (1000 * (a[f"A{eq['wavelengths']['car']:g}"] - a["A720"]) - eq["car_chl"] * chl) / eq["car_div"]
+            assert s["Car"] == pytest.approx(car, rel=1e-3)
+        else:
+            assert s["Car"] is None and s["Car/Chl"] is None and s["culture"]["Car"] is None
+    assert [s["Chl a"] for s in j["samples"].values()] != [s["Chl a"] for s in results["chl_car"]["samples"].values()]
+
+
+def test_solvent_defaults_to_methanol(client, results):
+    """Unknown or missing solvent: methanol, with the values the tool gave before the solvent menu."""
+    for bad in ({}, {"solvent": "water"}, {"solvent": ["ethanol"]}):
+        j = _extract_with(client, bad)
+        assert j["settings"]["solvent"] == "methanol" and j["samples"] == results["chl_car"]["samples"]
+
+
+def test_page_lists_solvents_with_equations_and_sources(client):
+    from website.absorption_spectra import _REFS
+    from website.cyanospectra import extracts as E
+    html = client.get("/absorption").get_data(as_text=True)
+    table = html.split('id="abs-how-solvents"')[1].split("</table>")[0]
+    for q in E.SOLVENT_EQUATION.values():
+        e = E.equation_info("chl_car", q)
+        assert e["solvent_label"] in table
+        assert all(f.split(" = ")[1] in table for f in e["formulas"])
+        for s in e["sources"]:
+            assert _REFS[s["ref"]][4] in table                    # DOI link of every source
+    for sel in ("abs-solvent-up", "abs-solvent", "abs-solvent-val"):
+        assert html.split(f'<select id="{sel}"')[1].split("</select>")[0].count("<option") == len(E.SOLVENTS)

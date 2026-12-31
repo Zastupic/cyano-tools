@@ -1392,3 +1392,74 @@ def test_calibration_applies_to_files_loaded_later_and_is_not_saved(abs_page):
     page.locator("#abs-own-cal-off").click()
     assert page.evaluate("ABS._state.calib") is None and not any("calibrated" in h for h in page.evaluate(HEAD))
     no_errors(page)
+
+
+# ---------------------------------------------------------------- solvent menu (2026-12-31)
+def _chl(page):
+    return page.evaluate("Object.values(ABS._state.results.chl_car.samples).map(s => s['Chl a'])")
+
+
+def _pick_solvent(page, value, menu="#abs-solvent"):
+    page.select_option(menu, value)
+    page.wait_for_function(f"ABS._state.results.chl_car.settings.solvent === '{value}' && !ABS._state.busy", timeout=20000)
+
+
+def test_solvent_change_recalculates_immediately(abs_page):
+    page = abs_page
+    assert not page.locator("#abs-solvent-up").is_visible()       # only for extracts
+    page.locator("#abs-example-btn-chl_car").click()
+    page.wait_for_function("ABS._state.results.chl_car !== undefined && !ABS._state.busy", timeout=60000)
+    assert page.locator("#abs-solvent").is_visible() and page.locator("#abs-solvent-up").is_visible()
+    before = _chl(page)
+    assert "12.9447 (A665" in page.locator("#abs-summary").text_content()
+    open_tab(page, "tab-pigments")
+    first = page.locator("#abs-result-table tbody tr").first.text_content()
+    _pick_solvent(page, "ethanol")                                # no other button is pressed
+    after = _chl(page)
+    assert all(abs(b / a - 11.9035 / 12.9447) < 1e-4 for a, b in zip(before, after))      # both at 665 nm
+    assert page.locator("#abs-result-table tbody tr").first.text_content() != first
+    assert "Ethanol" in page.locator("#abs-summary").text_content() and "11.9035 (A665" in page.locator("#abs-units-note").text_content()
+    src = page.locator("#abs-source-note")
+    assert src.locator("a[href*='10.1007/s11120-006-9065-9']").count() == 1 and src.locator("a[href*='faf0403s01']").count() == 1
+    assert page.evaluate("[...document.querySelectorAll('.abs-solvent')].every(s => s.value === 'ethanol' && !s.disabled)")
+    # back to methanol: the original values
+    _pick_solvent(page, "methanol", "#abs-solvent-up")
+    assert _chl(page) == before
+    no_errors(page)
+
+
+def test_ninety_percent_acetone_gives_chl_only_and_export_names_the_solvent(abs_page):
+    page = abs_page
+    page.locator("#abs-example-btn-chl_car").click()
+    page.wait_for_function("ABS._state.results.chl_car !== undefined && !ABS._state.busy", timeout=60000)
+    _pick_solvent(page, "acetone90")
+    open_tab(page, "tab-pigments")
+    head = page.locator("#abs-result-table thead").text_content()
+    assert "Chl a" in head and "Car" not in head
+    assert "Car" not in page.locator("#abs-param").text_content()
+    assert "no carotenoid equation" in page.locator("#abs-units-note").text_content()
+    spec = page.evaluate("ABS.buildExportSpec('chl_car')")
+    info = {k: v for k, v in spec["info"]}
+    assert info["Solvent"] == "90% acetone" and "11.4062 (A664" in info["Equations used"] and "carotenoid" in info["Remark"]
+    methods = " ".join(next(s for s in spec["sheets"] if s["name"] == "Methods")["lines"])
+    assert "extracted in 90% acetone" in methods and "Ritchie" in methods
+    assert not any("Car" in c["key"] or "Carot" in c["key"] for s in spec["sheets"] for c in s.get("columns", []))
+    no_errors(page)
+
+
+def test_solvent_in_validate_tab_updates_the_comparison(abs_page):
+    page = abs_page
+    page.evaluate("document.getElementById('abs-val-example').click()")
+    page.wait_for_function("ABS._state.lastVal && !ABS._state.busy", timeout=150000)
+    pairs = "ABS._state.lastVal[0].pairs"
+    before = page.evaluate(f"{pairs}['PC/Chl'].rows[0].extract")
+    open_tab(page, "tab-validate")
+    page.select_option("#abs-solvent-val", "acetone90")
+    page.wait_for_function(f"{pairs}['PC/Chl'].rows[0].extract !== {before}", timeout=20000)
+    assert page.evaluate(f"{pairs}['Car/Chl'].rows.length") == 0 and page.evaluate("ABS._state.mode") == "whole"
+    assert "Car/Chl is not compared" in page.locator("#abs-val-warn").text_content()
+    page.wait_for_function("!ABS._state.busy", timeout=20000)
+    page.select_option("#abs-solvent-val", "methanol")
+    page.wait_for_function(f"{pairs}['PC/Chl'].rows[0].extract === {before}", timeout=20000)
+    assert page.evaluate(f"{pairs}['Car/Chl'].rows.length") > 0
+    no_errors(page)

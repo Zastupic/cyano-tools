@@ -1,7 +1,7 @@
 """Absorption Spectra & Pigments tool.
 
 Whole-cell spectra -> pigment concentrations / ratios (cyanospectra NNLS + Gaussian deconvolution);
-methanol and PBS extracts -> Chl a, carotenoids, PC, APC (fixed-wavelength equations, ``extracts``);
+extracts in organic solvents and PBS extracts -> Chl a, carotenoids, PC, APC (fixed-wavelength equations, ``extracts``);
 validation of whole-cell fits against extracts.
 
 Privacy: uploads are parsed in memory and never written to disk; nothing is stored.
@@ -134,6 +134,9 @@ _REFS = {
     "lichtenthaler1987": ("Lichtenthaler 1987", "Lichtenthaler HK (1987)",
                           "Chlorophylls and carotenoids: pigments of photosynthetic biomembranes",
                           "<em>Methods Enzymol</em> 148: 350–382", "10.1016/0076-6879(87)48036-1", ""),
+    "lichtenthaler2001": ("Lichtenthaler & Buschmann 2001", "Lichtenthaler HK, Buschmann C (2001)",
+                          "Chlorophylls and carotenoids: measurement and characterization by UV-VIS spectroscopy",
+                          "<em>Curr Protoc Food Anal Chem</em> 1(1): F4.3.1–F4.3.8", "10.1002/0471142913.faf0403s01", ""),
     "merzlyak2000": ("Merzlyak & Naqvi 2000", "Merzlyak MN, Naqvi KR (2000)",
                      "On recording the true absorption spectrum and the scattering spectrum of a turbid sample: application to "
                      "cell suspensions of the cyanobacterium <em>Anabaena variabilis</em>",
@@ -154,6 +157,10 @@ _REFS = {
     "ritchie2006": ("Ritchie 2006", "Ritchie RJ (2006)",
                     "Consistent sets of spectrophotometric chlorophyll equations for acetone, methanol and ethanol solvents",
                     "<em>Photosynth Res</em> 89(1): 27–41", "10.1007/s11120-006-9065-9", ""),
+    "ritchie2008": ("Ritchie 2008", "Ritchie RJ (2008)",
+                    "Universal chlorophyll equations for estimating chlorophylls <em>a</em>, <em>b</em>, <em>c</em>, and <em>d</em> and "
+                    "total chlorophylls in natural assemblages of photosynthetic organisms using acetone, methanol, or ethanol solvents",
+                    "<em>Photosynthetica</em> 46(1): 115–126", "10.1007/s11099-008-0019-7", ""),
     "rottgers2012": ("Röttgers & Gehnke 2012", "Röttgers R, Gehnke S (2012)",
                      "Measurement of light absorption by aquatic particles: improvement of the quantitative filter technique by use of "
                      "an integrating sphere approach", "<em>Appl Opt</em> 51(9): 1336–1351", "10.1364/AO.51.001336", ""),
@@ -255,11 +262,10 @@ SCATTERING = ("none", "power_law", "offset_750")
 GROUP_MODES = ("auto", "first_number", "trailing", "none")
 TURBIDITY = {"720": 720.0, "750": 750.0, "none": None}
 WL_LIMITS = (300.0, 900.0)
-# expected Chl a red maximum (nm): in vivo cyanobacteria / methanol extract
+# expected Chl a red maximum (nm): in vivo cyanobacteria (extracts: extracts.chl_peak_range)
 WHOLE_CELL_CHL_PEAK = (670.0, 690.0)
 # the red maximum of cells with Chl d / Chl f lies further in the red (Chl d ~711 nm, Chl f ~722 nm in vivo)
 PIGMENTATION_CHL_PEAK = {"chld": (670.0, 725.0), "chlf": (670.0, 735.0)}
-METHANOL_CHL_PEAK = (660.0, 670.0)
 # whole cells: warning above this absorbance, error above DEFAULTS["saturation"] (extracts: the latter only)
 WHOLE_HIGH_ABSORBANCE = 1.0
 # default fit range: the whole measured range (developer, 2026-12-25). The reference spectra were calibrated and
@@ -271,6 +277,7 @@ DEFAULTS = {"library": "synechocystis", "method": "nnls", "pigmentation": cs.pig
             "band_mode": "shapes", "baseline": "power_law", "scattering": "none",
             "range": list(DEFAULT_RANGE), "smoothing": 0, "grouping": "auto", "uncertainty_n": 0,
             "blank": None, "turbidity": "720", "include_pe": False, "saturation": 1.5, "chl_correction": "none",
+            "solvent": "methanol",          # of the Chl a / carotenoid extracts: selects the equations (extracts.SOLVENTS)
             "freedom": 1, "bands": None, "pigments": None,
             # cell-size (package effect) correction of the reference-spectra fit (cyanospectra/package.py):
             # 'none' = off; diameter of the cells or filaments in µm; Chl a per cell volume in mg/mL
@@ -316,7 +323,7 @@ def clean_settings(raw) -> dict:
     s = dict(DEFAULTS)
     for key, allowed in (("library", LIBRARIES), ("method", METHODS), ("baseline", BASELINES),
                          ("scattering", SCATTERING), ("grouping", GROUP_MODES), ("pigmentation", PIGMENTATIONS),
-                         ("band_mode", BAND_MODES)):
+                         ("band_mode", BAND_MODES), ("solvent", extracts.SOLVENTS)):
         if raw.get(key) in allowed:
             s[key] = raw[key]
     if s["library"] not in PIGMENTATION_LIBRARIES[s["pigmentation"]]:
@@ -993,7 +1000,8 @@ def analyze_extract(sp: dict, kind: str, settings: dict, sample_settings: dict, 
         raise InputError("no samples selected")
     sub = {**sp, "samples": {n: sp["samples"][n] for n in names}}
     groups, mode = _groups(names, sp.get("metadata") or {}, settings["grouping"])
-    out = extracts.analyze_extracts(sub, kind, turbidity_nm=TURBIDITY[settings["turbidity"]],
+    equation = extracts.SOLVENT_EQUATION[settings["solvent"]] if kind == "chl_car" else None
+    out = extracts.analyze_extracts(sub, kind, equation, turbidity_nm=TURBIDITY[settings["turbidity"]],
                                     include_pe=settings["include_pe"], saturation=settings["saturation"],
                                     sample_settings=sample_settings, chl_correction=settings["chl_correction"])
     samples = {n: {k: ({kk: _r(vv) for kk, vv in v.items()} if isinstance(v, dict) else v if isinstance(v, list) else _r(v))
@@ -1001,13 +1009,13 @@ def analyze_extract(sp: dict, kind: str, settings: dict, sample_settings: dict, 
     qc = cs._utils.to_jsonable((sp.get("source") or {}).get("findings", [])) + out["flags"]
     if kind == "chl_car":
         qc += [f for f in cs.run_qc({"wavelength": sp["wavelength"], "samples": sub["samples"]},
-                                    saturation=1e9, chl_peak_range=METHANOL_CHL_PEAK)
+                                    saturation=1e9, chl_peak_range=extracts.chl_peak_range(equation))
                if f["code"] == "PEAK_POSITION"]
     return {"mode": kind, "samples": samples, "qc": qc, "groups": groups, "group_mode": mode,
             "equation": out["equation"], "equation_info": out["equation_info"],
             "files": sp.get("files") or {}, "blank": used_blank,
             "settings": settings,
-            "coefficients": (extracts.chl_car_specific_absorption() if kind == "chl_car"
+            "coefficients": (extracts.chl_car_specific_absorption(extracts.CHL_CAR_EQUATIONS[equation]) if kind == "chl_car"
                              else extracts.pbs_specific_absorption())}
 
 
@@ -1349,7 +1357,10 @@ def absorption_page():
                            pigments=pigments_payload(), library_options=LIBRARY_OPTIONS,
                            example=example_files(),
                            extract_equations={k: extracts.equation_info(k, turbidity_nm=TURBIDITY[DEFAULTS["turbidity"]])
-                                              for k in ("chl_car", "pbs")})
+                                              for k in ("chl_car", "pbs")},
+                           solvents={s: extracts.equation_info("chl_car", q, TURBIDITY[DEFAULTS["turbidity"]])
+                                     for s, q in extracts.SOLVENT_EQUATION.items()},
+                           chl_factors=[e["chl_factor"] for e in extracts.CHL_CAR_EQUATIONS.values()])
 
 
 def pigments_payload() -> dict:
